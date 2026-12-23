@@ -237,7 +237,7 @@ internal suspend fun Context.runNetworkProbe(longTest: Boolean = false, account:
     val extra = wifiSample(caps) + dns4.await() + dns6.await() + https4.await() + https6.await()
     progress("正在测量视频主备线路和下载时延…")
     val video = withContext(Dispatchers.IO) { videoTest(client,primary.clip?.let { "bvid=${it.bvid}&cid=${it.cid}" },target) }
-    if (account?.user != null) progress("正在检测 DASH 音视频、编码和备用线路…")
+    if (account?.user != null) progress("正在检测 DASH 音视频、主备线路、云镜像和编码…")
     val dash = withContext(Dispatchers.IO) { checkDash(account,primary.clip) }
     val end = cm.defaultRoute()
     val changed = network != end.network || proxy != flag(cm.defaultProxy != null) ||

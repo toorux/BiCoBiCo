@@ -1,6 +1,8 @@
 package ink.tooru.bicobico.platform
 
 import ink.tooru.bicobico.data.DiagnosticRow
+import ink.tooru.bicobico.player.Mirror
+import ink.tooru.bicobico.player.CdnSample
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -101,6 +103,18 @@ internal class ProbeResult(row: DiagnosticRow) {
                 val codec = when (v[57]) { 7L -> "AVC"; 12L -> "HEVC"; 13L -> "AV1"; else -> "其他编码" }
                 add("DASH 视频" to "清晰度编号 ${v[56]} · $codec")
                 add("选中视频轨" to pair(53))
+                Mirror.entries.forEachIndexed { index,mirror ->
+                    val offset = 66 + index * 3
+                    if (offset + 2 < v.size && v[offset] != -1L) {
+                        val sample = CdnSample(v[offset],v[offset+1],v[offset+2])
+                        val status = when {
+                            sample.status == -7L -> "当前视频不支持"
+                            sample.success -> "${trackStatus(sample.status)} · ${sample.metrics}"
+                            else -> trackStatus(sample.status)
+                        }
+                        add(mirror.label to status)
+                    }
+                }
                 add("音频轨" to pair(58))
                 add("AVC" to pair(60))
                 add("HEVC" to pair(62))

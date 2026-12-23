@@ -624,7 +624,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             }
         })
         val audio = stream.audio
-        if (audio != null || !live && Mirror.find(cdnPreference) != null) {
+        if (audio != null || !live && (cdnPreference > 0 || Mirror.find(cdnPreference) != null)) {
             val lines = CdnSession(context,stream,routes,cdnPreference,metrics.start)
             cdn = lines
             fun track(line: CdnTrack) = ProgressiveMediaSource.Factory {

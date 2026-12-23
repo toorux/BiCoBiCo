@@ -156,13 +156,13 @@ internal fun AboutPage(account: ink.tooru.bicobico.data.Account, modifier: Modif
                     Text("运行诊断", Modifier.weight(1f), color = primary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     SettingHint("最近 72 小时  ·  Android API ${Build.VERSION.SDK_INT}")
                 }
-                SettingHint("自检向阿里公共 DNS 查询接口域名，双栈直连不经过系统 HTTP 代理。登录后会用当前账号获取公开样片的 DASH 播放信息，游客跳过该项。最多读取 2 MiB 封面和 2.6 MiB 音视频。仅导出不会测速或上传。")
+                SettingHint("自检向阿里公共 DNS 查询接口域名，双栈直连不经过系统 HTTP 代理。登录后会用当前账号获取公开样片的 DASH 播放信息并测试三条视频镜像，游客跳过该项。最多读取 2 MiB 封面和 2.8 MiB 音视频。仅导出不会测速或上传。")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box {
                         Action(if (busy) "处理中…" else if (summary == null) "开始自检" else "重新自检",enabled = !busy,selected = true) { networkMenu = true }
                         if (networkMenu) Menu(positionProvider = panelMenuPosition(),onDismissRequest = { networkMenu = false }) {
                             Column(Modifier.width(300.dp).padding(10.dp)) {
-                                PopupAction("快速自检 · 约 15 秒",R.drawable.ic_globe,featured = true) {
+                                PopupAction("快速自检 · 约 15–40 秒",R.drawable.ic_globe,featured = true) {
                                     networkMenu = false
                                     diagnose(false)
                                 }

@@ -75,7 +75,7 @@ private fun ProbePanel(probe: ProbeResult, previous: ProbeResult?) {
             SettingHint(probe.compare(previous))
         } else SettingHint("排查代理问题时，请保持 Wi-Fi 不变，切换代理后再次自检。这里会显示两次结果。")
     }
-    DetailGroup("连接详情","双栈 · 图片与视频 CDN · DASH",expanded = !probe.success) {
+    DetailGroup("连接详情","双栈 · 图片与视频 CDN · DASH 镜像",expanded = !probe.success) {
         probe.details.drop(1).forEach { (key,value) -> ResultRow(key,value) }
         SettingHint("抖动为相邻回包延迟差的平均绝对值。TCP 与 Ping 直接测试解析地址，忽略 HTTP 代理仍会经过系统 VPN。封面下载包含连接开销，不能代表宽带峰值。")
     }

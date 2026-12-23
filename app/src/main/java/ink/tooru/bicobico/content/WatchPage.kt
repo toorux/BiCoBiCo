@@ -245,7 +245,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var outputRevision by remember { mutableIntStateOf(0) }
     val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes) {
         input?.let { Playback(context.applicationContext, source.live,
-            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || Mirror.find(effectiveLine) != null,
+            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
             stereo, autoplay, audioMode, format, viewState, routes,effectiveLine).also { next ->
             next.aspect = if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else previousAspect
             next.volume = volume

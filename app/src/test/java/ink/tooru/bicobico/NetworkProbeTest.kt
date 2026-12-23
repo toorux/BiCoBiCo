@@ -2,6 +2,10 @@ package ink.tooru.bicobico.platform
 
 import ink.tooru.bicobico.data.DiagnosticRow
 import ink.tooru.bicobico.data.Metric
+import ink.tooru.bicobico.player.CdnSample
+import ink.tooru.bicobico.player.Mirror
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,9 +20,10 @@ class NetworkProbeTest {
         val calls = mutableListOf<String>()
         val result = dashResults(data,80) {
             calls.add(it)
-            if (it == "https://a.bilivideo.com/avc") 403L else 206L
+            if (it == "https://a.bilivideo.com/avc") CdnSample(403) else CdnSample(206,30,1200000)
         }
-        assertEquals(listOf<Long>(403,206,1,80,7,206,206,403,206,206,-1,206,-7),result)
+        assertEquals(listOf<Long>(403,206,1,80,7,206,206,403,206,206,-1,206,-7),result.take(13))
+        assertEquals(List(3) { listOf(-7L,-1L,-1L) }.flatten(),result.drop(13))
         assertEquals(6,calls.size)
         assertEquals(6,calls.distinct().size)
         val report = ProbeResult(DiagnosticRow(1,"PROBE",List(53) { -1L }+result))
@@ -26,6 +31,58 @@ class NetworkProbeTest {
         assertTrue(report.details.contains("AVC" to "主 HTTP 403 · 备 正常"))
         assertTrue(report.details.none { it.second.contains("://") })
     }
+    @Test fun mirrorsUseActualSignedVideoAndExportOnlyMeasurements() = kotlinx.coroutines.runBlocking {
+        val path = "/upgcxcode/01/02/123-80.m4s?sign=secret%2F&os=upos"
+        val main = "https://upos-sz-mirrorhw.bilivideo.com$path"
+        val backup = "https://${Mirror.COS_OV.host}${path}&extra=private"
+        val data = org.json.JSONObject("""{"dash":{"video":[
+            {"id":80,"codecid":7,"baseUrl":"$main","backupUrl":["$backup"]}],
+            "audio":[{"bandwidth":8000,"baseUrl":"https://a.bilivideo.com/audio"}]}}""")
+        val calls = mutableListOf<String>()
+        val result = dashResults(data,80) {
+            calls.add(it)
+            when (it) {
+                backup -> CdnSample(206,22,8000000)
+                "https://${Mirror.ALI_OV.host}$path" -> CdnSample(403)
+                "https://${Mirror.COS.host}$path" -> CdnSample(-4)
+                else -> CdnSample(206,15,4000000)
+            }
+        }
+        assertEquals(5,calls.size)
+        assertEquals(1,calls.count { it == backup })
+        assertEquals(listOf<Long>(-4,-1,-1,206,22,8000000,403,-1,-1),result.drop(13))
+        val row = DiagnosticRow(1,"PROBE",List(53) { -1L } + result)
+        assertEquals(row,DiagnosticRow.parse(row.encode()))
+        val report = DiagnosticReport(2,emptyList(),listOf(row))
+        val details = report.summary.probes.single().details.toMap()
+        assertEquals("超时",details[Mirror.COS.label])
+        assertEquals("正常 · 首字节 22 ms · 1.00 MB/s",details[Mirror.COS_OV.label])
+        assertEquals("HTTP 403",details[Mirror.ALI_OV.label])
+        val buffer = ByteArrayOutputStream()
+        report.write(buffer)
+        val files = mutableMapOf<String,String>()
+        ZipInputStream(buffer.toByteArray().inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                files[entry.name] = zip.readBytes().decodeToString()
+            }
+        }
+        assertTrue(files.getValue("probe.csv").contains("cosOvFirstByteMs"))
+        assertTrue(files.getValue("01-summary.txt").contains("腾讯云（海外） · 正常 · 首字节 22 ms"))
+        assertTrue(files.values.none { "secret" in it || "extra=private" in it || "https://" in it || "sign=" in it })
+        assertEquals(5,calls.size)
+    }
+
+    @Test fun previousDashRowsAndGuestsDoNotInventMirrorResults() {
+        for (state in listOf(0L,1L,2L,4L,5L)) {
+            val row = DiagnosticRow.parse("1 PROBE "+List(66) { if (it == 55) state else -1L }.joinToString(" "))!!
+            assertEquals(Metric.PROBE.count,row.values.size)
+            val details = ProbeResult(row).details
+            assertTrue(details.none { line -> Mirror.entries.any { it.label == line.first } })
+            if (state != 1L) assertTrue(details.any { it.first == "DASH" })
+        }
+    }
+
     @Test fun unsupportedDashAndOldGuestProbesAreNotRelabeled() = kotlinx.coroutines.runBlocking {
         val absent = dashResults(org.json.JSONObject(),80) { error("unexpected request") }
         assertEquals(5L,absent[2])
@@ -66,7 +123,7 @@ class NetworkProbeTest {
         assertNull(coverUrl("https://localhost$path"))
     }
     @Test fun comparesRoutesAndIncludesCurrentAndPreviousAfterRestart() {
-        val data = listOf<Long>(0,0,0,18,1,0,23,-1,0,-1,-4,-1,7000,-1,-1,-1,-1,0,0,-1,0,10,-1,-1,-1,-1,-1,4,1500,2) + List(36) { -1L }
+        val data = listOf<Long>(0,0,0,18,1,0,23,-1,0,-1,-4,-1,7000,-1,-1,-1,-1,0,0,-1,0,10,-1,-1,-1,-1,-1,4,1500,2) + List(Metric.PROBE.count-30) { -1L }
         assertEquals(Metric.PROBE.count,data.size)
         val improved = data.toMutableList().apply {
             this[0]=1; this[10]=200; this[11]=0; this[17]=500000; this[18]=500; this[19]=200

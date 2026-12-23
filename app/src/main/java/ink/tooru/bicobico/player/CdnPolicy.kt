@@ -58,11 +58,14 @@ internal fun Stream.effectiveLine(line: Int): Int {
 }
 
 // Prefer the service's own signed variant. Never re-encode a path or query.
-internal fun mediaCandidates(urls: List<String>, line: Int): List<String> {
-    val target = Mirror.find(line)?.host ?: return urls
+internal fun Mirror.mediaUrl(urls: List<String>): String? {
     val compatible = urls.mapNotNull { url -> compatibleHost(url)?.let { url to it } }
-    val (url,host) = compatible.firstOrNull { it.second == target } ?: compatible.firstOrNull() ?: return urls
-    val preferred = "https://$target" + url.removePrefix("https://$host")
+    val (url,source) = compatible.firstOrNull { it.second == host } ?: compatible.firstOrNull() ?: return null
+    return "https://$host" + url.removePrefix("https://$source")
+}
+
+internal fun mediaCandidates(urls: List<String>, line: Int): List<String> {
+    val preferred = Mirror.find(line)?.mediaUrl(urls) ?: return urls
     return (listOf(preferred) + urls).distinct()
 }
 
@@ -76,7 +79,7 @@ internal fun cdnRank(host: String): Int = when {
 }
 
 internal fun cdnLabel(index: Int, host: String): String {
-    val type = when {
+    val type = Mirror.entries.find { it.host == host }?.label ?: when {
         ".mcdn." in host -> "MCDN"
         "mirrorali" in host -> "阿里云"
         "mirrorcos" in host -> "腾讯云"

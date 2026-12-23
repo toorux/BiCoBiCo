@@ -28,7 +28,15 @@ import com.pico.spatial.ui.design.TextField
 import ink.tooru.bicobico.player.StereoTuning
 import ink.tooru.bicobico.data.Stream
 import ink.tooru.bicobico.player.Mirror
-import ink.tooru.bicobico.player.mediaCandidates
+import ink.tooru.bicobico.player.cdnTargets
+import ink.tooru.bicobico.player.CdnSample
+import ink.tooru.bicobico.player.fastest
+import ink.tooru.bicobico.player.measureLines
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import ink.tooru.bicobico.player.CDN_AUTO
 import ink.tooru.bicobico.player.CDN_ORIGINAL
 import ink.tooru.bicobico.player.cdnHost
@@ -478,30 +486,58 @@ internal fun DanmakuSettings(opts: PlaybackOptions, stereo: Boolean, popup: Bool
 }
 
 @Composable
-private fun CdnSettings(stream: Stream?, ordinary: Boolean, selected: Int, select: (Int) -> Unit) {
+private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, selected: Int, select: (Int) -> Unit) {
     val urls = remember(stream) { stream?.let { listOf(it.url) + it.videoBackup }.orEmpty() }
     val labels = remember(urls) { urls.mapIndexed { i,url -> cdnLabel(i,cdnHost(url)) } }
-    val testUrls = remember(urls,selected) { mediaCandidates(urls,selected) }
+    val targets = remember(urls,ordinary) { cdnTargets(urls,ordinary) }
     val providers = if (ordinary) Mirror.entries.map { it.id } else emptyList()
-    val options = listOf(CDN_AUTO,CDN_ORIGINAL) + providers + if (stream?.audio != null) urls.indices.drop(1) else emptyList()
+    val options = listOf(CDN_AUTO,CDN_ORIGINAL) + providers + urls.indices.drop(1)
     fun label(index: Int) = when (index) {
         CDN_ORIGINAL -> "原始主线"
         CDN_AUTO -> "自动优选"
         else -> Mirror.find(index)?.label ?: labels.getOrNull(index) ?: "原始主线"
     }
-    var testing by remember(testUrls) { mutableStateOf(false) }
-    val results = remember(testUrls) { mutableStateMapOf<Int,Long>() }
-    LaunchedEffect(testUrls,testing) {
-        if (!testing) return@LaunchedEffect
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var job by remember { mutableStateOf<Job?>(null) }
+    var current by remember { mutableIntStateOf(-1) }
+    var cancelled by remember { mutableStateOf(false) }
+    val results = remember { mutableStateMapOf<Int,CdnSample>() }
+    fun cancel() {
+        job?.cancel() ?: return
+        cancelled = true
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _,event -> if (event == Lifecycle.Event.ON_PAUSE) cancel() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Do not compete with a rebuffer. A fresh test can still be started while paused.
+    LaunchedEffect(player?.playing,player?.waitingSince) {
+        if (player?.playing != true || player.waitingSince != null) cancel()
+    }
+    fun toggleTest() {
+        if (job != null) return cancel()
+        if (player?.waitingSince != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         results.clear()
-        try {
-            for ((index,url) in testUrls.withIndex()) results[index] = testCdn(url)
-        } finally {
-            testing = false
-        }
+        current = -1
+        cancelled = false
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                measureLines(targets,{ testCdn(it) }) { index,result ->
+                    current = index
+                    if (result != null) results[index] = result
+                }
+            } finally { job = null }
+        }.takeIf { it.isActive }
+    }
+    fun choose(line: Int) {
+        if (line == selected) return
+        cancel()
+        select(line)
     }
     Group("CDN 线路") {
-        DropdownSetting("视频线路",selected,options,::label,select)
+        DropdownSetting("视频线路",selected,options,::label,::choose)
         SettingHint(when (selected) {
             CDN_AUTO -> "缓冲不足时自动尝试更快的同画质线路"
             CDN_ORIGINAL -> "优先使用原始地址，连接失败时重试备用线路"
@@ -510,22 +546,42 @@ private fun CdnSettings(stream: Stream?, ordinary: Boolean, selected: Int, selec
         },Modifier.padding(horizontal = 4.dp,vertical = 5.dp))
         if (urls.isEmpty()) return@Group
         Separator()
-        Row(Modifier.fillMaxWidth().height(44.dp).target { testing = !testing }.padding(horizontal = 4.dp),
+        val testing = job != null
+        val waiting = player?.waitingSince != null
+        val button = if (testing) "停止测速" else if (waiting) "缓冲中，稍后可测" else "一键测速"
+        Row(Modifier.fillMaxWidth().height(44.dp).target(::toggleTest).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(if (testing) "停止测速" else "一键测速",Modifier.weight(1f),color = pink,fontSize = 16.sp)
+            Text(button,Modifier.weight(1f),color = pink,fontSize = 16.sp)
             Text("每条最多 1 MiB",fontSize = 13.sp,color = secondary)
         }
-        if (testing || results.isNotEmpty()) testUrls.forEachIndexed { index,url ->
-            val line = if (index == 0 && selected in providers && cdnHost(url) == Mirror.find(selected)?.host)
-                label(selected) else labels.getOrNull(urls.indexOf(url)) ?: cdnLabel(index,cdnHost(url))
-            val speed = results[index]
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp,vertical = 5.dp)) {
-                Text(line,Modifier.weight(1f),color = primary,fontSize = 14.sp)
-                Text(when {
-                    speed == null -> if (testing) "测试中…" else "未测试"
-                    speed <= 0 -> "连接失败"
-                    else -> java.lang.String.format(java.util.Locale.ROOT,"%.2f MB/s",speed/8e6)
-                },color = secondary,fontSize = 14.sp)
+        SettingHint("首字节为发起请求到收到首个字节的时间，均速含连接耗时。点击可用线路切换。")
+        val best = if (testing || cancelled) null else fastest(results)
+        targets.forEachIndexed { index,target ->
+            val sample = results[index]
+            val available = sample?.success == true
+            val status = when {
+                target.url == null -> "当前视频不支持"
+                available -> (if (index == best) "最快 · " else "可用 · ") + sample.metrics
+                sample != null -> when (sample.status) {
+                    -4L -> "连接超时"
+                    -6L -> "片段不完整或响应异常"
+                    in 300L..599L -> "连接失败 · HTTP ${sample.status}"
+                    else -> "连接失败"
+                }
+                index == current && cancelled -> "已取消"
+                index == current && testing -> "测试中…"
+                else -> "未测"
+            }
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                target.lines.forEach { line ->
+                    val name = if (line == CDN_ORIGINAL) labels.first() else label(line)
+                    val action = if (available && line != selected) Modifier.target { choose(line) } else Modifier
+                    Row(Modifier.fillMaxWidth().then(action).padding(4.dp,7.dp),verticalAlignment = Alignment.CenterVertically) {
+                        Text(name,Modifier.weight(1f),color = primary,fontSize = 15.sp)
+                        if (available) Text(if (line == selected) "已选" else "切换",color = pink,fontSize = 14.sp)
+                    }
+                }
+                SettingHint(status,Modifier.padding(horizontal = 4.dp))
             }
         }
     }
@@ -582,7 +638,9 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     { "线路 ${it+1} · ${stream.liveLines[it].label}" },selectLine)
                 SettingHint("仅使用直播间提供的同画质线路，播放失败时最多自动切换三次")
             }
-            if (!live && (ordinary || stream?.audio != null)) CdnSettings(stream,ordinary,cdnPreference,selectLine)
+            if (!live && (ordinary || stream?.audio != null)) key(stream,p,ordinary) {
+                CdnSettings(p,stream,ordinary,cdnPreference,selectLine)
+            }
             if (!live && p != null) {
                 Text("倍速",color = secondary,fontSize = 15.sp)
                 val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,3f)

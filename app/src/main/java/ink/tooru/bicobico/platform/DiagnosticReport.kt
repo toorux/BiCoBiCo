@@ -150,6 +150,7 @@ internal class DiagnosticReport(val time: Long, checks: List<CheckResult>, priva
                 appendLine("TRACK 记录分轨异常。audio 0 视频 / 1 音频，routeIndex 0 主线 / 1 起备用，reading 0 打开 / 1 读取。可按 sessionStartMs 关联 PLAY，单条异常可能已由重试恢复。")
                 appendLine("CDN 按 sessionStartMs 关联 PLAY。reason 0 首次连接 / 1 持续低速 / 2 缓冲停滞 / 3 重试换线 / 4 采样 / 5 备用未采用 / 6 刷新地址。速率单位 bit/s，-1 表示暂无样本。")
                 appendLine("DASH：dashState 0 未登录跳过 / 1 已检测 / 2 无样片 / 3 登录失效 / 4 播放信息失败 / 5 无可测轨。编码 7 AVC / 12 HEVC / 13 AV1。-7 不支持的线路、-8 登录状态变化、-9 超出时限。")
+                appendLine("DASH 视频镜像按腾讯云（常规）、腾讯云（海外）、阿里云（海外）记录。每条读取 64 KiB，同一地址复用结果。FirstByteMs 为请求至首字节的毫秒数，Bps 为含连接耗时的每秒比特数。")
                 appendLine("PROBE：手动实测。状态列 -1 无样本、-2 DNS 失败、-3 TLS 失败、-4 超时、-5 连接失败、-6 响应异常。接口业务码单独记录。直连对照仅忽略 HTTP 代理，不绕过 VPN。公共 DNS 为阿里 A / AAAA 对照，重合数不同可能由调度导致。分协议 HTTPS 忽略 HTTP 代理。下载为图片或视频请求的有效吞吐，含连接开销。视频主备成功码 206，空闲和下载时延为同一目标的 TCP 443 中位数。jitterTenthsMs 为相邻回包延迟差的平均绝对值，单位 0.1 ms。")
                 appendLine("部分播放器或网络库不经过共享客户端。解码能力与 QNN 库检查不代表本次实际使用。")
             }
