@@ -176,7 +176,7 @@ class WebRequestsTest {
 
     private suspend fun play(web: WebRequests) = Bili.vodPlayback(
         Clip("","","","BVexample",cid = 123),80,web,null,false,emptyList()
-    ) { error("unexpected episode request") }
+    )
 
     @Test fun playbackOnlyUsesHtml5ForCompatibleResponse() = runBlocking {
         val web = session {
@@ -244,5 +244,166 @@ class WebRequestsTest {
         confirmed = true
         assertTrue(runCatching { web.read(RequestStage.HOME,emptyMap()) }.exceptionOrNull() is SignedOut)
         assertTrue(expired)
+    }
+
+    @Test fun legacyFailuresShareVerificationAndIgnoreOldOwners() = runBlocking {
+        var invalidated = 0
+        var reply: Reply? = null
+        val owner = session("fake",expired = { invalidated++ }) { if (it == RequestStage.NAV) reply else null }
+        List(6) { async { owner.verify() } }.awaitAll()
+        assertEquals(1,calls.count { it.url.encodedPath == RequestStage.NAV.path })
+        val stamp = owner.verificationStamp()
+        List(8) { async { owner.confirmLogin(stamp) } }.awaitAll()
+        owner.confirmLogin(stamp)
+        assertEquals(2,calls.count { it.url.encodedPath == RequestStage.NAV.path })
+        assertEquals(0,invalidated)
+        reply = Reply("blocked",412,"45")
+        assertEquals(412,(runCatching { owner.confirmLogin(owner.verificationStamp()) }.exceptionOrNull() as ServiceError).status)
+        assertEquals(0,invalidated)
+        owner.invalidate()
+        assertTrue(runCatching { owner.confirmLogin(stamp) }.exceptionOrNull() is CancellationException)
+        session().confirmLogin(null)
+        time += 46000
+        reply = Reply("""{"code":-101}""")
+        val next = owner.nextSession("new")
+        assertTrue(runCatching { next.confirmLogin(null) }.exceptionOrNull() is SignedOut)
+        assertEquals(1,invalidated)
+    }
+
+    @Test fun playerLaterAndSuggestionsRefreshOnceAfterSixHours() = runBlocking {
+        val web = session("fake") { if (it == RequestStage.PLAYER) ok("""{"last_play_cid":7,"last_play_time":1000,
+            "subtitle":{"subtitles":[{"subtitle_url":"//i.example.com/sub","lan":"zh"}]},
+            "view_points":[{"from":1,"content":"chapter"}]}""") else null }
+        web.verify()
+        time += 21600000
+        val stages = listOf(RequestStage.SUGGEST,RequestStage.SEARCH,RequestStage.PLAYER,RequestStage.LATER)
+        val rows = stages.map { async { web.read(it,mapOf("bvid" to "BVabc","cid" to "7")) } }.awaitAll()
+        assertEquals(2,calls.count { it.url.encodedPath == RequestStage.NAV.path })
+        calls.takeLast(4).forEach { assertNotNull(it.url.queryParameter("w_rid")) }
+        val first = web.read(RequestStage.PLAYER,mapOf("bvid" to "BVabc","cid" to "7"))
+        assertEquals(1,calls.count { it.url.encodedPath == RequestStage.PLAYER.path })
+        assertEquals(1000L,playerBookmark(first)!!.ms)
+        assertEquals("zh",subtitleTracks(rows[2]).single().language)
+        assertEquals("chapter",parseChapters(rows[2]).single().title)
+        val fields = LaterFilter(true,true).fields(2)
+        assertEquals("2",fields["viewed"])
+        assertEquals("2",fields["pn"])
+        assertEquals("true",fields["asc"])
+        val data = JSONObject("""{"count":21,"list":[{"bvid":"BVone"}]}""")
+        assertEquals("2",laterPage(data,1).next)
+        assertNull(laterPage(data,2).next)
+    }
+
+    @Test fun liveSendAndPlayRefreshAndKeepTextOutOfQuery() = runBlocking {
+        val web = session("fake; bili_jct=test") { if (it == RequestStage.SEND) Reply("""{"code":0}""") else null }
+        web.verify()
+        time += 21600000
+        web.read(RequestStage.LIVE,mapOf("room_id" to "42"))
+        time += 21600000
+        web.submit(RequestStage.SEND,mapOf("roomid" to "42","msg" to "private"))
+        assertEquals(3,calls.count { it.url.encodedPath == RequestStage.NAV.path })
+        calls.filter { it.url.host == "api.live.bilibili.com" }.also { assertEquals(2,it.size) }.forEach {
+            assertEquals("https://live.bilibili.com/42",it.header("Referer"))
+            assertNotNull(it.url.queryParameter("w_rid"))
+            assertFalse(it.url.toString().contains("private"))
+            assertNull(it.url.queryParameter("csrf"))
+        }
+        val body = okio.Buffer().also { calls.last().body!!.writeTo(it) }.readUtf8()
+        assertTrue("csrf_token=test" in body && "csrf=test" in body && "msg=private" in body)
+    }
+
+    @Test fun deniedOgvStopsBeforePgcOrHtml() = runBlocking {
+        val clip = Clip("","","",episode = 1,cid = 2)
+        for (failure in listOf(Reply("",429),Reply("""{"code":-101}"""),Reply("""{"code":-352}"""),
+            Reply("""{"code":-10403}"""),ok("""{"arc":{"is_drm":true}}"""),
+            ok("""{"not_playable_reason":{"message":"地区限制","code":4}}"""),
+            ok("""{"video_info":{"is_preview":1}}"""),ok("""{"video_info":{"need_pay":1}}"""))) {
+            val web = session { if (it == RequestStage.OGV) failure else null }
+            assertTrue(runCatching { Bili.vodPlayback(clip,80,web,null,false,emptyList()) }.isFailure)
+            assertEquals(RequestStage.OGV.path,calls.last().url.encodedPath)
+            assertNotNull(calls.last().url.queryParameter("w_rid"))
+        }
+        assertFalse(calls.any { it.url.encodedPath.startsWith("/pgc/") })
+    }
+
+    @Test fun ogvAndLegacyEnvelopesKeepProgress() = runBlocking {
+        val clip = Clip("","","",episode = 1,cid = 2)
+        for (legacy in listOf(false,true)) {
+            val web = session {
+                when (it) {
+                    RequestStage.OGV -> if (legacy) ok() else ok("""{"video_info":{},"watch_progress":{"current_progress":1234}}""")
+                    RequestStage.PGC -> Reply("""{"code":0,"result":{"video_info":{},"play_view_business_info":{
+                        "user_status":{"watch_progress":{"current_watch_progress":1234}}}}}""")
+                    else -> null
+                }
+            }
+            assertEquals(1234L,web.episodeFormats(clip,80).progress)
+            assertEquals(if (legacy) RequestStage.PGC.path else RequestStage.OGV.path,calls.last().url.encodedPath)
+        }
+    }
+
+    @Test fun guestCursorAndVideoContextArePreserved() = runBlocking {
+        val web = session()
+        val offset = JSONObject().put("key","a+b").toString()
+        val result = JSONObject().put("cursor",JSONObject().put("all_count",26)
+            .put("pagination_reply",JSONObject().put("next_offset",offset)))
+        val page = guestComments(result,1,"")
+        assertTrue(page.more)
+        assertEquals(26,page.total)
+        assertFalse(guestComments(result,2,offset).more)
+        val params = guestCommentFields(3,1,false,page.offset!!)
+        assertEquals("3",params["mode"])
+        assertEquals("2",guestCommentFields(3,1,true,"")["mode"])
+        web.read(RequestStage.COMMENTS,params)
+        assertEquals(1,calls.size)
+        assertNull(calls.single().header("Cookie"))
+        assertEquals(offset,JSONObject(calls.single().url.queryParameter("pagination_str")!!).getString("offset"))
+        web.read(RequestStage.PREVIEW,mapOf("bvid" to "BVabc","cid" to "7"))
+        assertEquals("https://www.bilibili.com/video/BVabc",calls.last().header("Referer"))
+    }
+
+    @Test fun webWritesAreOneShotAndRequireCsrf() = runBlocking {
+        val invalid = session("fake")
+        assertTrue(runCatching { invalid.submit(RequestStage.LIKE,videoLikeFields(1,true)) }.isFailure)
+        assertTrue(calls.isEmpty())
+        val web = session("fake; bili_jct=test") {
+            if (it == RequestStage.COIN) throw IOException("disconnected")
+            if (it == RequestStage.LIKE) Reply("",503,"0") else null
+        }
+        assertTrue(runCatching { web.submit(RequestStage.LIKE,videoLikeFields(1,true)) }.isFailure)
+        assertTrue(runCatching { web.submit(RequestStage.COIN,coinFields(1,1,2)) }.isFailure)
+        web.submit(RequestStage.FAVORITE,folderFields(1,setOf(1),setOf(2)))
+        val posts = calls.filter { it.method == "POST" }
+        assertEquals(3,posts.size)
+        posts.forEach {
+            assertTrue(it.body!!.isOneShot())
+            assertNull(it.url.query)
+            val form = okio.Buffer().also { sink -> it.body!!.writeTo(sink) }.readUtf8()
+            assertTrue("csrf=test" in form)
+        }
+    }
+
+    @Test fun malformedOrChallengedNavigationNeverExpiresLogin() = runBlocking {
+        for (reply in listOf(Reply("""{"code":-101,"data":{"isLogin":true}}"""),
+            Reply("""{"code":-101,"data":{"v_voucher":"challenge"}}"""),Reply("""{"code":0,"data":{}}"""))) {
+            var expired = false
+            val web = session("fake",expired = { expired = true }) { if (it == RequestStage.NAV) reply else null }
+            assertTrue(runCatching { web.confirmLogin(null) }.exceptionOrNull() is ServiceError)
+            assertFalse(expired)
+        }
+    }
+
+    @Test fun liveAndLaterLimitsDoNotReplayOrAffectOtherStages() = runBlocking {
+        val web = session("fake; bili_jct=test") {
+            if (it == RequestStage.LIVE || it == RequestStage.LATER) Reply("",412,"80") else null
+        }
+        for (stage in listOf(RequestStage.LIVE,RequestStage.LATER)) {
+            repeat(2) {
+                assertEquals(412,(runCatching { web.read(stage,emptyMap()) }.exceptionOrNull() as ServiceError).status)
+            }
+            assertEquals(1,calls.count { it.url.encodedPath == stage.path })
+        }
+        web.read(RequestStage.SEARCH,emptyMap())
+        assertEquals(RequestStage.SEARCH.path,calls.last().url.encodedPath)
     }
 }

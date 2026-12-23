@@ -264,7 +264,7 @@ internal fun previewIndex(points: org.json.JSONArray, ms: Long): Int {
     return lo - first
 }
 
-private class Shots(info: JSONObject) {
+private class Shots(info: JSONObject,private val referer: String) {
     private val grid = ShotGrid(info)
     private var cached = -1
     private var page: Bitmap? = null
@@ -275,7 +275,7 @@ private class Shots(info: JSONObject) {
         val sheet = idx/grid.capacity
         if (sheet != cached) {
             val url = grid.url(sheet) ?: return null
-            val request = Request.Builder().url(url).header("Referer","https://www.bilibili.com/").build()
+            val request = Request.Builder().url(url).header("Referer",referer).header("User-Agent",Bili.WEB_UA).build()
             page = Bili.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
                 BitmapFactory.decodeStream(response.body?.byteStream()) ?: return null
@@ -345,7 +345,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
         if (clip.live || clip.cid <= 0 || clip.bvid.isBlank()) return@LaunchedEffect
         try {
             val data = account.read("/x/player/videoshot?bvid=${clip.bvid}&cid=${clip.cid}&index=1")
-            if ((data.optJSONArray("image")?.length() ?: 0) > 0) shots = Shots(data)
+            if ((data.optJSONArray("image")?.length() ?: 0) > 0) shots = Shots(data,"https://www.bilibili.com/video/${clip.bvid}")
         } catch (e: Exception) { e.readable() }
     }
     LaunchedEffect(shots) {

@@ -32,7 +32,7 @@ import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-internal class ShotGrid(info: JSONObject) {
+internal class ShotGrid(info: JSONObject, val referer: String = "https://www.bilibili.com/") {
     val times = info.optJSONArray("index")
     private val urls = info.optJSONArray("image")
     val columns = info.optInt("img_x_len",10).coerceIn(1,100)
@@ -72,7 +72,8 @@ internal suspend fun Clip.previewGrid(detail: suspend (String,Long) -> JSONObjec
             ?: view.optJSONArray("pages")?.optJSONObject(0)?.optLong("cid") ?: return null
     }
     if (part <= 0) return null
-    val grid = ShotGrid(read("/x/player/videoshot?$id&cid=$part&index=1"))
+    val video = if (id.startsWith("aid=")) "av" + id.substringAfter('=') else id.substringAfter('=')
+    val grid = ShotGrid(read("/x/player/videoshot?$id&cid=$part&index=1"),"https://www.bilibili.com/video/$video")
     return grid.takeIf { it.firstSheetCount > 1 && it.url(0) != null }
 }
 
@@ -101,7 +102,7 @@ internal fun previewSamples(total: Int): List<Int> {
 
 private suspend fun ShotGrid.frames(context: android.content.Context): List<ImageBitmap> {
     val request = ImageRequest.Builder(context).data(url(0))
-        .addHeader("Referer","https://www.bilibili.com/")
+        .addHeader("Referer",referer).addHeader("User-Agent",Bili.WEB_UA)
         .size(columns * 128,rows * 96).scale(Scale.FIT)
         .allowHardware(false).memoryCachePolicy(CachePolicy.DISABLED).build()
     val image = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap

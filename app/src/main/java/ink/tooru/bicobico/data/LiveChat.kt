@@ -110,34 +110,43 @@ internal fun readChatPackets(bytes: ByteArray, nested: Boolean = false, emit: (I
     }
 }
 
+internal fun chatRetry(attempt: Int, failure: Throwable): Long? =
+    if (failure is IOException && attempt in 0..2) 3000L shl attempt else null
+
 internal data class ChatEvent(val messages: List<Comment> = emptyList())
 
 internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
-    val info = chatInfo(room)
+    val owner = web
+    val uid = user?.id ?: 0L
+    val info = owner.read(RequestStage.CHAT,mapOf("id" to room.toString(),"web_location" to "444.8"))
+    owner.checkSession()
     val endpoints = info.optJSONArray("host_list").objects()
     val hosts = endpoints.filter {
         it.str("host").matches(Regex("[A-Za-z0-9.-]+[.]chat[.]bilibili[.]com")) && it.optInt("wss_port") in 1..65535
     }
-    if (hosts.isEmpty() || info.str("token").isBlank()) throw IOException()
+    if (hosts.isEmpty() || info.str("token").isBlank()) throw ServiceError("直播弹幕凭据或地址缺失")
     val endpoint = hosts[attempt % hosts.size]
     val host = endpoint.str("host") + ":" + endpoint.optInt("wss_port")
     val request = Request.Builder().url("wss://$host/sub").header("User-Agent",Bili.WEB_UA)
         .header("Origin","https://live.bilibili.com").build()
-    val join = JSONObject().put("uid",user?.id ?: 0L).put("roomid",room).put("protover",2)
+    val join = JSONObject().put("uid",uid).put("roomid",room).put("protover",2)
         .put("platform","web").put("type",2).put("key",info.str("token"))
     val connected = kotlinx.coroutines.CompletableDeferred<Unit>()
     val lastResponse = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
     val socket = socketClient.newWebSocket(request,object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (web !== owner) { close(kotlinx.coroutines.CancellationException()); return }
             webSocket.send(chatPacket(7,join.toString().encodeToByteArray()).toByteString())
         }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (web !== owner) { close(kotlinx.coroutines.CancellationException()); return }
             val messages = mutableListOf<Comment>()
             try {
                 readChatPackets(bytes.toByteArray()) { op, json ->
                     lastResponse.set(System.nanoTime())
                     if (op == 8) {
                         if (json.optInt("code",-1) == 0) {
+                            RequestStage.SOCKET.record(200)
                             connected.complete(Unit)
                             trySend(ChatEvent())
                             webSocket.send(chatPacket(2,byteArrayOf()).toByteString())
@@ -148,7 +157,8 @@ internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
             } catch (_: IOException) { close(IOException()) }
         }
         override fun onFailure(webSocket: WebSocket,t: Throwable,response: Response?) {
-            close(IOException())
+            val status = response?.code
+            close(if (status != null && status >= 400) ServiceError("直播弹幕连接失败 · HTTP $status",status) else IOException())
         }
         override fun onClosing(webSocket: WebSocket,code: Int,reason: String) {
             close(IOException())

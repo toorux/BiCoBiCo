@@ -21,20 +21,24 @@ object Bili {
     private fun request(url: String) = Request.Builder().url(url).header("User-Agent", if (url.startsWith(LIVE)) WEB_UA else UA)
         .header("Referer", if (url.startsWith(LIVE)) "https://live.bilibili.com/" + url.substringAfter("gethistory?roomid=","") else "https://www.bilibili.com/").build()
 
+    private val publicLimits = EndpointLimits()
+
     private fun get(path: String): JSONObject {
-        val url = if (path.startsWith("/")) API + path else path
-        val json = client.newCall(request(url)).execute().use { res ->
-            if (!res.isSuccessful) throw ServiceError("服务暂不可用 · HTTP ${res.code}")
-            JSONObject(res.body?.string() ?: throw IOException())
-        }
-        if (json.optInt("code", -1) != 0) throw ServiceError(
-            when (json.optInt("code")) {
-                -101 -> "需要登录 B 站"
-                -412, -352 -> "访问暂时受限，请稍后再试"
-                else -> json.str("message").take(60).ifBlank { "服务暂不可用" }
+        val request = request(if (path.startsWith("/")) API + path else path)
+        publicLimits.check(request.url)
+        return client.newCall(request).execute().use { response ->
+            val after = response.header("Retry-After")
+            if (!response.isSuccessful) {
+                publicLimits.record(request.url,response.code,after)
+                throw ServiceError("服务暂不可用 · HTTP ${response.code}",response.code)
             }
-        )
-        return json
+            val json = JSONObject(response.body?.string() ?: throw IOException())
+            val code = json.optInt("code",-1)
+            publicLimits.record(request.url,code,after)
+            if (code == -101) throw SignedOut()
+            if (code != 0) throw ServiceError("请求失败（$code）",code)
+            json
+        }
     }
 
     private fun liveRooms() = rooms(get("$LIVE/xlive/web-interface/v1/webMain/getList?platform=web")
@@ -63,8 +67,8 @@ object Bili {
     internal suspend fun details(source: Clip, account: Account): Detail = withContext(Dispatchers.IO) {
         when {
             source.live -> {
-                val j = get("$LIVE/room/v1/Room/get_info?room_id=${source.room}").getJSONObject("data")
-                if (j.optInt("live_status") != 1) throw ServiceError("主播暂未开播")
+                val j = account.web.read(RequestStage.ROOM,mapOf("room_id" to source.room.toString()))
+                checkRoom(j)
                 Detail(source.copy(room = j.optLong("room_id",source.room),mid = j.optLong("uid",source.mid),
                     title = j.str("title").ifBlank { source.title },views = j.optLong("online",source.views),
                     cover = j.str("user_cover").secureUrl().ifBlank { j.str("keyframe").secureUrl() }.ifBlank { source.cover },
@@ -113,33 +117,32 @@ object Bili {
         }
     }
 
-    internal data class Sources(val tracks: List<Stream>, val reason: QualityReason? = null)
+    internal data class Sources(val tracks: List<Stream>, val reason: QualityReason? = null, val resumeMs: Long? = null)
 
     internal suspend fun playback(c: Clip, quality: Int, account: Account, progressive: Boolean = false,
                                   previousMarks: List<VideoMark> = emptyList()): Sources = withContext(Dispatchers.IO) {
         if (c.live) return@withContext Sources(listOf(account.livePlayback(c.room,quality)))
-        vodPlayback(c,quality,account.web,account.user,progressive,previousMarks,account::read)
+        vodPlayback(c,quality,account.web,account.user,progressive,previousMarks)
     }
 
     internal suspend fun vodPlayback(c: Clip, quality: Int, owner: WebRequests, user: Profile?,
-                                     progressive: Boolean, previousMarks: List<VideoMark>,
-                                     episodeData: suspend (String) -> JSONObject): Sources {
+                                     progressive: Boolean, previousMarks: List<VideoMark>): Sources {
         var marks = previousMarks
+        var resume: Long? = null
         var reason: QualityReason? = null
         var firstNetworkFailure: IOException? = null
         suspend fun formats(q: Int): JSONObject? {
             try {
                 owner.checkSession()
                 return if (c.episode == 0L) owner.videoFormats(c,q)
-                else episodeData("/pgc/player/web/v2/playurl?ep_id=${c.episode}&cid=${c.cid}&qn=$q&fnval=4048&fnver=0&fourk=1")
-                    .optJSONObject("video_info")
+                else owner.episodeFormats(c,q).also { if (resume == null) resume = it.progress }.info
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (e: SignedOut) { throw e }
               catch (e: Exception) {
                 reason = if (e is IOException || e.cause is IOException) QualityReason.NETWORK else QualityReason.API
                 qualityEvent(q,null,null,requireNotNull(reason),user,(e as? ServiceError)?.status ?: 0)
-                if (c.episode == 0L && e !is IOException) throw e
-                if (e is IOException && firstNetworkFailure == null) firstNetworkFailure = e
+                if (e !is IOException) throw e
+                if (firstNetworkFailure == null) firstNetworkFailure = e
                 return null
             }
         }
@@ -150,10 +153,14 @@ object Bili {
                 formats(quality)
             } else null
             if (first == null && reason == QualityReason.NETWORK) throw firstNetworkFailure ?: IOException("播放地址请求失败")
-            if (c.episode == 0L && first != null && !first.usableFormats())
+            if (first != null && !first.usableFormats())
                 throw ServiceError("当前内容需要会员权限或受版权保护")
             if (first != null && first.usableFormats()) {
-                if (c.episode > 0) marks = streamMarks(first)
+                if (c.episode > 0) {
+                    marks = streamMarks(first)
+                    if (first.optJSONObject("dash")?.optJSONArray("video").objects().none { it.optInt("id") == quality })
+                        first.restriction(quality,user)?.let { throw ServiceError(it.label) }
+                }
                 val missing = first.missingQuality(quality,user)
                 val extra = missing?.let { formats(it) }?.takeIf { it.usableFormats() }
                 if (missing != null && extra == null && reason == QualityReason.NETWORK)
@@ -162,11 +169,11 @@ object Bili {
                 val choices = dashChoices(first,quality,extra) { track ->
                     deviceSupports(track).also { if (!it && track.optInt("id") == quality) rejected = true }
                 }.map { it.copy(marks = marks) }
-                if (choices.firstOrNull()?.quality == quality) return Sources(choices)
+                if (choices.firstOrNull()?.quality == quality) return Sources(choices,resumeMs = resume)
                 reason = if (rejected) QualityReason.DEVICE else first.restriction(quality,user)
                     ?: reason ?: QualityReason.MISSING
                 qualityEvent(quality,null,choices.firstOrNull(),requireNotNull(reason),user)
-                if (choices.isNotEmpty()) return Sources(choices,reason)
+                if (choices.isNotEmpty()) return Sources(choices,reason,resume)
                 if (c.episode == 0L && (reason == QualityReason.LOGIN || reason == QualityReason.VIP))
                     throw ServiceError(requireNotNull(reason).label)
             } else if (reason == null) {
@@ -175,15 +182,16 @@ object Bili {
             }
         }
         owner.checkSession()
-        return Sources(listOf(progressiveStream(c,quality,owner,marks,episodeData)),reason)
+        return Sources(listOf(progressiveStream(c,quality,owner,marks)),reason,resume)
     }
 
-    private suspend fun progressiveStream(c: Clip, quality: Int, owner: WebRequests, marks: List<VideoMark>,
-                                          episodeData: suspend (String) -> JSONObject): Stream {
+    private suspend fun progressiveStream(c: Clip, quality: Int, owner: WebRequests, marks: List<VideoMark>): Stream {
         val body = if (c.episode == 0L) {
             owner.read(RequestStage.HTML5,mapOf("bvid" to c.bvid,"cid" to c.cid.toString(),
                 "qn" to quality.toString(),"fnval" to "0","platform" to "html5"))
-        } else episodeData("/pgc/player/web/playurl/html5?ep_id=${c.episode}&cid=${c.cid}&qn=$quality&fnval=1&platform=html5")
+        } else owner.read(RequestStage.PGC_HTML,mapOf("ep_id" to c.episode.toString(),
+            "cid" to c.cid.toString(),"qn" to quality.toString(),"fnval" to "1","platform" to "html5"))
+            .also { checkEpisodeAccess(it) }
         if (body.optInt("is_preview") == 1 || body.optBoolean("is_preview") || body.optBoolean("is_drm") || body.optInt("is_drm") == 1)
             throw ServiceError("当前内容需要会员权限或受版权保护")
         val result = stream(body, false).copy(marks = (marks + streamMarks(body)).distinctBy { it.kind })
@@ -195,6 +203,8 @@ object Bili {
                 .tag(RequestStage::class.java,RequestStage.VIDEO).build()
             try {
                 check.newCall(probe).execute().use { response ->
+                    if (response.code in setOf(401,403,412,429) || !response.isSuccessful && response.header("Retry-After") != null)
+                        throw ServiceError("媒体访问受限 · HTTP ${response.code}",response.code)
                     if (response.isSuccessful) {
                         val length = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
                         return result.copy(url = url, videoBackup = if (c.episode == 0L) urls - url else emptyList(), length = if (response.code == 206)
@@ -205,15 +215,6 @@ object Bili {
         }
         if (c.episode > 0) throw ServiceError("暂时无法连接片源，请换一集或重试")
         return result.copy(videoBackup = urls.drop(1))
-    }
-
-    suspend fun tags(bvid: String) = withContext(Dispatchers.IO) {
-        try {
-            tagNames(get("/x/tag/archive/tags?bvid=$bvid").getJSONArray("data"))
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            tagNames(get("/x/web-interface/view/detail?bvid=$bvid").getJSONObject("data").getJSONArray("Tags"))
-        }
     }
 
     suspend fun liveChat(room: Long) = withContext(Dispatchers.IO) {
@@ -236,3 +237,9 @@ internal fun ordinaryDetail(source: Clip, j: JSONObject): Detail {
 }
 
 internal suspend fun Account.details(source: Clip) = Bili.details(source,this)
+
+
+internal suspend fun Account.videoTags(clip: Clip) = tagNames(web.read(RequestStage.TAGS,buildMap {
+    put("bvid",clip.bvid)
+    if (clip.cid > 0) put("cid",clip.cid.toString())
+}).optJSONArray("items"))

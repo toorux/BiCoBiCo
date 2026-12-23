@@ -60,7 +60,7 @@ import ink.tooru.bicobico.data.Stream
 import kotlinx.coroutines.delay
 
 internal fun playbackHttp(dash: Boolean, live: Boolean = false) = DefaultHttpDataSource.Factory()
-    .setUserAgent(if (dash) Bili.WEB_UA else Bili.UA)
+    .setUserAgent(if (dash || live) Bili.WEB_UA else Bili.UA)
     .setConnectTimeoutMs(3500)
     .setDefaultRequestProperties(if (live) mapOf("Referer" to "https://live.bilibili.com/") else
         mapOf("Referer" to "https://www.bilibili.com/", "Origin" to "https://www.bilibili.com"))
@@ -232,7 +232,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         private set
     private fun buffering(active: Boolean) {
         metrics.buffering(active)
-        if (cdn != null) waitingSince = if (active) waitingSince ?: cdnNow() else null
+        if (cdn != null || live) waitingSince = if (active) waitingSince ?: cdnNow() else null
     }
     var stereo by mutableStateOf(stereo)
         private set
@@ -312,6 +312,10 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     var recovering by mutableStateOf(false)
         private set
     var ended by mutableStateOf(false)
+    var mediaRestricted = false
+        private set
+    var rendered by mutableStateOf(false)
+        private set
     var errorCause: Throwable? = null
         private set
     var errorCode = 0
@@ -541,7 +545,9 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                 .also { panelAudio = it }
         } else androidx.media3.exoplayer.DefaultRenderersFactory(context)
         builder.setRenderersFactory(if (live || format.render) factory else detailRenderers(factory) { renderer })
-        val p = builder.setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
+        val sources = DefaultMediaSourceFactory(http)
+        if (live) sources.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
+        val p = builder.setMediaSourceFactory(sources).build()
         exo = p
         p.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format,
@@ -597,12 +603,17 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                     ready = true; tick()
                 }
                 ended = state == Player.STATE_ENDED
+                if (live && ended) fail("直播流已结束，请刷新房间")
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 buffering(playWhenReady && p.playbackState == Player.STATE_BUFFERING)
                 renderer?.paused = !playWhenReady
             }
-            override fun onRenderedFirstFrame() { metrics.firstFrame() }
+            override fun onRenderedFirstFrame() {
+                if (live && !rendered) RequestStage.FRAME.record(200)
+                rendered = true
+                metrics.firstFrame()
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 metrics.playing(isPlaying)
                 playing = isPlaying
@@ -622,6 +633,9 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                 .createMediaSource(MediaItem.fromUri(line.urls.first()))
             val video = track(lines.video)
             p.setMediaSource(lines.audio?.let { MergingMediaSource(true,video,track(it)) } ?: video)
+        } else if (live) {
+            val mime = if (stream.liveLines[stream.liveIndex].format == "flv") "video/x-flv" else "application/x-mpegURL"
+            p.setMediaItem(MediaItem.Builder().setUri(stream.url).setMimeType(mime).build())
         } else p.setMediaItem(MediaItem.fromUri(stream.url))
         if (!live && start > 0) p.seekTo(start)
         p.prepare()
@@ -741,7 +755,27 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         Diagnostics.record(AppEvent.PLAYER_ERROR)
         Log.w("BiCoBiCo",message)
         errorCode = code
-        error = message
+        val denied = http as? HttpDataSource.InvalidResponseCodeException
+        val status = denied?.responseCode
+        mediaRestricted = status in setOf(401,403,412,429) ||
+            denied?.headerFields?.keys?.any { it.equals("Retry-After",true) } == true
+        error = if (live) {
+            when {
+                status != null -> {
+                    RequestStage.LIVE_MEDIA.record(status)
+                    if (status == 410) "直播地址已过期，请刷新房间"
+                    else "直播媒体请求失败 · HTTP $status，请稍后刷新"
+                }
+                stage in setOf("decoderInit","decode") || !rendered && stage == "timeout" -> {
+                    RequestStage.FRAME.record(200,invalid = true)
+                    "直播解码失败或首帧超时，请切换线路或降低画质"
+                }
+                else -> {
+                    RequestStage.LIVE_MEDIA.record(0,invalid = stage == "parse")
+                    "直播媒体中断，请刷新或更换线路"
+                }
+            }
+        } else if (mediaRestricted) "媒体访问受限 · HTTP $status，请稍后重试" else message
         playing = false
     }
     var seekRevision by androidx.compose.runtime.mutableIntStateOf(0)
@@ -857,6 +891,12 @@ internal fun VideoPanel(session: Playback, stream: Stream, start: Long, fit: Pic
             val untilSkip = session.nextSkipMs?.minus(session.position)?.takeIf { it > 0 }
             delay(if (untilSkip == null) interval else (untilSkip / session.speed).toLong().coerceIn(16L,interval))
         } while (true)
+    }
+    LaunchedEffect(session,session.playing,session.rendered) {
+        if (session.live && session.playing && !session.rendered) {
+            delay(12000)
+            if (!session.rendered && session.playing) session.fail("首帧超时",PlaybackException.ERROR_CODE_TIMEOUT)
+        }
     }
     LaunchedEffect(session, session.ready) {
         if (!session.ready) {

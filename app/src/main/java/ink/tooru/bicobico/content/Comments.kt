@@ -102,6 +102,9 @@ internal class Replies(val ownerScope: CoroutineScope? = null, val likes: Commen
     val pageIndex = PageIndex<Comment,Long> { it.id.takeIf { id -> id > 0 } }
     var list by mutableStateOf<List<Comment>>(emptyList())
     var total by mutableStateOf<Int?>(null)
+    var offset = ""
+    var revision = -1
+    val offsets = mutableSetOf<String>()
     var newest by mutableStateOf(false)
     var page by mutableIntStateOf(1)
     var done by mutableIntStateOf(0)
@@ -245,16 +248,24 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
     }
     val control = rememberRefreshControl()
     fun refresh() { done = 0; page = 1; request++; onRefresh() }
-    LaunchedEffect(aid, newest, page, request) {
+    LaunchedEffect(aid, newest, page, request, account.revision) {
+        if (revision != account.revision) {
+            revision = account.revision
+            list = emptyList()
+            done = 0
+            if (page != 1) { page = 1; return@LaunchedEffect }
+        }
         if (aid == 0L || done == page) return@LaunchedEffect
         loading = true
         error = null
         try {
-            val next = account.comments(aid, page, newest, parent?.id ?: 0, type)
+            if (page == 1) { offset = ""; offsets.clear() }
+            val next = account.comments(aid, page, newest, parent?.id ?: 0, type,offset)
             likes.sync(next.items)
             list = if (page == 1) next.items else pageIndex.append(list,next.items)
             total = next.total
-            more = next.more
+            offset = next.offset.orEmpty()
+            more = next.more && (next.offset == null || offsets.add(offset))
             done = page
             if (page == 1) scroll.scrollToItem(0)
         } catch (e: Exception) { error = e.readable() }

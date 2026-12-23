@@ -1,7 +1,6 @@
 package ink.tooru.bicobico.data
 
 import org.json.JSONObject
-import java.net.URLEncoder
 
 import ink.tooru.bicobico.domain.model.*
 
@@ -51,14 +50,15 @@ internal class RemoteSearchRepository(private val account: Account) : SearchRepo
         "page_size" to "20","platform" to "pc","web_location" to "1430654")
     if (kind == SearchKind.VIDEO && order.isNotEmpty()) params["order"] = order
     val session = web
-    val stage = if (session.canSign) RequestStage.SEARCH else RequestStage.PUBLIC_SEARCH
+    val stage = if (user != null || session.canSign) RequestStage.SEARCH else RequestStage.PUBLIC_SEARCH
     val data = session.read(stage,params)
     searchResults(data,kind,page)
     }
 }
 
 internal suspend fun Account.suggestions(term: String): List<String> {
-    val data = read("/x/web-interface/suggest?term="+URLEncoder.encode(term,"UTF-8")+"&highlight=0")
+    val data = web.read(RequestStage.SUGGEST,mapOf("term" to term.trim(),"highlight" to "0",
+        "spmid" to "333.1365","web_location" to "333.1365"))
     return data.optJSONObject("result")?.optJSONArray("tag").objects()
         .map { it.str("value").ifBlank { it.str("name") }.plain() }.filter { it.isNotBlank() }.distinct().take(9)
 }

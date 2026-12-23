@@ -33,8 +33,26 @@ internal suspend fun Account.creator(mid: Long): CreatorCard {
         c.optJSONObject("Official")?.str("title").orEmpty())
 }
 
-internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, root: Long, type: Int): CommentPage {
-    val endpoint = if (root == 0L) "reply?sort=${if (newest) 0 else 2}" else "reply/reply?root=$root"
+internal fun guestCommentFields(oid: Long,type: Int,newest: Boolean,offset: String) = mapOf(
+    "oid" to oid.toString(),"type" to type.toString(),"mode" to if (newest) "2" else "3",
+    "pagination_str" to JSONObject().put("offset",offset).toString())
+
+internal fun guestComments(data: JSONObject,page: Int,offset: String): CommentPage {
+    val result = commentPage(data,page)
+    val cursor = data.optJSONObject("cursor") ?: return result.copy(more = false)
+    val next = cursor.optJSONObject("pagination_reply")?.str("next_offset")
+        ?.takeIf { it.isNotBlank() && it != offset && !cursor.optBoolean("is_end") && cursor.optInt("is_end") == 0 }
+    return result.copy(total = cursor.optInt("all_count",-1).takeIf { it >= 0 } ?: result.total,
+        more = next != null,offset = next)
+}
+
+internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, root: Long, type: Int,
+                                      offset: String = ""): CommentPage {
+    if (root == 0L && user == null) {
+        val data = web.read(RequestStage.COMMENTS,guestCommentFields(oid,type,newest,offset))
+        return guestComments(data,page,offset)
+    }
+    val endpoint = if (root == 0L) "reply?sort=${if (newest) 0 else 1}" else "reply/reply?root=$root&sort=1"
     return commentPage(read("/x/v2/$endpoint&type=$type&oid=$oid&pn=$page&ps=20"),page,thread = root != 0L)
 }
 

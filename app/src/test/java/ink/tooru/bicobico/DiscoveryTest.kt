@@ -26,13 +26,13 @@ class DiscoveryTest {
         val input = JSONObject("""{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":400,"desc":"蓝光"},
             {"qn":20000,"desc":"4K"}],"stream":[{"protocol_name":"http_hls","format":[
             {"format_name":"ts","codec":[{"codec_name":"avc","current_qn":400,"accept_qn":[80,400,400],
-            "base_url":"/stream.m3u8","url_info":[{"host":"//first","extra":"?a=1"},{"host":"https://next"}]}]}]}]}}}""")
+            "base_url":"/stream.m3u8","url_info":[{"host":"//first.bilivideo.com","extra":"?a=1"},{"host":"https://next.bilivideo.com"}]}]}]}]}}}""")
         val stream = liveStream(input)!!
         assertEquals(400,stream.quality)
         assertEquals(listOf(400,80),stream.options)
         assertEquals("流畅",stream.labels[80])
-        assertEquals("https://first/stream.m3u8?a=1",stream.url)
-        assertEquals(listOf("https://next/stream.m3u8"),stream.videoBackup)
+        assertEquals("https://first.bilivideo.com/stream.m3u8?a=1",stream.url)
+        assertEquals(listOf("https://next.bilivideo.com/stream.m3u8"),stream.videoBackup)
         assertNull(liveStream(JSONObject()))
     }
 
@@ -82,5 +82,35 @@ class DiscoveryTest {
         assertEquals("https://photo",chat.avatar)
         assertEquals(1,mergeChat(emptyList(),listOf(chat,history),5000).size)
         assertNull(liveMessage(JSONObject().put("cmd","ROOM_CHANGE")))
+    }
+
+    @Test fun liveRanksCompatibleTracksAndRetainsSignedLines() {
+        val data = JSONObject("""{"playurl_info":{"playurl":{"stream":[
+            {"protocol_name":"http_stream","format":[{"format_name":"flv","codec":[
+            {"codec_name":"hevc","current_qn":400,"base_url":"/bad","url_info":[{"host":"//a.bilivideo.com"}]},
+            {"codec_name":"avc","current_qn":400,"base_url":"/ok.flv","url_info":[{"host":"//b.bilivideo.com"},
+            {"host":"//b.bilivideo.com.invalid"},{"host":"//127.0.0.1"}]}]}]},
+            {"protocol_name":"http_hls","format":[{"format_name":"fmp4","codec":[
+            {"codec_name":"avc","current_qn":400,"accept_qn":[15000,30000,80],"base_url":"/a",
+            "url_info":[{"host":"//a.bilivideo.com","extra":"?a=one%2Btwo&b=x%3D"}]}]}]}
+        ]}}}""")
+        val hls = liveStream(data,400)!!
+        assertEquals(listOf(400,80),hls.options)
+        assertEquals("https://a.bilivideo.com/a?a=one%2Btwo&b=x%3D",hls.url)
+        assertEquals(2,hls.liveLines.size)
+        val flv = hls.liveLine(hls.nextLiveLine(emptySet())!!)
+        assertEquals("https://b.bilivideo.com/ok.flv",flv.url)
+        assertNull(flv.nextLiveLine(setOf(0)))
+        assertEquals(hls.url,flv.liveLine(0).url)
+        assertNull(liveStream(data,400) { false })
+    }
+
+    @Test fun closedRoomsAndChatRefusalStopRetries() {
+        for (state in listOf(0,2,-1)) assertTrue(runCatching { checkRoom(JSONObject().put("live_status",state)) }.isFailure)
+        checkRoom(JSONObject().put("live_status",1))
+        assertEquals(3000L,chatRetry(0,java.io.IOException()))
+        assertNull(chatRetry(3,java.io.IOException()))
+        assertNull(chatRetry(0,ServiceError("拒绝",412)))
+        assertNull(chatRetry(0,SignedOut()))
     }
 }

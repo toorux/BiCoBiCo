@@ -87,8 +87,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var autoplay by remember { mutableStateOf(true) }
     var muted by opts.muted
 
-    var fallback by remember { mutableStateOf(false) }
+    var fallback by remember { mutableStateOf(source.live) }
     var attempt by remember { mutableIntStateOf(0) }
+    var failedLines by remember(quality,attempt) { mutableStateOf(emptySet<Int>()) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var start by remember { mutableLongStateOf(0L) }
     val dan by opts.dan
@@ -156,6 +157,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         try {
             val sources = Bili.playback(c,quality,account,progressive,previousMarks)
             val loaded = sources.tracks.first()
+            if (c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
+                account.user != null && !source.localHistory && source.historyMs == null) {
+                sources.resumeMs?.takeIf { it > 0 && (c.duration <= 0 || it < c.duration * 1000 - 3000) }?.let {
+                    start = it
+                    qualityNotice = "已从 ${timeLabel(it/1000)} 继续播放"
+                }
+            }
             remaining = sources.tracks.drop(1)
             if (loaded.audio != null) trackOptions = loaded.options
             stream = loaded.copy(options = (loaded.options + trackOptions).distinct())
@@ -194,7 +202,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         val room = detail?.clip?.room?.takeIf { it > 0 } ?: return@LaunchedEffect
         roomError = "正在连接直播弹幕…"
         var retries = 0
-        var logged = false
+        var connectedAt = 0L
         fun addChat(messages: List<Comment>) {
             val resolved = messages.map { it.copy(emotes = bulletEmotes(it.message,emoteCatalog,it.emotes)) }
             chat = mergeChat(chat,resolved,android.os.SystemClock.elapsedRealtime())
@@ -206,25 +214,22 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         while (true) {
             try {
                 account.liveMessages(room,retries).collect { event ->
-                    retries = 0
                     if (event.messages.isEmpty()) {
+                        connectedAt = android.os.SystemClock.elapsedRealtime()
                         roomError = null
-                        android.util.Log.i("BiCoBiCo","Live chat connected")
-                    } else {
-                        if (!logged) android.util.Log.i("BiCoBiCo","Live chat incoming count=${event.messages.size}")
-                        logged = true
-                        addChat(event.messages)
-                    }
+                    } else addChat(event.messages)
                 }
+                return@LaunchedEffect
             } catch (e: Exception) {
-                roomError = e.readable() + " · 下拉重连"
-                android.util.Log.i("BiCoBiCo","Live chat unavailable: ${e.javaClass.simpleName}")
-                if (e is ServiceError || e is SignedOut) {
-                    while (true) { delay(12000); history() }
-                }
+                val message = e.readable()
+                RequestStage.SOCKET.record((e as? ServiceError)?.status ?: 0,invalid = e !is java.io.IOException && (e as? ServiceError)?.status == 0)
+                if (connectedAt > 0 && android.os.SystemClock.elapsedRealtime() - connectedAt > 60000) retries = 0
+                connectedAt = 0L
+                val wait = chatRetry(retries++,e)
+                roomError = message + if (wait == null) " · 下拉重连" else " · 正在重连"
+                if (wait == null) return@LaunchedEffect
+                delay(wait)
             }
-            delay(minOf(30000L,3000L shl minOf(retries++,4)))
-            history()
         }
     }
     val input = stream
@@ -234,7 +239,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var cdnPreference by remember(clip.key) { mutableIntStateOf(prefs.mediaLine(ordinary)) }
     var lastRefresh by remember(clip.key,attempt) { mutableStateOf<Long?>(null) }
     var refreshRevision by remember { mutableIntStateOf(0) }
-    val selectedLine = if (cdnPreference > (input?.videoBackup?.size ?: 0)) ink.tooru.bicobico.player.CDN_AUTO else cdnPreference
+    val selectedLine = if (clip.live) input?.liveIndex ?: 0 else if (cdnPreference > (input?.videoBackup?.size ?: 0)) ink.tooru.bicobico.player.CDN_AUTO else cdnPreference
     val effectiveLine = remember(input,selectedLine) { input?.effectiveLine(selectedLine) ?: selectedLine }
     val routes = remember(input,effectiveLine,refreshRevision) { ink.tooru.bicobico.player.StreamRoutes() }
     var outputRevision by remember { mutableIntStateOf(0) }
@@ -330,6 +335,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         conversionFailed = failed
     }
     fun selectLine(next: Int) {
+        if (clip.live) {
+            if (input == null || next == input.liveIndex || next !in input.liveLines.indices) return
+            preservePlayback()
+            failedLines = emptySet()
+            stream = input.liveLine(next)
+            return
+        }
         if (next == cdnPreference) return
         preservePlayback()
         cdnPreference = next
@@ -338,11 +350,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         prefs.saveLine(ordinary,next)
         lastRefresh = null
     }
-    val networkError = session?.error != null && input?.audio != null && !source.live &&
+    val restricted = session?.mediaRestricted == true && (source.live || clip.episode > 0)
+    val networkError = !restricted && session?.error != null && input?.audio != null && !source.live &&
         isNetworkFailure(session.errorCode,session.errorCause)
     var exhausted by remember(session) { mutableStateOf(false) }
     var manualRefresh by remember(session) { mutableIntStateOf(0) }
+    val liveBackup = if (source.live && failedLines.size < 3 && !restricted)
+        input?.nextLiveLine(failedLines) else null
     LaunchedEffect(session, session?.error, manualRefresh) {
+        if (restricted) return@LaunchedEffect
         if (networkError) {
             preservePlayback()
             streamError = null
@@ -401,8 +417,10 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             }
             return@LaunchedEffect
         }
-        if (session?.error != null && fallback && source.live && input != null && input.videoBackup.isNotEmpty()) {
-            stream = input.copy(url = input.videoBackup.first(),videoBackup = input.videoBackup.drop(1))
+        if (session?.error != null && input != null && liveBackup != null) {
+            failedLines = failedLines + input.liveIndex
+            qualityNotice = "直播线路失败，已切换到线路 ${liveBackup+1}"
+            stream = input.liveLine(liveBackup)
             return@LaunchedEffect
         }
         if (session != null && session.error != null && !fallback) {
@@ -424,12 +442,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         previousMarks = emptyList()
         previousQuality = 0
         trackOptions = emptyList()
-        stream = null; progressive = false; fallback = false; quality = q; attempt++
+        stream = null; progressive = false; fallback = source.live; quality = q; attempt++
+        if (source.live && session?.error != null) detail = null
         if (detail == null) reload++
     }
     // Recoverable errors are handled above. Never flash the terminal retry panel between players.
-    val recovering = if (networkError) !exhausted else session?.error != null && (session.audioMode != AudioMode.OFF || stereo ||
-        (input?.audio != null && !progressive) || !fallback || (source.live && input?.videoBackup?.isNotEmpty() == true))
+    val recovering = if (networkError) !exhausted else session?.error != null && !restricted && (session.audioMode != AudioMode.OFF || stereo ||
+        (input?.audio != null && !progressive) || !fallback || liveBackup != null)
     val failure = infoError ?: streamError ?: if (networkError && exhausted) "当前线路无法稳定播放，请重试或选择较低画质"
         else session?.error?.takeUnless { recovering }
     val active = session?.ready == true && !recovering && failure == null
@@ -888,7 +907,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                         }
                     }
                 }
-            } else if (!active) Text(if (networkError) "正在刷新播放地址…" else if (fallback) "正在尝试兼容播放…" else "正在加载视频…",
+            } else if (source.live && session?.playing == true && !session.rendered) Text("正在等待直播首帧…",color = Color.White,fontSize = 20.sp)
+            else if (!active) Text(if (networkError) "正在刷新播放地址…" else if (source.live) "正在连接直播…" else if (fallback) "正在尝试兼容播放…" else "正在加载视频…",
                 color = Color.White, fontSize = 20.sp)
         }
     }

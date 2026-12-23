@@ -22,14 +22,15 @@ internal class SubtitleState(initial: List<SubtitleTrack>?, private val prefs: S
     val selected get() = tracks?.preferredTrack(language)
     var expanded by mutableStateOf(false)
     var timeline by mutableStateOf<SubtitleTimeline?>(null)
-    var failed by mutableStateOf(false)
+    var failure by mutableStateOf<String?>(null)
+    val failed get() = failure != null
     var retry by mutableIntStateOf(0)
 
     fun toggle(value: Boolean) {
         enabled = value
         prefs.edit().putBoolean("subtitlesEnabled",value).apply()
         timeline = null
-        if (tracks != null) failed = false
+        if (tracks != null) failure = null
     }
 
     fun choose(track: SubtitleTrack) {
@@ -50,19 +51,19 @@ internal fun rememberSubtitles(clip: Clip?, cached: PartSubtitles?, visible: Boo
     val needed = state.enabled || visible || state.expanded
     LaunchedEffect(state,needed,state.retry) {
         if (needed && clip != null && !clip.live && clip.cid > 0 && state.tracks == null) {
-            state.failed = false
+            state.failure = null
             try {
                 state.tracks = subtitleTracks(account.playerData(clip))
-            } catch (e: Exception) { e.readable(); state.failed = true }
+            } catch (e: Exception) { state.failure = e.readable() }
         }
     }
     val selected = if (state.enabled) state.selected else null
     LaunchedEffect(state,selected,state.retry) {
         if (selected != null) {
-            state.failed = false
+            state.failure = null
             try {
                 state.timeline = selected.download()
-            } catch (e: Exception) { e.readable(); state.failed = true }
+            } catch (e: Exception) { state.failure = e.readable() }
         }
     }
     return state
@@ -73,7 +74,7 @@ internal fun SubtitleSettings(state: SubtitleState) {
     val tracks = state.tracks
     Group("官方字幕") {
         val hint = when {
-            state.failed -> null
+            state.failed -> state.failure
             tracks == null -> "正在获取字幕…"
             tracks.isEmpty() -> "当前视频暂无字幕"
             state.enabled && state.timeline == null -> "正在加载字幕…"
@@ -86,7 +87,7 @@ internal fun SubtitleSettings(state: SubtitleState) {
             DropdownSetting("语言",selected,tracks,{ it.label },state::choose)
         }
         if (state.failed) Choice("字幕加载失败，点击重试",false) {
-            state.failed = false
+            state.failure = null
             state.retry++
         }
     }

@@ -22,7 +22,26 @@ internal enum class RequestStage(val id: Long, val label: String, val path: Stri
     HTML5(6,"兼容播放地址","/x/player/playurl"),
     VIDEO(7,"视频媒体"), AUDIO(8,"音频媒体"),
     SEARCH(9,"搜索","/x/web-interface/wbi/search/type"),
-    PUBLIC_SEARCH(10,"普通搜索","/x/web-interface/search/type");
+    PUBLIC_SEARCH(10,"普通搜索","/x/web-interface/search/type"),
+    SUGGEST(11,"搜索联想","/x/web-interface/suggest"),
+    PLAYER(12,"字幕与进度","/x/player/wbi/v2"),
+    LATER(13,"稍后再看","/x/v2/history/toview/web"),
+    ROOM(14,"直播房间","/room/v1/Room/get_info"),
+    LIVE(15,"直播取流",LIVE_PLAY),
+    CHAT(16,"弹幕凭据",LIVE_CHAT_INFO),
+    SEND(17,"发送直播弹幕","/msg/send"),
+    LIVE_MEDIA(18,"直播媒体"), FRAME(19,"直播首帧"), SOCKET(20,"弹幕连接"),
+    OGV(21,"影视取流","/ogv/player/playview"),
+    TAGS(22,"视频标签","/x/web-interface/view/detail/tag"),
+    PREVIEW(23,"视频预览","/x/player/videoshot"),
+    COMMENTS(24,"游客评论","/x/v2/reply/main"),
+    PGC(25,"影视兼容取流","/pgc/player/web/v2/playurl"),
+    PGC_HTML(26,"影视兼容媒体","/pgc/player/web/playurl/html5"),
+    LIKE(27,"点赞","/x/web-interface/archive/like"),
+    COIN(28,"投币","/x/web-interface/coin/add"),
+    FAVORITE(29,"收藏","/x/v3/fav/resource/deal");
+
+    val write get() = this == LIKE || this == COIN || this == FAVORITE || this == SEND
 
     fun record(http: Int, code: Int = 0, invalid: Boolean = false) {
         val outcome = when {
@@ -51,8 +70,38 @@ internal fun requestSummary(values: List<Long>): String {
 internal class WebWait(val until: Long, val code: Int) {
     fun error(stage: RequestStage, now: Long): ServiceError {
         val seconds = (until - now - 1) / 1000 + 1
-        val reason = if (code == -352) "需要验证" else "访问受限"
+        val reason = when (code) {
+            -352 -> "需要验证"
+            429 -> "请求过于频繁"
+            else -> "访问受限"
+        }
         return ServiceError("${stage.label}$reason（$code），请 $seconds 秒后重试",code)
+    }
+}
+
+// Public and legacy endpoints have no fixed stage. Never retain query parameters.
+internal class EndpointLimits {
+    private val waits = mutableMapOf<String,WebWait>()
+
+    @Synchronized fun check(url: okhttp3.HttpUrl) {
+        val now = System.currentTimeMillis()
+        val key = url.host + url.encodedPath
+        val wait = waits[key] ?: return
+        if (wait.until <= now) { waits.remove(key); return }
+        throw ServiceError("请求受限（${wait.code}），请 ${(wait.until-now-1)/1000+1} 秒后重试",wait.code)
+    }
+
+    @Synchronized fun record(url: okhttp3.HttpUrl, status: Int, after: String?, feed: Boolean = false) {
+        if (status == 0) return
+        val time = System.currentTimeMillis()
+        val limit = feedLimit(status,after,time)
+        if (feed && limit != null) throw limit
+        val delay = limit?.waitMs ?: retryDelay(after,time) ?: return
+        val until = time + delay.coerceAtMost(Long.MAX_VALUE-time)
+        val key = url.host + url.encodedPath
+        if ((waits[key]?.until ?: 0) < until) waits[key] = WebWait(until,status)
+        val reason = if (status == -352) "需要验证" else "请求受限"
+        throw ServiceError("$reason（$status），请稍后重试",status)
     }
 }
 
@@ -64,13 +113,20 @@ internal class WebRequests(
     private val expired: suspend (WebRequests) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    private val writeHttp = http.newBuilder().retryOnConnectionFailure(false)
+        .followRedirects(false).followSslRedirects(false).build()
     private val contextHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
     private val contextLock = Mutex()
     private val navLock = Mutex()
+    private val playerLock = Mutex()
+    private class PlayerData(val fields: Map<String,String>, val data: JSONObject, val until: Long)
+    private var lastPlayer: PlayerData? = null
     private var context = ""
     private var contextUntil = 0L
     private class Images(val data: JSONObject, val until: Long)
     @Volatile private var images: Images? = null
+    private var verifiedProfile: Profile? = null
+    private var verifiedAt = 0L
     private var navRetry = 0L
     private var navFailure: Exception? = null
 
@@ -92,20 +148,32 @@ internal class WebRequests(
         synchronized(waits) { waits[stage] }?.takeIf { it.until > time }?.let { throw it.error(stage,time) }
     }
 
-    private suspend fun request(stage: RequestStage, query: String = "", client: String = ""): JSONObject {
+    private suspend fun request(stage: RequestStage, query: String = "", client: String = "",
+                                body: Map<String,String>? = null, page: String? = null): JSONObject {
         checkSession()
         checkWait(stage)
         val result = withContext(Dispatchers.IO) {
             val suffix = if (query.isEmpty()) "" else "?$query"
             val cookies = listOfNotNull(auth.takeUnless { stage == RequestStage.CONTEXT },client.takeIf { it.isNotEmpty() })
-            val origin = if (stage == RequestStage.SEARCH || stage == RequestStage.PUBLIC_SEARCH) "https://search.bilibili.com" else "https://www.bilibili.com"
-            val request = Request.Builder().url("https://api.bilibili.com${stage.path}$suffix")
-                .header("User-Agent",Bili.WEB_UA).header("Referer","$origin/")
+            val live = stage in setOf(RequestStage.ROOM,RequestStage.LIVE,RequestStage.CHAT,RequestStage.SEND)
+            val origin = when {
+                live -> "https://live.bilibili.com"
+                stage in setOf(RequestStage.SUGGEST,RequestStage.SEARCH,RequestStage.PUBLIC_SEARCH) -> "https://search.bilibili.com"
+                else -> "https://www.bilibili.com"
+            }
+            val base = if (live) LIVE_API else "https://api.bilibili.com"
+            val request = Request.Builder().url("$base${stage.path}$suffix")
+                .header("User-Agent",Bili.WEB_UA).header("Referer",page ?: "$origin/")
                 .header("Origin",origin).header("Accept","application/json, text/plain, */*")
+                .apply { if (body != null) post(formBody(body)) }
                 .apply { if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; ")) }.build()
             checkSession()
             try {
-                (if (stage == RequestStage.CONTEXT) contextHttp else http).newCall(request).execute().use { response ->
+                (when {
+                    body != null -> writeHttp
+                    stage == RequestStage.CONTEXT || stage == RequestStage.PLAYER -> contextHttp
+                    else -> http
+                }).newCall(request).execute().use { response ->
                     checkSession()
                     val status = response.code
                     val root = if (response.isSuccessful) try {
@@ -113,21 +181,26 @@ internal class WebRequests(
                     } catch (_: JSONException) { null } else null
                     checkSession()
                     val code = root?.optInt("code",Int.MIN_VALUE)
-                    val invalid = response.isSuccessful && (code == null || code == Int.MIN_VALUE)
-                    val data = root?.optJSONObject("data")
+                    val invalid = response.isSuccessful && (code == null || code == Int.MIN_VALUE ||
+                        stage == RequestStage.NAV && code == -101 && root.optJSONObject("data")?.optBoolean("isLogin") == true)
+                    val data = root?.optJSONObject("data") ?: when (stage) {
+                        RequestStage.PGC, RequestStage.PGC_HTML -> root?.optJSONObject("result")
+                        RequestStage.TAGS -> root?.optJSONArray("data")?.let { JSONObject().put("items",it) }
+                        RequestStage.SEND,RequestStage.LIKE,RequestStage.COIN,RequestStage.FAVORITE -> JSONObject()
+                        else -> null
+                    }
                     val guestNav = stage == RequestStage.NAV && auth == null && code == -101
                     val invalidImages = stage == RequestStage.NAV && (guestNav || code == 0) &&
                         data?.optJSONObject("wbi_img")?.let(::validImages) != true
-                    val verification = code == 0 && data?.str("v_voucher")?.isNotBlank() == true
+                    val verification = (code == 0 || code == -101) && data?.str("v_voucher")?.isNotBlank() == true
                     stage.record(status,if (invalid || guestNav) 0 else code ?: 0,
                         invalid || code == 0 && data == null || invalidImages || verification)
-                    if (verification) throw ServiceError("${stage.label}需要验证，请在 B 站完成验证后重试")
                     if (invalid) throw ServiceError("${stage.label}响应异常")
-                    val failure = code ?: status
+                    val failure = if (verification) -352 else code ?: status
                     val time = now()
                     val retryAfter = response.header("Retry-After")
                     val delay = feedLimit(failure,retryAfter,time)?.waitMs
-                        ?: if (!response.isSuccessful) retryDelay(retryAfter,time) else null
+                        ?: if (failure != 0) retryDelay(retryAfter,time) else null
                     if (delay != null) {
                         val wait = WebWait(time + delay.coerceAtMost(Long.MAX_VALUE-time),failure)
                         synchronized(waits) {
@@ -139,7 +212,14 @@ internal class WebRequests(
                     if (!response.isSuccessful) throw ServiceError("${stage.label}失败 · HTTP $status",status)
                     if (code == -101 && !guestNav) throw SignedOut()
                     if (code != 0 && !guestNav) {
-                        val message = root?.str("message").orEmpty().take(60).ifBlank { "请求失败" }
+                        val message = when (failure) {
+                            -10403, 6002003 -> "没有播放权限，请检查会员、版权和地区限制"
+                            -403 -> "请求未获授权"
+                            -111 -> "操作凭据无效，请重新登录"
+                            87008 -> "当前视频需要专属观看权限"
+                            -404 -> "内容不存在"
+                            else -> "请求被拒绝"
+                        }
                         throw ServiceError("${stage.label} · $message（$code）",failure)
                     }
                     data ?: throw ServiceError("${stage.label}数据缺失")
@@ -175,6 +255,8 @@ internal class WebRequests(
         val data = request(RequestStage.NAV,client = clientCookies())
         checkSession()
         val verified = if (auth != null) profile(data) else null
+        verifiedProfile = verified
+        verifiedAt = now()
         val keys = data.optJSONObject("wbi_img")?.takeIf { validImages(it) }
         images = keys?.let { Images(it,now() + 6 * 3600_000L) }
         if (keys == null) {
@@ -185,7 +267,9 @@ internal class WebRequests(
     }
 
     suspend fun verify(): Profile = navLock.withLock {
+        checkSession()
         checkWait(RequestStage.NAV)
+        verifiedProfile?.takeIf { canSign && now()-verifiedAt in 0..1500 }?.let { return@withLock it }
         navigation() ?: throw SignedOut()
     }
 
@@ -219,18 +303,70 @@ internal class WebRequests(
         }
     }
 
+    suspend fun signedQuery(fields: Map<String,String>): String {
+        ensureImages()
+        checkSession()
+        return cachedQuery(fields) ?: throw ServiceError("签名信息缺失，请稍后重试")
+    }
+
+    // A late -101 cannot invalidate a newer verification, even for the same account.
+    fun verificationStamp(): Any? = images
+    suspend fun confirmLogin(stamp: Any?) {
+        if (auth == null) return
+        navLock.withLock {
+            checkSession()
+            if (images !== stamp) return@withLock
+            images = null
+        }
+        ensureImages()
+    }
+
+    suspend fun submit(stage: RequestStage, fields: Map<String,String>): JSONObject {
+        require(stage.write)
+        val csrf = (auth ?: throw SignedOut()).substringAfter("; bili_jct=","")
+        if (csrf.isBlank()) throw ServiceError("旧登录缺少操作凭据，请重新登录")
+        val body = fields + ("csrf" to csrf)
+        return if (stage == RequestStage.SEND)
+            dispatch(stage,mapOf("web_location" to "444.8"),body + ("csrf_token" to csrf))
+        else dispatch(stage,emptyMap(),body)
+    }
+
     suspend fun read(stage: RequestStage, fields: Map<String,String>): JSONObject {
+        require(!stage.write)
+        if (stage != RequestStage.PLAYER) return dispatch(stage,fields,null)
+        // Progress, chapters and subtitles can all open for the same part at once.
+        return playerLock.withLock {
+            checkSession()
+            lastPlayer?.takeIf { it.fields == fields && it.until > now() }?.let { return@withLock it.data }
+            dispatch(stage,fields,null).also { lastPlayer = PlayerData(fields.toMap(),it,now()+3000) }
+        }
+    }
+
+    private suspend fun dispatch(stage: RequestStage, fields: Map<String,String>, body: Map<String,String>?): JSONObject {
+        if ((body != null || stage == RequestStage.LATER) && auth == null) throw SignedOut()
         require(stage.path.isNotEmpty() && stage != RequestStage.CONTEXT && stage != RequestStage.NAV)
         checkSession()
         checkWait(stage)
-        val client = clientCookies()
-        val unsigned = stage == RequestStage.HTML5 || stage == RequestStage.PUBLIC_SEARCH
+        if (stage == RequestStage.COMMENTS && auth != null) throw CancellationException()
+        val client = if (stage == RequestStage.COMMENTS) "" else clientCookies()
+        val unsigned = stage.write && stage != RequestStage.SEND || stage in setOf(RequestStage.HTML5,RequestStage.PUBLIC_SEARCH,RequestStage.ROOM,
+            RequestStage.TAGS,RequestStage.PREVIEW,RequestStage.COMMENTS,RequestStage.PGC,RequestStage.PGC_HTML)
         if (!unsigned) ensureImages()
         val used = images
         val query = if (unsigned) fields.entries.joinToString("&") {
             it.key + "=" + java.net.URLEncoder.encode(it.value,"UTF-8")
         } else cachedQuery(fields) ?: throw ServiceError("签名信息缺失，请稍后重试")
-        return try { request(stage,query,client) }
+        val page = when (stage) {
+            RequestStage.ROOM,RequestStage.LIVE,RequestStage.CHAT,RequestStage.SEND ->
+                (fields["room_id"] ?: fields["id"] ?: body?.get("roomid"))?.toLongOrNull()?.let { "https://live.bilibili.com/$it" }
+            RequestStage.PLAYER,RequestStage.PREVIEW,RequestStage.TAGS -> fields["bvid"]
+                ?.takeIf { it.matches(Regex("BV[a-zA-Z0-9]+")) }?.let { "https://www.bilibili.com/video/$it" }
+                ?: fields["aid"]?.toLongOrNull()?.let { "https://www.bilibili.com/video/av$it" }
+            RequestStage.LIKE,RequestStage.COIN,RequestStage.FAVORITE ->
+                (body?.get("aid") ?: body?.get("rid"))?.toLongOrNull()?.let { "https://www.bilibili.com/video/av$it" }
+            else -> null
+        }
+        return try { request(stage,query,client,body,page) }
         catch (e: SignedOut) {
             // Only nav can confirm expiry. A content endpoint may require login for this resource.
             if (auth != null && used != null) navLock.withLock {

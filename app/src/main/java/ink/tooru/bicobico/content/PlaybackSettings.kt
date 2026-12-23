@@ -577,6 +577,11 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     Setting("自动播放下一条",opts.autoNext) { opts.autoNext = it }
                 }
             }
+            if (live && stream != null && stream.liveLines.isNotEmpty()) Group("直播线路") {
+                DropdownSetting("视频线路",stream.liveIndex,stream.liveLines.indices.toList(),
+                    { "线路 ${it+1} · ${stream.liveLines[it].label}" },selectLine)
+                SettingHint("仅使用直播间提供的同画质线路，播放失败时最多自动切换三次")
+            }
             if (!live && (ordinary || stream?.audio != null)) CdnSettings(stream,ordinary,cdnPreference,selectLine)
             if (!live && p != null) {
                 Text("倍速",color = secondary,fontSize = 15.sp)

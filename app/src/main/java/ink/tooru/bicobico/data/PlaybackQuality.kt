@@ -56,6 +56,11 @@ private val decoders by lazy {
     MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
 }
 
+internal fun liveDecoder(codec: String): Boolean = try {
+    val mime = if (codec == "hevc") "video/hevc" else "video/avc"
+    decoders.any { decoder -> decoder.supportedTypes.any { it.equals(mime,true) } }
+} catch (_: RuntimeException) { codec == "avc" }
+
 internal fun decoderAcceleration(name: String): String? = try {
     decoders.find { it.name == name }?.let {
         when {

@@ -28,6 +28,18 @@ private const val PASSPORT = "https://passport.bilibili.com/x/passport-login/web
 private const val API = "https://api.bilibili.com"
 private const val LIVE_MESSAGE = "https://api.live.bilibili.com/msg/send"
 
+// OkHttp can otherwise replay a buffered POST on a 503 with Retry-After: 0.
+internal fun oneShot(body: okhttp3.RequestBody) = object : okhttp3.RequestBody() {
+    override fun isOneShot() = true
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
+    override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+}
+
+internal fun formBody(fields: Map<String,String>) = oneShot(FormBody.Builder().apply {
+    fields.forEach { (k,v) -> add(k,v) }
+}.build())
+
 private class Vault(context: Context) {
     private val file = File(context.noBackupFilesDir, "account.bin")
     private fun key(): SecretKey {
@@ -161,6 +173,7 @@ internal class Account(context: Context) {
     private val loginLock = Mutex()
     private val vault = Vault(context.applicationContext)
     private val http = Bili.client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val writeHttp = http.newBuilder().retryOnConnectionFailure(false).build()
     private val resumeHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
     @Volatile internal var web: WebRequests = WebRequests(http,null,expired = { owner ->
         withContext(Dispatchers.Main.immediate) { expire(owner) }
@@ -178,25 +191,38 @@ internal class Account(context: Context) {
         private set
 
     private suspend fun fetch(url: String, auth: String? = null, fields: Map<String, String>? = null): Pair<JSONObject,List<Cookie>> {
+        val owner = web
+        val stamp = owner.verificationStamp()
         val profileRequest = fields == null && url.startsWith("$API/") && isProfileEndpoint(url.toHttpUrl())
-        if (!profileRequest) return execute(url,auth,fields,"")
-        val session = revision
-        val clientCookies = web.clientCookies()
-        if (session != revision || (auth != null && auth != cookie)) throw CancellationException()
-        return execute(url,auth,null,clientCookies)
+        val client = if (profileRequest) owner.clientCookies() else ""
+        owner.checkSession()
+        if (auth != null && auth != cookie) throw CancellationException()
+        return try {
+            execute(url,auth,fields,client).also { owner.checkSession() }
+        } catch (e: SignedOut) {
+            owner.checkSession()
+            if (auth != null) {
+                owner.confirmLogin(stamp)
+                throw ServiceError("此操作需要登录授权（-101）",-101)
+            }
+            throw e
+        }
     }
+
+    private val cooldowns = EndpointLimits()
 
     private suspend fun execute(url: String, auth: String?, fields: Map<String,String>?, clientCookies: String,
                                 upload: MultipartBody? = null) =
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
-            val agent = if (chat || "/player/wbi/v2?" in url || "/heartbeat" in url || "/feedback/dislike" in url || url.startsWith("$LIVE_API/") || ("playurl?" in url && "fnval=4048" in url) || "/search/type?" in url || "/videoshot?" in url || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")) Bili.WEB_UA else Bili.UA
+            val desktop = chat || "/heartbeat" in url || "/feedback/dislike" in url ||
+                url.startsWith("$LIVE_API/") || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")
+            val agent = if (desktop) Bili.WEB_UA else Bili.UA
             val request = Request.Builder().url(url).header("User-Agent", agent)
                 .header("Accept", "application/json, text/plain, */*")
                 .header("Referer", when {
                     chat -> "https://message.bilibili.com/"
                     url.startsWith("$LIVE_API/") -> "https://live.bilibili.com/"
-                    "/search/type?" in url -> "https://search.bilibili.com/"
                     "/feed/space?" in url ->
                         "https://space.bilibili.com/${url.toHttpUrl().queryParameter("host_mid")}/dynamic"
                     "/space/wbi/arc/search?" in url ->
@@ -205,19 +231,20 @@ internal class Account(context: Context) {
                     else -> "https://www.bilibili.com/"
                 }).apply {
                     if (chat) header("Origin","https://message.bilibili.com")
-                    if (upload != null) post(upload)
+                    if (upload != null) post(oneShot(upload))
                     if ("/feed/space?" in url || "/space/wbi/arc/search?" in url)
                         header("Origin","https://space.bilibili.com")
-                    fields?.let { params -> post(FormBody.Builder().apply { params.forEach { (k,v) -> add(k,v) } }.build()) }
+                    fields?.let { params -> post(formBody(params)) }
                     if (auth != null) {
                         require(url.startsWith("$API/") || url.startsWith("https://api.vc.bilibili.com/") ||
-                            url.startsWith("https://message.bilibili.com/") || (fields == null && url.startsWith("$LIVE_API/")) || (fields != null && url.startsWith("$LIVE_MESSAGE?")))
+                            url.startsWith("https://message.bilibili.com/") || (fields == null && url.startsWith("$LIVE_API/")))
                     }
                     val cookies = listOfNotNull(auth,clientCookies.takeIf { it.isNotEmpty() })
                     if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; "))
                 }.build()
-            val resume = "/player/wbi/v2?" in url || "/player/v2?" in url || "/season/user/status?" in url
-            (if (resume) resumeHttp else http).newCall(request).execute().use { response ->
+            val resume = "/season/user/status?" in url
+            cooldowns.check(request.url)
+            (if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http).newCall(request).execute().use { response ->
                 val feed = url.startsWith("$API/x/polymer/web-dynamic/") && "/feed/" in url
                 val profileSource = when {
                     feed && request.url.encodedPath.endsWith("/space") -> "space"
@@ -234,17 +261,19 @@ internal class Account(context: Context) {
                     android.util.Log.i("BiCoBiCo","ProfileFeed source=$profileSource signedIn=${auth != null} web=${clientCookies.isNotEmpty()} " +
                         "http=${response.code} code=$code items=$count more=${data?.optBoolean("has_more")} append=${!request.url.queryParameter("offset").isNullOrEmpty()}")
                 }
-                if (!response.isSuccessful) trace(null,null)
-                if (feed) feedLimit(response.code,response.header("Retry-After"))?.let { throw it }
-                if (!response.isSuccessful) throw ServiceError("请求失败 · HTTP ${response.code}",response.code)
+                val after = response.header("Retry-After")
+                if (!response.isSuccessful) {
+                    trace(null,null)
+                    cooldowns.record(request.url,response.code,after,feed)
+                    throw ServiceError("请求失败 · HTTP ${response.code}",response.code)
+                }
                 val root = JSONObject(response.body?.string() ?: throw IOException())
                 val code = root.optInt("code",-1)
                 trace(code,root.optJSONObject("data"))
-                if (feed) feedLimit(code,response.header("Retry-After"))?.let { throw it }
+                cooldowns.record(request.url,code,after,feed)
                 when (code) {
                     0 -> Unit
                     -101 -> throw SignedOut()
-                    -352, -412 -> throw ServiceError("访问暂时受限，请稍后重试",code)
                     else -> throw ServiceError(root.str("message").take(60).ifBlank { "暂时无法加载" },code)
                 }
                 (root.optJSONObject("data") ?: root.optJSONObject("result") ?: JSONObject().put("items", root.optJSONArray("data"))) to Cookie.parseAll(request.url, response.headers)
@@ -327,30 +356,22 @@ internal class Account(context: Context) {
     }
 
     internal suspend fun liveRead(path: String, query: String): JSONObject {
-        require(path in setOf(LIVE_INDEX,LIVE_FOLLOW,LIVE_PLAY,LIVE_CHAT_INFO,"/room/v1/Room/playUrl"))
+        require(path in setOf(LIVE_INDEX,LIVE_FOLLOW))
         val auth = if (user != null) cookie else null
         val data = fetch("$LIVE_API$path?$query",auth).first
         if (auth != null && auth != cookie) throw CancellationException()
         return data
     }
 
-    suspend fun read(path: String) = if (user == null) fetch(API + path).first else get(path)
-
-    private suspend fun ensureWebImages() = web.ensureImages()
-
-    internal suspend fun profileQuery(fields: Map<String,String>): String {
-        ensureWebImages()
-        return webQuery(fields) ?: throw ServiceError("暂时无法获取动态，请稍后刷新")
+    suspend fun read(path: String): JSONObject {
+        if (path.startsWith(RequestStage.PREVIEW.path + "?")) {
+            val url = (API + path).toHttpUrl()
+            return web.read(RequestStage.PREVIEW,url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() })
+        }
+        return if (user == null) fetch(API + path).first else get(path)
     }
 
-    internal suspend fun chatInfo(room: Long): JSONObject {
-        ensureWebImages()
-        val query = webQuery(mapOf("id" to room.toString(),"web_location" to "444.8"))
-            ?: throw ServiceError("暂时无法连接直播弹幕")
-        return liveRead(LIVE_CHAT_INFO,query)
-    }
-
-    fun webQuery(params: Map<String,String>) = web.cachedQuery(params)
+    internal suspend fun profileQuery(fields: Map<String,String>) = web.signedQuery(fields)
 
     suspend fun videoDetail(bvid: String, aid: Long): JSONObject {
         val fields = when {
@@ -392,9 +413,9 @@ internal class Account(context: Context) {
         val csrf = auth.substringAfter("; bili_jct=", "")
         if (csrf.isBlank()) throw ServiceError("请重新登录后操作私信")
         val request = chatRequest(me.id,peer,action,seq,content,csrf,chatDevice,System.currentTimeMillis()/1000,reportReason)
-        ensureWebImages()
-        if (auth != cookie || me.id != user?.id) throw CancellationException()
-        val signed = webQuery(request.query ?: request.body) ?: throw ServiceError("暂时无法提交私信操作，请刷新后重试")
+        val owner = web
+        val signed = owner.signedQuery(request.query ?: request.body)
+        if (web !== owner || auth != cookie || me.id != user?.id) throw CancellationException()
         // Keep CSRF and message content out of URLs. Session operations use a signed form.
         val suffix = if (request.query == null) "" else "?$signed"
         val body = if (request.query != null) request.body else request.body + signed.split('&').filter {
@@ -413,17 +434,15 @@ internal class Account(context: Context) {
     }
 
     suspend fun submit(path: String, fields: Map<String, String>) : JSONObject {
+        val owner = web
         val auth = cookie ?: throw ServiceError("请先在「我的」登录")
+        val stage = if (path == LIVE_MESSAGE) RequestStage.SEND else RequestStage.entries.find { it.write && it.path == path }
+        if (stage != null) return owner.submit(stage,fields)
         val csrf = auth.substringAfter("; bili_jct=", "")
         if (csrf.isBlank()) throw ServiceError("旧登录缺少操作凭据，请在「我的」重新登录")
-        val live = path == LIVE_MESSAGE
-        val url = if (live) {
-            val query = webQuery(mapOf("web_location" to "444.8")) ?: throw ServiceError("请刷新登录信息后重试")
-            "$LIVE_MESSAGE?$query"
-        } else API + path
         val params = fields + ("csrf" to csrf)
-        val data = fetch(url,auth,if (live) params + ("csrf_token" to csrf) else params).first
-        if (auth != cookie) throw CancellationException()
+        val data = fetch(API + path,auth,params).first
+        if (web !== owner || auth != cookie) throw CancellationException()
         return data
     }
 
@@ -486,7 +505,7 @@ internal class Account(context: Context) {
                 else -> "网络连接失败 · ${e.javaClass.simpleName}"
             }, cause = e)
         } catch (e: SignedOut) {
-            if (cookie == auth) expire(owner)
+            owner.checkSession()
             throw e
         }
     }

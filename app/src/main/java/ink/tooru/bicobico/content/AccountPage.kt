@@ -288,22 +288,23 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
 
     val visitUser = LocalCreator.current
     val dynamic = target.shelf == Shelf.FEED || target.shelf == Shelf.SPACE
+    var later by remember(target,account.revision) { mutableStateOf(LaterFilter()) }
     val cache = remember(account,target) { if (dynamic) account.dynamicPages.cached(target) else null }
-    var entries by remember(target) { mutableStateOf(cache?.entries.orEmpty()) }
+    var entries by remember(target,later,account.revision) { mutableStateOf(cache?.entries.orEmpty()) }
     val postIndex = remember(target) { PageIndex<Entry,String> { it.post?.id } }
-    var next by remember(target) { mutableStateOf(cache?.next) }
-    var request by remember(target,refreshId) { mutableIntStateOf(0) }
-    var loading by remember(target,refreshId) { mutableStateOf(true) }
+    var next by remember(target,later,account.revision) { mutableStateOf(cache?.next) }
+    var request by remember(target,refreshId,later,account.revision) { mutableIntStateOf(0) }
+    var loading by remember(target,refreshId,later,account.revision) { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(target,refreshId,request) {
+    LaunchedEffect(target,refreshId,request,later,account.revision) {
         loading = true
         error = null
         message = null
         val cursor = if (request == 0) null else next
         suspend fun fetch(): Page = if (dynamic) {
             account.dynamicPages.load(target,cursor,refreshId > 0 || request > 0) { account.library(target,cursor) }
-        } else account.library(target,cursor)
+        } else account.library(target,cursor,later)
         try {
             val page = if (!dynamic || target.shelf == Shelf.SPACE && entries.isNotEmpty()) fetch() else loadFeedWithRetry({ limit ->
                 if (entries.isEmpty()) entries = limit.preview?.entries.orEmpty()
@@ -322,6 +323,7 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
             val previous = if (cursor == null) emptyList() else entries
             entries = when (target.shelf) {
                 Shelf.SPACE -> mergeSpace(previous + page.entries)
+                Shelf.LATER -> (previous + page.entries).distinctBy { it.clip?.bvid }
                 Shelf.FEED -> postIndex.append(previous,page.entries)
                 else -> if (cursor == null) page.entries else entries + page.entries
             }
@@ -383,6 +385,13 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
     val end = rememberPageEnd(grid, visible.size, refreshId)
     LazyVerticalGrid(GridCells.Adaptive(if (target.shelf == Shelf.SERIES) 156.dp else 232.dp), state = grid, verticalArrangement = Arrangement.spacedBy(18.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (target.shelf == Shelf.LATER) item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("全部",!later.unfinished) { later = later.copy(unfinished = false) }
+                Action("未看完",later.unfinished) { later = later.copy(unfinished = true) }
+                Action(if (later.ascending) "最早添加" else "最近添加") { later = later.copy(ascending = !later.ascending) }
+            }
+        }
         items(visible,contentType = { it.clip != null }) { item ->
             if (item.clip != null)
                 CoverCard(item.clip, remove = if (target.shelf == Shelf.LATER) ({

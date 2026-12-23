@@ -170,7 +170,7 @@ internal fun chatPage(data: JSONObject, peer: Message, me: Profile, before: Long
 
 private suspend fun Account.chatData(path: String,fields: Map<String,String>): JSONObject {
     val params = fields + mapOf("build" to "0","mobi_app" to "web")
-    val query = webQuery(params) ?: params.entries.joinToString("&") { it.key + "=" + it.value }
+    val query = web.signedQuery(params)
     return messageData("$CHAT/$path?$query")
 }
 

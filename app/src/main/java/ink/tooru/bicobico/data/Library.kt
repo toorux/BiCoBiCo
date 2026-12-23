@@ -141,7 +141,20 @@ internal fun mergeSpace(entries: List<Entry>): List<Entry> {
         .distinctBy { it.post?.id }.sortedByDescending { it.post?.timestamp ?: 0L }
 }
 
-internal suspend fun Account.library(target: Destination, cursor: String?): Page {
+internal data class LaterFilter(val unfinished: Boolean = false, val ascending: Boolean = false) {
+    fun fields(page: Int) = mapOf("pn" to page.toString(),"ps" to "20","key" to "",
+        "viewed" to if (unfinished) "2" else "0","asc" to ascending.toString(),
+        "need_split" to "true","web_location" to "333.881")
+}
+
+internal fun laterPage(data: JSONObject, page: Int): Page {
+    if (!data.has("list") && data.optInt("count",-1) != 0) throw ServiceError("稍后再看列表缺失")
+    val rows = data.optJSONArray("list").objects()
+    val more = rows.isNotEmpty() && if (data.has("count")) page * 20 < data.optInt("count") else rows.size >= 20
+    return Page(rows.mapNotNull(::archive),if (more) (page + 1).toString() else null)
+}
+
+internal suspend fun Account.library(target: Destination, cursor: String?, later: LaterFilter = LaterFilter()): Page {
     val me = user ?: if (target.shelf == Shelf.SPACE && target.id > 0) Profile(0, "", "", 0, "", 0.0) else throw SignedOut()
     val page = cursor?.toIntOrNull() ?: 1
     fun next(size: Int) = if (size >= 20) (page + 1).toString() else null
@@ -154,7 +167,7 @@ internal suspend fun Account.library(target: Destination, cursor: String?): Page
                 "&max=${after.optLong("max")}&view_at=${after.optLong("view_at")}&business=${after.str("business")}" else null
             Page(list.mapNotNull(::archive), token?.takeUnless { it == cursor })
         }
-        Shelf.LATER -> Page(get("/x/v2/history/toview").optJSONArray("list").objects().mapNotNull(::archive))
+        Shelf.LATER -> laterPage(web.read(RequestStage.LATER,later.fields(page)),page)
         Shelf.FAVORITES -> if (target.id == 0L) {
             val folders = get("/x/v3/fav/folder/created/list-all?up_mid=${me.id}").optJSONArray("list").objects()
             Page(folders.map { folder ->

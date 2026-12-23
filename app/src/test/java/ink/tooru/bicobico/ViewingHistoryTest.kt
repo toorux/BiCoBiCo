@@ -98,17 +98,16 @@ class ViewingHistoryTest {
         assertEquals(listOf(1234L,3100L),local)
     }
 
-    @Test fun shortPlaybackIsReportedAndNetworkRetriesAreBounded() {
+    @Test fun shortPlaybackReportsFreshPositionsAndFailuresKeepLocalProgress() {
         val sent = mutableListOf<Long>()
         val clock = ProgressClock()
         for (i in 0L..3L) clock.update(true,false,i*1000,i*1000,false,{},{ sent.add(it) })
         assertEquals(listOf(1L),sent)
         clock.update(false,false,3100,3100,true,{},{ sent.add(it) })
         assertEquals(listOf(1L,3L),sent)
-        assertEquals(3000L,historyRetryDelay(IOException(),0))
-        assertEquals(12000L,historyRetryDelay(IOException(),1))
-        assertNull(historyRetryDelay(IOException(),2))
-        assertNull(historyRetryDelay(ServiceError("拒绝"),0))
-        assertNull(historyRetryDelay(SignedOut(),0))
+        assertTrue(progressFailure(IOException()).contains("本机"))
+        assertEquals("拒绝",progressFailure(ServiceError("拒绝")))
+        assertTrue(progressFailure(SignedOut()).contains("登录"))
+        assertTrue(formBody(mapOf("progress" to "3")).isOneShot())
     }
 }

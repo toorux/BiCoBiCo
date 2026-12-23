@@ -62,13 +62,14 @@ internal fun VideoDetails(clip: Clip, data: VideoInfo?, actions: VideoActions, p
     if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), color = secondary, fontSize = 16.sp)
     if (data != null && data.published > 0) Text(publishedAt(data.published), color = secondary, fontSize = 16.sp)
     if (clip.cardId.isNotEmpty()) VideoActionBar(clip,data,actions)
-    var tags by remember(clip.bvid) { mutableStateOf(emptyList<String>()) }
+    val account = LocalAccount.current
+    var tags by remember(clip.bvid,clip.cid) { mutableStateOf(emptyList<String>()) }
     var retry by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(clip.bvid, retry, loadTags) {
+    LaunchedEffect(clip.bvid, clip.cid, retry, loadTags, account.revision) {
         if (!loadTags || clip.bvid.isBlank()) return@LaunchedEffect
         failed = false
-        try { tags = Bili.tags(clip.bvid) }
+        try { tags = account.videoTags(clip) }
         catch (e: Exception) { e.readable(); failed = true }
     }
     if (clip.info.isNotBlank()) EmoteText(clip.info,emptyMap(),17,25,player = player,linkTitles = clip.linkTitles,

@@ -8,8 +8,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 
@@ -65,25 +63,21 @@ internal suspend fun Account.playerData(clip: Clip): JSONObject {
         if (clip.episode > 0) put("ep_id",clip.episode.toString())
         if (clip.season > 0) put("season_id",clip.season.toString())
     }
-    val url = webQuery(fields)?.let { "/x/player/wbi/v2?$it" }
-        ?: "/x/player/v2?" + fields.entries.joinToString("&") { "${it.key}=${it.value}" }
-    return read(url)
+    return web.read(RequestStage.PLAYER,fields)
 }
 
-internal fun historyRetryDelay(failure: Exception, attempts: Int): Long? {
-    if (failure !is IOException) return null
-    return when (attempts) {
-        0 -> 3000L
-        1 -> 12000L
-        else -> null
-    }
+// A disconnected POST may already be recorded. Only a new playback checkpoint or
+// an explicit upload can submit progress again.
+internal fun progressFailure(e: Exception): String = when (e) {
+    is ServiceError -> e.message ?: "进度同步失败，已保存在本机"
+    is SignedOut -> "进度同步需要登录，已保存在本机"
+    else -> "进度同步失败，已保存在本机"
 }
 
 // Confined to Main. A window may close while the final request is in flight.
 internal class ProgressSync(private val account: Account) {
     private class Report(val revision: Int,val clip: Clip,val seconds: Long) {
         val created = android.os.SystemClock.elapsedRealtime()
-        var retries = 0
         var error: String? = null
     }
     private val queue = Channel<Report>(32,kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
@@ -100,20 +94,7 @@ internal class ProgressSync(private val account: Account) {
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
                     if (!enabled(report.revision) || pending[key] !== report) continue
-                    val wait = historyRetryDelay(e,report.retries)
-                    report.error = when {
-                        wait != null -> "已存本机，稍后自动重试同步"
-                        e is ServiceError -> e.message ?: "进度同步失败，已保存在本机"
-                        e is SignedOut -> "登录已过期，进度已保存在本机"
-                        else -> "进度同步失败，已保存在本机"
-                    }
-                    if (wait != null) {
-                        report.retries++
-                        scope.launch {
-                            delay(wait)
-                            if (enabled(report.revision) && pending[key] === report) queue.trySend(report)
-                        }
-                    }
+                    report.error = progressFailure(e)
                 }
                 if (enabled(report.revision)) account.syncIssue = pending.values.lastOrNull { it.error != null }?.error
             }
