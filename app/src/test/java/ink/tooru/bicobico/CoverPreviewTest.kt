@@ -74,7 +74,7 @@ class CoverPreviewTest {
 
     @Test fun explicitPartNeedsOnlyOneReadAndPreservesCid() = runBlocking {
         val requests = mutableListOf<String>()
-        val grid = video.previewGrid { requests += it; sheet() }!!
+        val grid = video.previewGrid({ _,_ -> error("unexpected detail") }) { requests += it; sheet() }!!
         assertEquals(listOf("/x/player/videoshot?bvid=BVabc&cid=23&index=1"),requests)
         assertEquals(4,grid.firstSheetCount)
         assertEquals("https://i.example.com/1.jpg",grid.url(0))
@@ -82,12 +82,12 @@ class CoverPreviewTest {
     }
 
     @Test fun missingCidUsesFirstPageAndRestrictsPreviewToOneSheet() = runBlocking {
-        val grid = video.copy(cid = 0).previewGrid { path ->
-            when (path) {
-                "/x/web-interface/view?bvid=BVabc" -> JSONObject("""{"pages":[{"cid":7},{"cid":8}]}""")
-                "/x/player/videoshot?bvid=BVabc&cid=7&index=1" -> sheet().put("img_x_len",2).put("img_y_len",1)
-                else -> error(path)
-            }
+        val grid = video.copy(cid = 0).previewGrid({ bvid,_ ->
+            assertEquals("BVabc",bvid)
+            JSONObject("""{"pages":[{"cid":7},{"cid":8}]}""")
+        }) { path ->
+            assertEquals("/x/player/videoshot?bvid=BVabc&cid=7&index=1",path)
+            sheet().put("img_x_len",2).put("img_y_len",1)
         }
         assertEquals(2,grid!!.firstSheetCount)
     }
@@ -97,7 +97,7 @@ class CoverPreviewTest {
         val episodes = JSONObject("""{"episodes":[{"id":1,"badge":"预告","aid":1,"cid":10},
             {"id":2,"aid":2,"cid":20},{"id":3,"aid":3,"cid":30}]}""")
         for ((id,expected) in listOf(0L to 2,3L to 3,4L to null)) {
-            val result = season.copy(episode = id).previewGrid { path ->
+            val result = season.copy(episode = id).previewGrid({ _,_ -> error("unexpected detail") }) { path ->
                 if (path.startsWith("/pgc/view/web/season?")) episodes else {
                     assertNotNull(expected)
                     assertEquals("/x/player/videoshot?aid=$expected&cid=${expected}0&index=1",path)
@@ -109,10 +109,10 @@ class CoverPreviewTest {
     }
 
     @Test fun unavailableOrLiveVideoKeepsCover() = runBlocking {
-        assertNull(video.copy(room = 5).previewGrid { error("live") })
-        assertNull(Clip("","","").previewGrid { error("no id") })
-        assertNull(video.previewGrid { JSONObject() })
-        assertNull(video.previewGrid { JSONObject("""{"image":["//i.example.com/a"],"index":[0,0]}""") })
-        assertNull(video.previewGrid { JSONObject("""{"image":["file:///tmp"],"index":[0,1]}""") })
+        assertNull(video.copy(room = 5).previewGrid({ _,_ -> error("unexpected detail") }) { error("live") })
+        assertNull(Clip("","","").previewGrid({ _,_ -> error("unexpected detail") }) { error("no id") })
+        assertNull(video.previewGrid({ _,_ -> error("unexpected detail") }) { JSONObject() })
+        assertNull(video.previewGrid({ _,_ -> error("unexpected detail") }) { JSONObject("""{"image":["//i.example.com/a"],"index":[0,0]}""") })
+        assertNull(video.previewGrid({ _,_ -> error("unexpected detail") }) { JSONObject("""{"image":["file:///tmp"],"index":[0,1]}""") })
     }
 }

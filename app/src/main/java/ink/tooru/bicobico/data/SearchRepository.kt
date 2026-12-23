@@ -50,10 +50,9 @@ internal class RemoteSearchRepository(private val account: Account) : SearchRepo
     val params = mutableMapOf("keyword" to term.trim(),"search_type" to kind.api,"page" to page.toString(),
         "page_size" to "20","platform" to "pc","web_location" to "1430654")
     if (kind == SearchKind.VIDEO && order.isNotEmpty()) params["order"] = order
-    val query = params.entries.joinToString("&") { it.key+"="+URLEncoder.encode(it.value,"UTF-8") }
-    val signed = webQuery(params)
-    val data = if (signed != null) read("/x/web-interface/wbi/search/type?$signed")
-        else read("/x/web-interface/search/type?$query")
+    val session = web
+    val stage = if (session.canSign) RequestStage.SEARCH else RequestStage.PUBLIC_SEARCH
+    val data = session.read(stage,params)
     searchResults(data,kind,page)
     }
 }

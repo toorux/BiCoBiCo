@@ -51,7 +51,7 @@ private fun videoSelector(bvid: String, aid: Long) = when {
     else -> null
 }
 
-internal suspend fun Clip.previewGrid(read: suspend (String) -> JSONObject): ShotGrid? {
+internal suspend fun Clip.previewGrid(detail: suspend (String,Long) -> JSONObject, read: suspend (String) -> JSONObject): ShotGrid? {
     if (live) return null
     var id = videoSelector(bvid,aid)
     var part = cid
@@ -67,7 +67,7 @@ internal suspend fun Clip.previewGrid(read: suspend (String) -> JSONObject): Sho
     }
     if (id == null) return null
     if (part <= 0) {
-        val view = read("/x/web-interface/view?$id")
+        val view = detail(bvid,aid)
         part = view.optLong("cid").takeIf { it > 0 }
             ?: view.optJSONArray("pages")?.optJSONObject(0)?.optLong("cid") ?: return null
     }
@@ -166,7 +166,7 @@ private fun PreviewSheet(clip: Clip, focus: PreviewFocus) {
                 if (frames == null) {
                     try {
                         frames = previewLoads.withPermit {
-                            val grid = clip.previewGrid(account::read)
+                            val grid = clip.previewGrid(account::videoDetail,account::read)
                             val result = grid?.frames(context).orEmpty()
                             reportPreview(result.size,if (grid == null) "missing index" else "sheet decode")
                             result

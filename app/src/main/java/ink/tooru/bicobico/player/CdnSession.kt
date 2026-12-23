@@ -27,17 +27,25 @@ internal class CdnSession(context: Context, stream: Stream, routes: StreamRoutes
                 Log.i("BiCoBiCo","CDN audio=$audio reason=$why from=$from to=$to bps=$bps bufferedMs=$buffer")
         }
 
-    val video = track(listOf(stream.url) + stream.videoBackup,routes.video,false,stream.bitrate,preference,session)
-    // An audio backup at the same index need not correspond to the selected video host.
-    val audio = track(listOf(requireNotNull(stream.audio)) + stream.audioBackup,routes.audio,true,stream.audioBitrate,
-        if (preference == CDN_ORIGINAL) CDN_ORIGINAL else CDN_AUTO,session)
+    private fun routed(urls: List<String>, route: TrackRoutes, audio: Boolean, bitrate: Int, line: Int, session: Long): CdnTrack {
+        val candidates = mediaCandidates(urls,line)
+        val mode = if (Mirror.find(line) != null && compatibleHost(candidates.first()) == null) CDN_AUTO else line
+        return track(candidates,route,audio,bitrate,mode,session)
+    }
+
+    val video = routed(listOf(stream.url) + stream.videoBackup,routes.video,false,stream.bitrate,preference,session)
+    // Numeric backup indices are video-only. A provider preference applies to each track independently.
+    val audio = stream.audio?.let {
+        routed(listOf(it) + stream.audioBackup,routes.audio,true,stream.audioBitrate,
+            if (preference > 0) CDN_AUTO else preference,session)
+    }
 
     fun update(player: ExoPlayer, waiting: Long?) {
         val health = BufferHealth(player.playWhenReady,player.totalBufferedDuration,waiting,player.playbackParameters.speed)
         video.health = health
-        audio.health = health
+        audio?.health = health
         player.videoFormat?.bitrate?.takeIf { it > 0 }?.let { video.bitrate = it }
-        player.audioFormat?.bitrate?.takeIf { it > 0 }?.let { audio.bitrate = it }
+        player.audioFormat?.bitrate?.takeIf { it > 0 }?.let { audio?.bitrate = it }
     }
 }
 

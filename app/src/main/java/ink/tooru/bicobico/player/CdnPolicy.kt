@@ -1,5 +1,7 @@
 package ink.tooru.bicobico.player
 
+import android.content.SharedPreferences
+import ink.tooru.bicobico.data.Stream
 import java.net.URI
 
 internal fun cdnNow() = System.nanoTime() / 1_000_000L
@@ -7,7 +9,63 @@ internal fun cdnNow() = System.nanoTime() / 1_000_000L
 internal const val CDN_AUTO = -2
 internal const val CDN_ORIGINAL = -1
 
-// Only order the signed URLs supplied for this track. Never rewrite hosts or signatures.
+internal enum class Mirror(val id: Int, val label: String, val host: String) {
+    COS(-3,"腾讯云（常规）","upos-sz-mirrorcos.bilivideo.com"),
+    COS_OV(-4,"腾讯云（海外）","upos-sz-mirrorcosov.bilivideo.com"),
+    ALI_OV(-5,"阿里云（海外）","upos-sz-mirroraliov.bilivideo.com");
+
+    companion object {
+        fun find(id: Int) = entries.find { it.id == id }
+    }
+}
+
+internal fun savedLine(line: Int) = if (line == CDN_ORIGINAL || Mirror.find(line) != null) line else CDN_AUTO
+
+internal fun SharedPreferences.mediaLine(ordinary: Boolean): Int {
+    val legacy = if (getBoolean("originalCdn",false)) CDN_ORIGINAL else CDN_AUTO
+    return if (ordinary) savedLine(getInt("mediaLine",legacy)) else legacy
+}
+
+internal fun SharedPreferences.saveLine(ordinary: Boolean, line: Int) {
+    val editor = edit()
+    if (ordinary) editor.putInt("mediaLine",savedLine(line))
+    else editor.putBoolean("originalCdn",line == CDN_ORIGINAL)
+    editor.apply()
+}
+
+private val mirrorHost = Regex("""upos-sz-mirror(?:ali|cos|hw)(?:b|o1|ov)?\.bilivideo\.com""")
+private val mediaPath = Regex("""/upgcxcode/(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+\.(?:m4s|mp4)""")
+private val sensitiveFields = setOf("sessdata","bili_jct","access_key","access_token","cookie","authorization",
+    "csrf","csrf_token","hdnts","hdnea","xy_usource","refresh_token","dedeuserid","token","w_rid")
+
+internal fun compatibleHost(url: String): String? {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val host = uri.host ?: return null
+    if (uri.scheme != "https" || uri.rawAuthority != host || !mirrorHost.matches(host) ||
+        uri.rawFragment != null || !mediaPath.matches(uri.rawPath) || uri.rawQuery.isNullOrEmpty()) return null
+    for (field in uri.rawQuery.split('&')) {
+        val name = field.substringBefore('=').lowercase()
+        if ('%' in name || name in sensitiveFields ||
+            name == "os" && !field.substringAfter('=').equals("upos",true)) return null
+    }
+    return host
+}
+
+internal fun Stream.effectiveLine(line: Int): Int {
+    if (Mirror.find(line) == null) return line
+    val tracks = listOfNotNull(url,audio) + videoBackup + audioBackup
+    return if (tracks.any { compatibleHost(it) != null }) line else CDN_AUTO
+}
+
+// Prefer the service's own signed variant. Never re-encode a path or query.
+internal fun mediaCandidates(urls: List<String>, line: Int): List<String> {
+    val target = Mirror.find(line)?.host ?: return urls
+    val compatible = urls.mapNotNull { url -> compatibleHost(url)?.let { url to it } }
+    val (url,host) = compatible.firstOrNull { it.second == target } ?: compatible.firstOrNull() ?: return urls
+    val preferred = "https://$target" + url.removePrefix("https://$host")
+    return (listOf(preferred) + urls).distinct()
+}
+
 internal fun cdnHost(url: String): String = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
 
 internal fun cdnRank(host: String): Int = when {

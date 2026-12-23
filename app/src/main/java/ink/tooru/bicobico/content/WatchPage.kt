@@ -39,6 +39,10 @@ import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.StageStyle
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import ink.tooru.bicobico.player.ViewAngle
+import ink.tooru.bicobico.player.Mirror
+import ink.tooru.bicobico.player.effectiveLine
+import ink.tooru.bicobico.player.mediaLine
+import ink.tooru.bicobico.player.saveLine
 import ink.tooru.bicobico.player.AudioMode
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.videoRect
@@ -126,7 +130,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             // Coalesce rapid next/previous taps before starting detail and stream requests.
             if (feed != null && detail == null) delay(220)
             val prepared = if (detail == null && reload == 0) preview?.await() else null
-            val loaded = prepared ?: Bili.details(detail?.clip ?: source)
+            val loaded = prepared ?: account.details(detail?.clip ?: source)
             if (detail == null) loaded.clip.videoAspect?.let { previousAspect = it }
             if (detail == null && !source.live) {
                 val (selected,position) = account.progress.resolve(ownerRevision,source,loaded,prefs) { part,data ->
@@ -226,19 +230,18 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val input = stream
     var audioFailed by remember(attempt) { mutableStateOf(false) }
     val audioMode = if (audioFailed) AudioMode.OFF else opts.audioMode
-    var cdnPreference by remember(clip.key) {
-        mutableIntStateOf(if (prefs.getBoolean("originalCdn",false)) ink.tooru.bicobico.player.CDN_ORIGINAL
-            else ink.tooru.bicobico.player.CDN_AUTO)
-    }
+    val ordinary = !clip.live && clip.episode == 0L && clip.season == 0L
+    var cdnPreference by remember(clip.key) { mutableIntStateOf(prefs.mediaLine(ordinary)) }
     var lastRefresh by remember(clip.key,attempt) { mutableStateOf<Long?>(null) }
     var refreshRevision by remember { mutableIntStateOf(0) }
     val selectedLine = if (cdnPreference > (input?.videoBackup?.size ?: 0)) ink.tooru.bicobico.player.CDN_AUTO else cdnPreference
-    val routes = remember(input,selectedLine,refreshRevision) { ink.tooru.bicobico.player.StreamRoutes() }
+    val effectiveLine = remember(input,selectedLine) { input?.effectiveLine(selectedLine) ?: selectedLine }
+    val routes = remember(input,effectiveLine,refreshRevision) { ink.tooru.bicobico.player.StreamRoutes() }
     var outputRevision by remember { mutableIntStateOf(0) }
     val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes) {
         input?.let { Playback(context.applicationContext, source.live,
-            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF,
-            stereo, autoplay, audioMode, format, viewState, routes,selectedLine).also { next ->
+            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || Mirror.find(effectiveLine) != null,
+            stereo, autoplay, audioMode, format, viewState, routes,effectiveLine).also { next ->
             next.aspect = if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else previousAspect
             next.volume = volume
             next.muted = muted
@@ -330,8 +333,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (next == cdnPreference) return
         preservePlayback()
         cdnPreference = next
+        if (input != null) streamError = null
         // Backup indices belong to this video only, never pin them to unrelated videos.
-        prefs.edit().putBoolean("originalCdn",next == ink.tooru.bicobico.player.CDN_ORIGINAL).apply()
+        prefs.saveLine(ordinary,next)
         lastRefresh = null
     }
     val networkError = session?.error != null && input?.audio != null && !source.live &&
@@ -341,6 +345,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     LaunchedEffect(session, session?.error, manualRefresh) {
         if (networkError) {
             preservePlayback()
+            streamError = null
             session.stopFailedTrack()
             val now = android.os.SystemClock.elapsedRealtime()
             if (lastRefresh?.let { now-it < 60_000 } == true) {
@@ -359,7 +364,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     return@LaunchedEffect
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-              catch (e: Exception) { e.readable() }
+              catch (e: Exception) { streamError = e.readable() }
             exhausted = true
             return@LaunchedEffect
         }
@@ -683,7 +688,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     if (conversionFailed) Text("实时转换不可用，已恢复 2D", color = pink)
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
                     PlaybackSettings(panels,category,framing,session,clip.live,opts,stereo,active,{ switchStereo(it) },::switchAudio,
-                        input,selectedLine,::selectLine,
+                        input,ordinary,selectedLine,::selectLine,
                         feed,openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
                         SettingHint(if (bulletError) "弹幕暂不可用" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
@@ -877,6 +882,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                                     .target(RoundedCornerShape(19.dp)) {
                                         lastRefresh = null
                                         remaining = remaining.dropWhile { it !== lower }.drop(1)
+                                        streamError = null
                                         stream = lower
                                     }.padding(horizontal = 16.dp,vertical = 9.dp))
                         }

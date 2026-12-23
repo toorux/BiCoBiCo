@@ -3,6 +3,8 @@ package ink.tooru.bicobico.platform
 import ink.tooru.bicobico.data.AppEvent
 import ink.tooru.bicobico.data.DiagnosticRow
 import ink.tooru.bicobico.data.Metric
+import ink.tooru.bicobico.data.requestSummary
+import ink.tooru.bicobico.data.RequestStage
 import ink.tooru.bicobico.data.MediaDetail
 import ink.tooru.bicobico.data.QualityReason
 import ink.tooru.bicobico.data.qualityLabel
@@ -47,6 +49,11 @@ internal class DiagnosticReport(val time: Long, checks: List<CheckResult>, priva
                 failures > 0 -> "请结合网络表的状态码与时间线中的 DNS、超时或 TLS 事件排查。"
                 else -> ""
             }))
+        }
+        val failuresByStage = rows.filter { it.type == Metric.REQUEST.name && it.values[3] != 0L }
+        failuresByStage.firstOrNull()?.let { first ->
+            add(CheckResult("首个请求异常",requestSummary(first.values),
+                "最近一次 · " + requestSummary(failuresByStage.last().values)))
         }
         val errors = sessions.count { it.values[9] == 3L }
         val buffering = sessions.sumOf { it.values[7].coerceAtLeast(0) }
@@ -131,6 +138,8 @@ internal class DiagnosticReport(val time: Long, checks: List<CheckResult>, priva
                 appendLine("PLAY：引擎 0 原生 / 1 Media3 / 2 实时 3D。阶段 0 准备 / 1 就绪 / 2 关闭 / 3 失败。首帧从会话创建至首次渲染。掉帧占渲染与丢弃帧总数的比例。缓冲占播放与就绪后等待时长的比例，含跳转，排除暂停。-1 表示无样本。")
                 appendLine("readyMs 为准备到就绪耗时。缓冲含拖动后的重新缓冲，非掉帧数。错误码 0 表示无具体代码。")
                 appendLine("DEPTH：0 CPU / 1 NPU 均衡 / 2 NPU 爆发 / 3 NPU 持续高性能。每组最多 300 次，耗时从读帧至深度上传，不含显示。")
+                appendLine("REQUEST 阶段 " + RequestStage.entries.joinToString { "${it.id} ${it.label}" })
+                appendLine("outcome 0 成功 / 1 网络失败 / 2 HTTP 错误 / 3 业务错误 / 4 响应数据异常。")
                 appendLine("HTTP：共享客户端的请求，0 其他 / 1 站点接口 / 2 分段请求。状态码 0 为传输失败。响应头耗时不含正文下载。")
                 appendLine("DEVICE：启动时及有运行记录期间每隔至少 5 分钟采样，联网验证 1 通过 / 0 未通过。无操作期间可能没有样本。")
                 appendLine("QUALITY 记录画质切换及请求异常。画质或编码为 0 表示无对应分轨，status 为接口或播放器错误码，vipActive 为 1 有效 / 0 无效 / -1 未知。")

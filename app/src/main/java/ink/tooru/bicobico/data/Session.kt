@@ -26,7 +26,6 @@ import javax.crypto.spec.GCMParameterSpec
 private const val ALIAS = "bicobico.session.v1"
 private const val PASSPORT = "https://passport.bilibili.com/x/passport-login/web/qrcode/"
 private const val API = "https://api.bilibili.com"
-private const val WEB_CONTEXT = "$API/x/frontend/finger/spi"
 private const val LIVE_MESSAGE = "https://api.live.bilibili.com/msg/send"
 
 private class Vault(context: Context) {
@@ -80,7 +79,8 @@ internal data class Profile(val id: Long, val name: String, val face: String, va
     val posts: Long? = null, val signature: String = "", val vipActive: Boolean? = null)
 
 internal fun profile(data: JSONObject): Profile {
-    if (!data.optBoolean("isLogin") || data.optLong("mid") <= 0) throw SignedOut()
+    if (data.opt("isLogin") == false) throw SignedOut()
+    if (!data.optBoolean("isLogin") || data.optLong("mid") <= 0) throw ServiceError("登录信息不完整，请重试")
     return Profile(data.getLong("mid"), data.str("uname"), data.str("face").secureUrl(),
         data.optJSONObject("level_info")?.optInt("current_level") ?: 0,
         data.optJSONObject("vip_label")?.str("text").orEmpty(), data.optDouble("money", 0.0),
@@ -158,33 +158,16 @@ internal class Account(context: Context) {
         feedback = emptySet()
         preferences.edit().remove("hidden_${user?.id ?: 0}").apply()
     }
+    private val loginLock = Mutex()
     private val vault = Vault(context.applicationContext)
     private val http = Bili.client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val resumeHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
-    // Keep the server-issued web client context separate from login and playback.
-    private val webContextLock = Mutex()
-    private val navLock = Mutex()
+    @Volatile internal var web: WebRequests = WebRequests(http,null,expired = { owner ->
+        withContext(Dispatchers.Main.immediate) { expire(owner) }
+    })
+        private set
     private val debugProfile = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-    private var webContext: String? = null
-    private var webContextRetryMs = 0L
-    private suspend fun profileContext(): String = webContextLock.withLock {
-        webContext?.let { return@withLock it }
-        val now = System.nanoTime() / 1_000_000
-        if (now < webContextRetryMs) return@withLock ""
-        try {
-            val data = execute(WEB_CONTEXT,null,null,"").first
-            val context = webClientCookies(data)
-            if (context.isNotEmpty()) webContext = context else webContextRetryMs = now + 60000
-            context
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) {
-            webContextRetryMs = now + 60000
-            ""
-        }
-    }
-
-    private var cookie: String? = null
-    private var wbiImages: JSONObject? = null
+    @Volatile private var cookie: String? = null
     var user by mutableStateOf<Profile?>(null)
         private set
     var checking by mutableStateOf(true)
@@ -198,7 +181,7 @@ internal class Account(context: Context) {
         val profileRequest = fields == null && url.startsWith("$API/") && isProfileEndpoint(url.toHttpUrl())
         if (!profileRequest) return execute(url,auth,fields,"")
         val session = revision
-        val clientCookies = profileContext()
+        val clientCookies = web.clientCookies()
         if (session != revision || (auth != null && auth != cookie)) throw CancellationException()
         return execute(url,auth,null,clientCookies)
     }
@@ -207,7 +190,7 @@ internal class Account(context: Context) {
                                 upload: MultipartBody? = null) =
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
-            val agent = if (chat || url == WEB_CONTEXT || "/player/wbi/v2?" in url || "/heartbeat" in url || "/feedback/dislike" in url || url.startsWith("$LIVE_API/") || ("playurl?" in url && "fnval=4048" in url) || "/search/type?" in url || "/videoshot?" in url || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")) Bili.WEB_UA else Bili.UA
+            val agent = if (chat || "/player/wbi/v2?" in url || "/heartbeat" in url || "/feedback/dislike" in url || url.startsWith("$LIVE_API/") || ("playurl?" in url && "fnval=4048" in url) || "/search/type?" in url || "/videoshot?" in url || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")) Bili.WEB_UA else Bili.UA
             val request = Request.Builder().url(url).header("User-Agent", agent)
                 .header("Accept", "application/json, text/plain, */*")
                 .header("Referer", when {
@@ -233,7 +216,7 @@ internal class Account(context: Context) {
                     val cookies = listOfNotNull(auth,clientCookies.takeIf { it.isNotEmpty() })
                     if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; "))
                 }.build()
-            val resume = url == WEB_CONTEXT || "/player/wbi/v2?" in url || "/player/v2?" in url || "/season/user/status?" in url
+            val resume = "/player/wbi/v2?" in url || "/player/v2?" in url || "/season/user/status?" in url
             (if (resume) resumeHttp else http).newCall(request).execute().use { response ->
                 val feed = url.startsWith("$API/x/polymer/web-dynamic/") && "/feed/" in url
                 val profileSource = when {
@@ -255,10 +238,6 @@ internal class Account(context: Context) {
                 if (feed) feedLimit(response.code,response.header("Retry-After"))?.let { throw it }
                 if (!response.isSuccessful) throw ServiceError("请求失败 · HTTP ${response.code}",response.code)
                 val root = JSONObject(response.body?.string() ?: throw IOException())
-                if (url == "$API/x/web-interface/nav") {
-                    // The public navigation response also supplies image metadata to signed-out viewers.
-                    wbiImages = root.optJSONObject("data")?.optJSONObject("wbi_img")
-                }
                 val code = root.optInt("code",-1)
                 trace(code,root.optJSONObject("data"))
                 if (feed) feedLimit(code,response.header("Retry-After"))?.let { throw it }
@@ -280,28 +259,49 @@ internal class Account(context: Context) {
     }
 
     suspend fun poll(scan: Scan): ScanStatus {
+        val owner = web
         val url = (PASSPORT + "poll").toHttpUrl().newBuilder().addQueryParameter("qrcode_key", scan.key).build()
         val (data, cookies) = fetch(url.toString())
         val status = scanStatus(data.getInt("code"))
-        if (status == ScanStatus.Done) signIn(cookies)
+        if (status == ScanStatus.Done) signIn(cookies,owner)
         return status
     }
 
-    private suspend fun signIn(cookies: List<Cookie>) {
+    private suspend fun signIn(cookies: List<Cookie>, owner: WebRequests) {
+        owner.checkSession()
         val session = cookies.lastOrNull { it.name == "SESSDATA" && it.value.isNotBlank() }
             ?: throw ServiceError("未完成验证，请重试或使用扫码登录")
         val csrf = cookies.lastOrNull { it.name == "bili_jct" }?.value
         val value = "SESSDATA=" + session.value + if (csrf.isNullOrBlank()) "" else "; bili_jct=$csrf"
-        val verified = profile(fetch("$API/x/web-interface/nav", value).first)
-        withContext(NonCancellable) {
-            withContext(Dispatchers.IO) { vault.save(value) }
-            dynamicPages.clear()
-            receipts.clear()
-            cookie = value
-            user = verified
-            revision++
-            problem = null
+        val candidate = owner.nextSession(value)
+        val verified = candidate.verify()
+        owner.checkSession()
+        loginLock.withLock {
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    synchronized(vault) {
+                        owner.checkSession()
+                        vault.save(value)
+                    }
+                }
+                synchronized(vault) {
+                    owner.checkSession()
+                    activate(candidate,value,verified)
+                }
+            }
         }
+    }
+
+    private fun activate(next: WebRequests, value: String?, verified: Profile?) {
+        web.invalidate()
+        dynamicPages.clear()
+        receipts.clear()
+        cookie = value
+        user = verified
+        web = next
+        revision++
+        problem = null
+        checking = false
     }
 
     suspend fun challenge(): Challenge {
@@ -318,11 +318,12 @@ internal class Account(context: Context) {
     }
 
     suspend fun login(phone: String, code: String, key: String) {
+        val owner = web
         val (data, cookies) = fetch("https://passport.bilibili.com/x/passport-login/web/login/sms",
             fields = mapOf("cid" to "86", "tel" to phone, "code" to code, "captcha_key" to key,
                 "source" to "main_web", "keep" to "true"))
         if (data.optInt("status") != 0) throw ServiceError("账号需要进一步验证，请使用扫码登录")
-        signIn(cookies)
+        signIn(cookies,owner)
     }
 
     internal suspend fun liveRead(path: String, query: String): JSONObject {
@@ -335,13 +336,7 @@ internal class Account(context: Context) {
 
     suspend fun read(path: String) = if (user == null) fetch(API + path).first else get(path)
 
-    private suspend fun ensureWebImages() = navLock.withLock {
-        if (wbiImages == null) {
-            // A public navigation response also contains the web metadata for visitors.
-            try { fetch("$API/x/web-interface/nav",cookie) }
-            catch (e: SignedOut) { if (wbiImages == null) throw e }
-        }
-    }
+    private suspend fun ensureWebImages() = web.ensureImages()
 
     internal suspend fun profileQuery(fields: Map<String,String>): String {
         ensureWebImages()
@@ -355,17 +350,15 @@ internal class Account(context: Context) {
         return liveRead(LIVE_CHAT_INFO,query)
     }
 
-    fun webQuery(params: Map<String,String>) = wbiImages?.let { videoQuery(params,it,System.currentTimeMillis()/1000) }
+    fun webQuery(params: Map<String,String>) = web.cachedQuery(params)
 
-    suspend fun videoFormats(clip: Clip, quality: Int): JSONObject {
-        val fields = mapOf("bvid" to clip.bvid,"cid" to clip.cid.toString(),"qn" to quality.toString(),
-            "fnval" to "4048","fourk" to "1","fnver" to "0","web_location" to "1315873")
-        val keys = wbiImages
-        if (keys != null) {
-            val query = videoQuery(fields,keys,System.currentTimeMillis()/1000)
-            if (query != null && user != null) return get("/x/player/wbi/playurl?$query")
+    suspend fun videoDetail(bvid: String, aid: Long): JSONObject {
+        val fields = when {
+            bvid.startsWith("BV") -> mapOf("bvid" to bvid)
+            aid > 0 -> mapOf("aid" to aid.toString())
+            else -> throw ServiceError("缺少视频标识")
         }
-        return read("/x/player/playurl?" + fields.entries.joinToString("&") { "${it.key}=${it.value}" })
+        return web.read(RequestStage.DETAIL,fields)
     }
 
     private val chatDevice = java.util.UUID.randomUUID().toString().uppercase()
@@ -440,39 +433,51 @@ internal class Account(context: Context) {
     }
 
     suspend fun restore() {
+        val owner = web
+        loginLock.withLock {
+            owner.checkSession()
+            restore(owner)
+        }
+    }
+
+    private suspend fun restore(owner: WebRequests) {
         checking = true
         problem = null
         try {
-            val saved = withContext(Dispatchers.IO) { vault.load() } ?: return
-            val verified = profile(fetch("$API/x/web-interface/nav", saved).first)
-            dynamicPages.clear()
-            cookie = saved
-            user = verified
-            revision++
+            val saved = withContext(Dispatchers.IO) { synchronized(vault) { vault.load() } } ?: return
+            owner.checkSession()
+            val candidate = owner.nextSession(saved)
+            val verified = candidate.verify()
+            synchronized(vault) {
+                owner.checkSession()
+                activate(candidate,saved,verified)
+            }
         } catch (e: SignedOut) {
-            logout()
-            problem = "登录已过期，请重新扫码"
+            expire(owner)
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { problem = "无法恢复登录，请重试或重新扫码" }
-        finally { checking = false }
+        catch (e: Exception) {
+            if (web === owner) problem = (e as? ServiceError)?.message ?: "无法恢复登录，请重试或重新扫码"
+        } finally { if (web === owner) checking = false }
     }
 
-    fun logout() {
-        receipts.clear()
-        dynamicPages.clear()
+    private fun expire(owner: WebRequests): Unit = synchronized(vault) {
+        if (web === owner) {
+            logout()
+            problem = "登录已过期，请重新扫码"
+        }
+    }
+
+    fun logout() = synchronized(vault) {
         vault.clear()
-        cookie = null
-        wbiImages = null
-        user = null
-        problem = null
-        revision++
+        activate(web.nextSession(null),null,null)
     }
 
     suspend fun get(path: String): JSONObject {
+        val owner = web
         val auth = cookie ?: throw SignedOut()
         return try {
             val result = fetch(API + path, auth).first
-            if (cookie != auth) throw CancellationException()
+            if (cookie != auth || web !== owner) throw CancellationException()
             result
         } catch (e: IOException) {
             throw ServiceError(when (e) {
@@ -481,10 +486,7 @@ internal class Account(context: Context) {
                 else -> "网络连接失败 · ${e.javaClass.simpleName}"
             }, cause = e)
         } catch (e: SignedOut) {
-            if (cookie == auth) {
-                logout()
-                problem = "登录已过期，请重新扫码"
-            }
+            if (cookie == auth) expire(owner)
             throw e
         }
     }

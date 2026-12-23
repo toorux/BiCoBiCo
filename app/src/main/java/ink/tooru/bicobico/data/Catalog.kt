@@ -357,11 +357,15 @@ internal fun readClip(it: JSONObject) =
             viewedAt = it.optLong("view_at"),seasonType = it.optInt("season_type"),historyMs = if (it.has("history_ms")) it.optLong("history_ms") else null)
 
 
+internal fun validImages(images: JSONObject) = listOf("img_url","sub_url").all {
+    images.str(it).substringAfterLast('/').substringBefore('.').matches(Regex("[a-zA-Z0-9]{32}"))
+}
+
 /** Bilibili web playback uses the two public image names returned by the navigation API. */
 internal fun videoQuery(params: Map<String,String>, images: JSONObject, timestamp: Long): String? {
     fun stem(name: String) = images.str(name).substringAfterLast('/').substringBefore('.')
     val pair = stem("img_url") + stem("sub_url")
-    if (pair.length < 64) return null
+    if (!validImages(images)) return null
     val order = intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,
         27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13)
     val salt = buildString { order.forEach { append(pair[it]) } }

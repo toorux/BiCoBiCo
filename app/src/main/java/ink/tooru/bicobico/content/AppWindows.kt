@@ -282,14 +282,16 @@ internal class AppWindows {
     private var browsing by mutableStateOf<WatchFeed?>(null)
 
     private val opener = SingleOpener()
+    private var singleRevision by mutableIntStateOf(0)
     private var singlePreview by mutableStateOf<VideoPreview?>(null)
 
     private fun openSingle(scope: kotlinx.coroutines.CoroutineScope, account: Account, clip: Clip, show: () -> Unit = {}) {
         val revision = account.revision
-        opener.open(scope,clip) { preview ->
+        opener.open(scope,clip,account::details) { preview ->
             if (account.revision != revision) return@open
             viewer = account.user?.id ?: 0
             browsing = null
+            singleRevision = revision
             singlePreview = preview
             watching = clip
             show()
@@ -425,7 +427,7 @@ internal class AppWindows {
             }
             val feed = browsing
             val account = shared
-            if (account == null || feed != null && account.revision != feed.revision) {
+            if (account == null || account.revision != (feed?.revision ?: singleRevision)) {
                 LaunchedEffect(feed) {
                     browsing = null
                     navigator.closeWindowContainer()

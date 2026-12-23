@@ -28,9 +28,9 @@ class CommunityTest {
     }
 
     @Test fun recommendationsDistinguishStartRefreshAndPagination() {
-        assertTrue(recommendationPath(0,false).contains("fresh_type=0&fresh_idx=0"))
-        assertTrue(recommendationPath(1,false).contains("fresh_type=3&fresh_idx=1"))
-        assertTrue(recommendationPath(2,true).contains("fresh_type=4&fresh_idx=2"))
+        assertEquals("0",recommendationFields(0,false)["fresh_type"])
+        assertEquals("3",recommendationFields(1,false)["fresh_type"])
+        assertEquals("4",recommendationFields(2,true)["fresh_type"])
     }
 
     @Test fun refreshPrependsDeduplicatedCardsAndPagingAppends() {

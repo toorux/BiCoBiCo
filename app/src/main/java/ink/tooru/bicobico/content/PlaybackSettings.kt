@@ -27,6 +27,8 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import ink.tooru.bicobico.player.StereoTuning
 import ink.tooru.bicobico.data.Stream
+import ink.tooru.bicobico.player.Mirror
+import ink.tooru.bicobico.player.mediaCandidates
 import ink.tooru.bicobico.player.CDN_AUTO
 import ink.tooru.bicobico.player.CDN_ORIGINAL
 import ink.tooru.bicobico.player.cdnHost
@@ -476,22 +478,24 @@ internal fun DanmakuSettings(opts: PlaybackOptions, stereo: Boolean, popup: Bool
 }
 
 @Composable
-private fun CdnSettings(stream: Stream, selected: Int, select: (Int) -> Unit) {
-    val urls = remember(stream) { listOf(stream.url) + stream.videoBackup }
+private fun CdnSettings(stream: Stream?, ordinary: Boolean, selected: Int, select: (Int) -> Unit) {
+    val urls = remember(stream) { stream?.let { listOf(it.url) + it.videoBackup }.orEmpty() }
     val labels = remember(urls) { urls.mapIndexed { i,url -> cdnLabel(i,cdnHost(url)) } }
-    val options = listOf(CDN_AUTO,CDN_ORIGINAL) + urls.indices.drop(1)
+    val testUrls = remember(urls,selected) { mediaCandidates(urls,selected) }
+    val providers = if (ordinary) Mirror.entries.map { it.id } else emptyList()
+    val options = listOf(CDN_AUTO,CDN_ORIGINAL) + providers + if (stream?.audio != null) urls.indices.drop(1) else emptyList()
     fun label(index: Int) = when (index) {
         CDN_ORIGINAL -> "原始主线"
         CDN_AUTO -> "自动优选"
-        else -> labels.getOrNull(index) ?: "原始主线"
+        else -> Mirror.find(index)?.label ?: labels.getOrNull(index) ?: "原始主线"
     }
-    var testing by remember(stream) { mutableStateOf(false) }
-    val results = remember(stream) { mutableStateMapOf<Int,Long>() }
-    LaunchedEffect(stream,testing) {
+    var testing by remember(testUrls) { mutableStateOf(false) }
+    val results = remember(testUrls) { mutableStateMapOf<Int,Long>() }
+    LaunchedEffect(testUrls,testing) {
         if (!testing) return@LaunchedEffect
         results.clear()
         try {
-            for ((index,url) in urls.withIndex()) results[index] = testCdn(url)
+            for ((index,url) in testUrls.withIndex()) results[index] = testCdn(url)
         } finally {
             testing = false
         }
@@ -501,15 +505,19 @@ private fun CdnSettings(stream: Stream, selected: Int, select: (Int) -> Unit) {
         SettingHint(when (selected) {
             CDN_AUTO -> "缓冲不足时自动尝试更快的同画质线路"
             CDN_ORIGINAL -> "优先使用原始地址，连接失败时重试备用线路"
+            in providers -> "普通视频的画面和声音优先使用此线路，不兼容或连接失败时使用原始或备用地址"
             else -> "优先使用所选备用线路，仅对当前视频生效"
         },Modifier.padding(horizontal = 4.dp,vertical = 5.dp))
+        if (urls.isEmpty()) return@Group
         Separator()
         Row(Modifier.fillMaxWidth().height(44.dp).target { testing = !testing }.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(if (testing) "停止测速" else "一键测速",Modifier.weight(1f),color = pink,fontSize = 16.sp)
             Text("每条最多 1 MiB",fontSize = 13.sp,color = secondary)
         }
-        if (testing || results.isNotEmpty()) labels.forEachIndexed { index,line ->
+        if (testing || results.isNotEmpty()) testUrls.forEachIndexed { index,url ->
+            val line = if (index == 0 && selected in providers && cdnHost(url) == Mirror.find(selected)?.host)
+                label(selected) else labels.getOrNull(urls.indexOf(url)) ?: cdnLabel(index,cdnHost(url))
             val speed = results[index]
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp,vertical = 5.dp)) {
                 Text(line,Modifier.weight(1f),color = primary,fontSize = 14.sp)
@@ -526,7 +534,7 @@ private fun CdnSettings(stream: Stream, selected: Int, select: (Int) -> Unit) {
 @Composable
 internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,stereo: Boolean,
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
-    stream: Stream?, cdnPreference: Int, selectLine: (Int) -> Unit,
+    stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
     feed: WatchFeed?,openCommunitySettings: () -> Unit) {
     if (category == 1) {
         DanmakuSettings(opts,stereo)
@@ -569,7 +577,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     Setting("自动播放下一条",opts.autoNext) { opts.autoNext = it }
                 }
             }
-            if (!live && stream?.audio != null) CdnSettings(stream,cdnPreference,selectLine)
+            if (!live && (ordinary || stream?.audio != null)) CdnSettings(stream,ordinary,cdnPreference,selectLine)
             if (!live && p != null) {
                 Text("倍速",color = secondary,fontSize = 15.sp)
                 val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,3f)

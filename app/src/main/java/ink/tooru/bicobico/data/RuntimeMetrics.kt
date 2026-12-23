@@ -17,10 +17,12 @@ internal object RequestMetrics : Interceptor {
         }
         try {
             val response = chain.proceed(request)
+            request.tag(RequestStage::class.java)?.record(response.code)
             Diagnostics.measure(Metric.HTTP,scope,response.code.toLong(),(System.nanoTime()-start)/1000000)
             return response
         } catch (error: IOException) {
             if (!chain.call().isCanceled()) {
+                request.tag(RequestStage::class.java)?.record(0)
                 Diagnostics.record(AppEvent.failure(error))
                 Diagnostics.measure(Metric.HTTP,scope,0L,(System.nanoTime()-start)/1000000)
             }

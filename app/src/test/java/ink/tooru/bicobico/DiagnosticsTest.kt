@@ -59,6 +59,8 @@ class DiagnosticsTest {
         File(directory.root,"diag-${now/3600000}.log").writeText(
             "$now HTTP 1 429 125\n$now HTTP 2 200 token=secret\n$now PLAY secret\n" +
             "$now START\n$now START https://example.com\n$now DEPTH 1 2 3\n" +
+            "$now REQUEST 3 412 0 2\n$now REQUEST 5 200 -352 3\n$now REQUEST 6 200 0 0\n" +
+            "$now REQUEST 7 200 token=secret 3\n" +
             "$now QUALITY 127 120 12 120 13 6 4001 1\n" +
             "$now CDN 1735689601000 0 2 0 1 320000 0\n" +
             "$now PLAY 1735689601000 2 0 80 1920 1080 300 2 410 3 4001 100\n" +
@@ -76,7 +78,10 @@ class DiagnosticsTest {
                 files[entry.name] = zip.readBytes().decodeToString()
             }
         }
-        assertEquals(12,files.size)
+        assertEquals(13,files.size)
+        assertTrue(files.getValue("request.csv").contains("3,412,0,2"))
+        assertTrue(files.getValue("01-summary.txt").contains("首页推荐 · HTTP 412"))
+        assertTrue(files.getValue("01-summary.txt").contains("播放地址 · 业务码 -352"))
         assertTrue(files.getValue("cdn.csv").contains("1735689601000,0,2,0,1,320000,0"))
         assertTrue(files.getValue("01-summary.txt").contains("换线 1 次"))
         assertTrue(files.getValue("media.csv").contains(failure.csv()))

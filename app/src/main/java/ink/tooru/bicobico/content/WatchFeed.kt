@@ -24,7 +24,7 @@ internal class WatchFeed(
     var currentPreview: VideoPreview? = null
         private set
 
-    suspend fun prepareNext(scope: CoroutineScope, next: Clip?, load: suspend (Clip) -> Detail = Bili::details) {
+    suspend fun prepareNext(scope: CoroutineScope, next: Clip?, load: suspend (Clip) -> Detail) {
         val old = preview
         if (next != null && old?.source?.key == next.key) return
         old?.cancel()
@@ -132,7 +132,7 @@ internal class WatchFeed(
 internal fun FeedUpdates(feed: WatchFeed, account: Account) {
     val scope = key(feed) { rememberCoroutineScope() }
     val next = feed.queue.upcoming.firstOrNull()
-    LaunchedEffect(feed,next?.key) { feed.prepareNext(scope,next) }
+    LaunchedEffect(feed,next?.key) { feed.prepareNext(scope,next,account::details) }
     LaunchedEffect(feed,account.hidden,account.feedback) { feed.hide(account.hidden,account.feedback) }
     LaunchedEffect(feed,feed.ticket) { feed.refill(account) }
 }

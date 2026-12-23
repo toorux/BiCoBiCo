@@ -82,20 +82,20 @@ internal fun feedbackFields(clip: Clip,reason: Int): Map<String,String> {
         "track_id" to clip.recommendationTrack,"feedback_page" to "1","reason_id" to reason.toString())
 }
 
-internal fun recommendationPath(index: Int, more: Boolean): String {
-    val type = when { more -> 4; index == 0 -> 0; else -> 3 }
-    return "/x/web-interface/index/top/feed/rcmd?ps=20&plat=1&feed_version=V1" +
-        "&fresh_type=$type&fresh_idx=$index&fresh_idx_1h=$index"
-}
+internal fun recommendationFields(index: Int, more: Boolean) = mapOf(
+    "version" to "1", "feed_version" to "V8", "homepage_ver" to "1", "ps" to "20",
+    "fresh_idx" to index.toString(), "brush" to index.toString(),
+    "fresh_type" to when { more -> "4"; index == 0 -> "0"; else -> "3" }
+)
 
-internal suspend fun Account.recommendations(index: Int, more: Boolean): List<Clip> {
-    val path = recommendationPath(index,more)
-    val personal = user != null
-    val data = if (personal) get(path) else read(path)
-    val cards = data.optJSONArray("item").objects().mapNotNull { item ->
+internal suspend fun Account.recommendations(index: Int, more: Boolean) =
+    recommendationCards(web.read(RequestStage.HOME,recommendationFields(index,more)),more)
+
+internal fun recommendationCards(data: JSONObject, more: Boolean): List<Clip> {
+    val items = data.optJSONArray("item") ?: throw ServiceError("推荐数据缺失")
+    val cards = items.objects().mapNotNull { item ->
         video(item)?.copy(recommendationTrack = item.str("track_id").ifBlank { data.str("track_id") })
     }.distinctBy { it.key }
-    android.util.Log.i("BiCoBiCo","Recommendations signedIn=$personal index=$index more=$more count=${cards.size}")
     if (cards.isEmpty() && !more) throw ServiceError("暂时没有推荐内容，请重试")
     return cards
 }

@@ -17,7 +17,7 @@ internal suspend fun Context.checkDash(account: Account?, clip: Clip?): List<Lon
     if (clip == null) return unavailable(2)
     val quality = getSharedPreferences(viewingPreferences(user.id),0).getInt("resolution",80)
     val data = try {
-        account.videoFormats(clip,quality)
+        account.web.videoFormats(clip,quality)
     } catch (e: CancellationException) { throw e }
       catch (_: SignedOut) { return unavailable(3) }
       catch (_: Exception) { return unavailable(4) }

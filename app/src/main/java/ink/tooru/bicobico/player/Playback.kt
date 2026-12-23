@@ -51,6 +51,7 @@ import com.pico.spatial.ui.foundation.layout.depth
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import ink.tooru.bicobico.data.Bili
+import ink.tooru.bicobico.data.RequestStage
 import ink.tooru.bicobico.data.AppEvent
 import ink.tooru.bicobico.data.Diagnostics
 import ink.tooru.bicobico.data.Metric
@@ -74,7 +75,7 @@ internal fun mediaFailure(error: IOException): Long {
     }
 }
 
-/** Retry only CDN alternatives supplied for this exact track. Preserve byte offsets on seeks. */
+/** Keep retries on the same track and preserve byte offsets on seeks. */
 private class TrackSource(private val factory: HttpDataSource.Factory, private val session: Long,
                           private val track: CdnTrack) : androidx.media3.datasource.BaseDataSource(true) {
     private class Connection(val http: HttpDataSource, override val index: Int, override val length: Long,
@@ -94,6 +95,7 @@ private class TrackSource(private val factory: HttpDataSource.Factory, private v
     override fun getUri() = current?.http?.uri
     override fun getResponseHeaders() = current?.http?.responseHeaders ?: emptyMap()
     private var lastOpen: MediaDetail? = null
+    private val stage = if (track.audio) RequestStage.AUDIO else RequestStage.VIDEO
 
     private fun detail(index: Int, http: HttpDataSource, status: Int = http.responseCode) =
         MediaDetail(session,"request",audio = if (track.audio) 1 else 0,route = index,
@@ -103,6 +105,7 @@ private class TrackSource(private val factory: HttpDataSource.Factory, private v
         if (Thread.currentThread().isInterrupted) return
         val status = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: http.responseCode
         Diagnostics.media(detail(index,http,status).failed(error,if (reading) "read" else "open"))
+        stage.record((error as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0)
         Diagnostics.record(AppEvent.SOURCE_ERROR)
         Diagnostics.measure(Metric.TRACK,session,if (track.audio) 1L else 0L,index.toLong(),
             if (reading) 1L else 0L,mediaFailure(error))
@@ -155,7 +158,10 @@ private class TrackSource(private val factory: HttpDataSource.Factory, private v
 
     private fun report(c: Connection) {
         val request = detail(c.index,c.http)
-        if (request != lastOpen) Diagnostics.media(request)
+        if (request != lastOpen) {
+            Diagnostics.media(request)
+            stage.record(c.http.responseCode)
+        }
         lastOpen = request
     }
 
@@ -607,14 +613,15 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             }
         })
         val audio = stream.audio
-        if (audio != null) {
+        if (audio != null || !live && Mirror.find(cdnPreference) != null) {
             val lines = CdnSession(context,stream,routes,cdnPreference,metrics.start)
             cdn = lines
             fun track(line: CdnTrack) = ProgressiveMediaSource.Factory {
                 TrackSource(http,metrics.start,line)
             }.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(2))
                 .createMediaSource(MediaItem.fromUri(line.urls.first()))
-            p.setMediaSource(MergingMediaSource(true,track(lines.video),track(lines.audio)))
+            val video = track(lines.video)
+            p.setMediaSource(lines.audio?.let { MergingMediaSource(true,video,track(it)) } ?: video)
         } else p.setMediaItem(MediaItem.fromUri(stream.url))
         if (!live && start > 0) p.seekTo(start)
         p.prepare()

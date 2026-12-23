@@ -21,13 +21,15 @@ internal class FeedLimited(
     override val message get() = "$reason，请稍后刷新"
 }
 
+internal fun retryDelay(retryAfter: String?, nowMs: Long): Long? = retryAfter?.trim()?.let { header ->
+    header.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE/1000 }?.times(1000)
+        ?: runCatching { ZonedDateTime.parse(header,DateTimeFormatter.RFC_1123_DATE_TIME)
+            .toInstant().toEpochMilli() - nowMs }.getOrNull()
+}?.takeIf { it > 0L }
+
 internal fun feedLimit(code: Int, retryAfter: String?, nowMs: Long = System.currentTimeMillis()): FeedLimited? {
     if (code != 412 && code != 429 && code != -412 && code != -352) return null
-    val specified = retryAfter?.trim()?.let { header ->
-        header.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE/1000 }?.times(1000)
-            ?: runCatching { ZonedDateTime.parse(header,DateTimeFormatter.RFC_1123_DATE_TIME)
-                .toInstant().toEpochMilli() - nowMs }.getOrNull()
-    }?.takeIf { it > 0L }
+    val specified = retryDelay(retryAfter,nowMs)
     val initial = if (code == 412 || code == -412) 10000L else 30000L
     return FeedLimited(specified?.coerceAtLeast(1500L) ?: initial,code,serverDelay = specified != null)
 }

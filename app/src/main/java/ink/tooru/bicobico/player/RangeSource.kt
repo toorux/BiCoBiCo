@@ -9,6 +9,7 @@ import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
 import ink.tooru.bicobico.data.Bili
+import ink.tooru.bicobico.data.RequestStage
 import okhttp3.Call
 import okhttp3.Request
 import java.io.Closeable
@@ -53,7 +54,7 @@ internal class RangeSource(private val url: String, private val length: Long) :
             if (position < offset || position >= offset + block.size) {
                 val start = position / blockSize * blockSize
                 val end = minOf(length, start + blockSize) - 1
-                val request = Request.Builder().url(url).header("Referer", "https://www.bilibili.com/")
+                val request = Request.Builder().url(url).tag(RequestStage::class.java,RequestStage.VIDEO).header("Referer", "https://www.bilibili.com/")
                     .header("User-Agent", Bili.UA).header("Range","bytes=$start-$end").build()
                 val call = Bili.client.newCall(request)
                 pending = call
