@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.IntOffset
@@ -181,16 +182,16 @@ internal fun LoadingTool(label: String = "正在加载视频") {
 
 @Composable
 internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize,
-                         stacked: Boolean, belowPicture: Boolean, onBarSize: (IntSize) -> Unit,
+                         stacked: Boolean, belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
                          bottomTiltDegrees: Int,
                          settings: Boolean, focused: Boolean, locked: Boolean, unlock: () -> Unit, toggleFocus: () -> Unit,
                          reconnect: () -> Unit, toggleSettings: () -> Unit, settingsContent: @Composable () -> Unit,
                          subtitles: SubtitleState, navigation: PlayerNavigation?, quality: @Composable () -> Unit, stereoTool: @Composable () -> Unit, formatTool: @Composable () -> Unit, danTool: @Composable () -> Unit, speedTool: @Composable () -> Unit,
                          loading: Boolean = false) {
-    PlayerBarWindow(belowPicture, layout, bottomTiltDegrees) {
+    PlayerBarWindow(belowPicture, layout, bottomTiltDegrees, bar) {
         CompositionLocalProvider(LocalPlayerBar provides true) {
             val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(24.dp))
-                .windowMaterial().padding(4.dp)
+                .observeBarActivity(bar).padding(4.dp)
             val showSkips = stacked || layout.showSkips
             val transport: @Composable () -> Unit = {
                 if (live) RefreshButton("重新连接直播", onClick = reconnect)
@@ -300,12 +301,18 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
 }
 
 @Composable
-private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTiltDegrees: Int,
+private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTiltDegrees: Int, bar: PlayerBarVisibility?,
                             content: @Composable () -> Unit) {
     if (belowPicture) {
         // Anchor below the picture without resizing the video.
         val clearance = layout.windowHeight - layout.height
         val popups = remember { mutableStateListOf<PlayerPopupAnchor>() }
+        if (bar != null && popups.isNotEmpty()) DisposableEffect(bar) {
+            bar.hold()
+            onDispose { bar.release() }
+        }
+        val visible = bar?.visible != false
+        val playerView = LocalView.current
         Augment(anchor = NormalizedPoint3D.BottomFront, alignment = AugmentContentAlignment.TopCenter,
             // Keep the bar in front of the video window where the tilted top
             // row overlaps its lower edge. +Z points toward the viewer.
@@ -314,8 +321,21 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             // the rest of the bar upward around that edge.
             rotation3D = Rotation3D(bottomTiltDegrees.toFloat(),RotationAxis3D.X,NormalizedPoint3D.TopFront),
             cornerRadius = 24.dp,
-            enableMaterialBackground = true) {
-            CompositionLocalProvider(LocalPlayerPopups provides popups) { content() }
+            enableMaterialBackground = visible) {
+            val view = LocalView.current
+            if (!visible && view.rootView !== playerView.rootView) DisposableEffect(view) {
+                val surface = view.rootSurfaceControl
+                surface?.setTouchableRegion(android.graphics.Region())
+                onDispose { surface?.setTouchableRegion(null) }
+            }
+            // Keep the system handle in place without placing hidden controls.
+            val panel = if (visible) Modifier else Modifier.layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width,child.height) {}
+            }
+            Box(panel) {
+                CompositionLocalProvider(LocalPlayerPopups provides popups) { content() }
+            }
         }
         // Move the anchor and its material together. Offsetting just the popup
         // content in Z separates its corners from the system's rounded surface.
@@ -339,7 +359,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             }
         }
     } else {
-        Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = false,
+        Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
             contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { content() }
     }
 }

@@ -103,6 +103,23 @@ class PlayerSizeTest {
         assertEquals(580,height(1f))
     }
 
+    @Test fun detachedBarNeverChangesPictureOrSideHeightWhenShownHiddenOrResized() {
+        for (aspect in listOf(9f/16,1f,16f/9,21f/9)) {
+            for (height in listOf(360,520,768,1200)) {
+                val size = PlayerSize.fit(height,aspect,detachedBar = true)
+                assertEquals(size.height,size.windowHeight)
+                assertEquals(size.height,PlayerSize.pictureHeight(size.windowHeight,detachedBar = true))
+                assertEquals(0f,size.toolbarFraction,0f)
+                assertEquals(size.height,size.controlsFor(aspect < 1).windowHeight)
+                assertEquals(size.height, size.sideHeight(0,0,true))
+                for (barHeight in listOf(56,104)) {
+                    assertEquals(size.height,size.sideHeight(500,barHeight,true))
+                    assertEquals(size.height + PlayerSize.BAR_GAP + barHeight,size.barBottom(barHeight,true))
+                }
+            }
+        }
+    }
+
     @Test fun portraitControlsUseTheirOwnWidth() {
         val picture = PlayerSize.fit(504,9f/16)
         val controls = picture.controlsFor(portrait = true)

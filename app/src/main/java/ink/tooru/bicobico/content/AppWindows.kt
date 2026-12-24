@@ -97,7 +97,7 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
     ) {
         var bounds by remember { mutableStateOf<IntRange?>(null) }
         Box(Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp))
-            .windowMaterial().onGloballyPositioned {
+            .onGloballyPositioned {
             val left = it.positionInWindow().x.roundToInt()
             bounds = left until left + it.size.width
         }) {

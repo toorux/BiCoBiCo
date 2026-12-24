@@ -32,10 +32,11 @@ internal enum class PlayerHeightProfile(val key: String, val defaultHeight: Int)
     }
 }
 
-/** PICO scales the full window, including its transparent toolbar clearance. */
-internal data class PlayerSize(val height: Int, val width: Int) {
+/** Detached controls never contribute to the video window or the side panels. */
+internal data class PlayerSize(val height: Int, val width: Int, val detachedBar: Boolean = false) {
     val windowWidth get() = width.coerceAtLeast(320)
-    val windowHeight get() = (height / (1f - TOOLBAR_FRACTION)).roundToInt()
+    val toolbarFraction get() = if (detachedBar) 0f else TOOLBAR_FRACTION
+    val windowHeight get() = (height / (1f - toolbarFraction)).roundToInt()
     fun matchesWindow(widthDp: Float, heightDp: Float) =
         kotlin.math.abs(widthDp - windowWidth) <= 3f && kotlin.math.abs(heightDp - windowHeight) <= 2f
 
@@ -50,7 +51,7 @@ internal data class PlayerSize(val height: Int, val width: Int) {
         if (belowPicture) height + BAR_GAP + barHeight else windowHeight + barHeight / 2
 
     fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean): Int =
-        if (barWidth > windowWidth || barHeight <= 0) height else barBottom(barHeight,belowPicture)
+        if (detachedBar || barWidth > windowWidth || barHeight <= 0) height else barBottom(barHeight,belowPicture)
 
     val showSkips get() = windowWidth >= 572
     val showExtras get() = windowWidth >= 764
@@ -68,12 +69,13 @@ internal data class PlayerSize(val height: Int, val width: Int) {
         const val TOOLBAR_FRACTION = 64f / 568f
         const val MIN = 360
         const val MAX = 1512
-        fun pictureHeight(windowHeight: Int) = (windowHeight * (1f - TOOLBAR_FRACTION)).roundToInt()
+        fun pictureHeight(windowHeight: Int, detachedBar: Boolean = false) =
+            if (detachedBar) windowHeight else (windowHeight * (1f - TOOLBAR_FRACTION)).roundToInt()
 
-        fun fit(requestedHeight: Int, aspect: Float): PlayerSize {
+        fun fit(requestedHeight: Int, aspect: Float, detachedBar: Boolean = false): PlayerSize {
             val ratio = aspect.takeIf { it.isFinite() && it > 0 } ?: (16f / 9f)
             val height = requestedHeight.coerceIn(MIN, MAX).coerceAtMost((2700f / ratio).toInt().coerceAtLeast(1))
-            return PlayerSize(height, (height * ratio).roundToInt().coerceAtLeast(1))
+            return PlayerSize(height, (height * ratio).roundToInt().coerceAtLeast(1),detachedBar)
         }
     }
 }

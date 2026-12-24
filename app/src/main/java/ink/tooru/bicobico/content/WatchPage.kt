@@ -451,12 +451,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (saved != null && saved != restored) prefs.edit().putInt(profile.key,restored).apply()
         mutableIntStateOf(restored)
     }
-    val layout = PlayerSize.fit(panels.focusHeight ?: pictureHeight,aspect)
+    val detachedBar = opts.autoHideControls
+    val layout = PlayerSize.fit(panels.focusHeight ?: pictureHeight,aspect,detachedBar)
     val portrait = sourceAspect < 1f || aspect < 1f
     val multiLine = feed != null || (opts.multiLineControls && !portrait)
     val controls = layout.controlsFor(portrait)
     val stacked = multiLine && !panels.locked
-    val belowPicture = stacked || (portrait && !panels.locked)
+    val belowPicture = detachedBar || stacked || (portrait && !panels.locked)
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     val barWidth = with(density) { barSize.width.toDp().value.roundToInt() }
     val barHeight = with(density) { barSize.height.toDp().value.roundToInt() }
@@ -465,8 +466,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     DisposableEffect(prefs,profile.key) {
         onDispose { prefs.edit().putInt(profile.key,pictureHeight).apply() }
     }
-    val minimum = PlayerSize.fit(PlayerSize.MIN,aspect)
-    val maximum = PlayerSize.fit(PlayerSize.MAX,aspect)
+    val minimum = PlayerSize.fit(PlayerSize.MIN,aspect,detachedBar)
+    val maximum = PlayerSize.fit(PlayerSize.MAX,aspect,detachedBar)
     val bounds = Modifier.windowConstraints(minWidth = minimum.windowWidth.dp, minHeight = minimum.windowHeight.dp,
         maxWidth = maximum.windowWidth.dp, maxHeight = maximum.windowHeight.dp)
     // PICO opens a registered container at its default size. Keep its content
@@ -475,7 +476,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val canSize = !opening || source.videoAspect != null || preview?.aspect != null ||
         detail?.clip?.videoAspect != null || stream != null || failure != null
     // System drags are observed below. Only explicit mode or aspect changes request a resize.
-    LaunchedEffect(aspect,focused,profile,canSize) {
+    LaunchedEffect(aspect,focused,profile,canSize,detachedBar) {
         if (!canSize) return@LaunchedEffect
         val sent = with(density) {
             SpatialContainerUtils.resizeCurrentWindowContainer(context,layout.windowWidth.dp.roundToPx(),layout.windowHeight.dp.roundToPx())
@@ -612,6 +613,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     // The settings panel and the bar can both contain these shortcuts.
     // Only the portrait bar needs to hoist its popup to the picture.
     var portraitStereoOpen by remember(portrait,panels.locked,active,immersive) { mutableStateOf(false) }
+    // The unlock button and the full-space panorama toolbar must remain reachable.
+    val bar = if (detachedBar && !panels.locked && !immersive && active) {
+        remember(clip.key) { PlayerBarVisibility() }
+    } else null
+    val barVisible = bar?.visible != false
+    if (!portraitStereoOpen && session?.previewMs == null) bar?.Timer()
     val stereoTool: @Composable () -> Unit = {
         val bar = LocalPlayerBar.current
         val onPicture = portrait && bar
@@ -638,7 +645,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val subtitles = rememberSubtitles(detail?.clip,cachedSubtitles,settingsVisible && panels.settingsTab == 0,prefs)
     val settingsContent: @Composable () -> Unit = {
         var communityOpen by remember(panels.settingsTab,clip.live,panels.locked,settingsVisible) { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().observeBarActivity(bar).padding(horizontal = 16.dp)) {
             if (communityOpen) {
                 Row(Modifier.fillMaxWidth().height(54.dp),verticalAlignment = Alignment.CenterVertically) {
                     BackButton { communityOpen = false }
@@ -693,7 +700,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (active && marks != null && !panels.locked) {
-            val noticeTop = if (immersive || barHeight <= 0) 36.dp
+            val noticeTop = if (!barVisible) 16.dp else if (immersive || barHeight <= 0) 36.dp
                 else (layout.barBottom(barHeight,belowPicture) - layout.windowHeight + 16).dp
             SkipNotice(session,marks,maxWidth,noticeTop)
         }
@@ -788,8 +795,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     BoxWithConstraints(bounds.fillMaxSize()) {
-        val measured = PlayerSize.fit(PlayerSize.pictureHeight(maxHeight.value.roundToInt()),aspect)
-        LaunchedEffect(aspect,profile,maxWidth,maxHeight) {
+        val measured = PlayerSize.fit(PlayerSize.pictureHeight(maxHeight.value.roundToInt(),detachedBar),aspect,detachedBar)
+        LaunchedEffect(aspect,profile,maxWidth,maxHeight,detachedBar) {
             // Ignore intermediate dimensions from the previous video while PICO changes the aspect.
             val windowWidth = maxWidth.value.roundToInt()
             val windowHeight = maxHeight.value.roundToInt()
@@ -816,7 +823,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 }
             }
         } else Modifier
-        Box(Modifier.fillMaxSize().padding(bottom = maxHeight * PlayerSize.TOOLBAR_FRACTION)
+        Box(Modifier.fillMaxSize().padding(bottom = maxHeight * layout.toolbarFraction)
             .then(pictureInput).clip(RoundedCornerShape(22.dp))
             .background(if (active) Color.Transparent else Color.Black), contentAlignment = Alignment.Center) {
             if (input != null && session != null && failure == null) {
@@ -825,8 +832,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     val spatial = LocalSpatialContainerStateManager.current
                     val windowFocused = spatial.isFocused.value
                     val showOverlay = windowFocused || (spatial.isOnstage.value && spatial.isSighted.value)
-                    Box(Modifier.aspectRatio(aspect).panoramaInput(session,panels.locked)) {
-                        PlaybackGestures(session,clip,opts,panels.locked,timeline.chapters,bullets = { links ->
+                    Box(Modifier.aspectRatio(aspect).observeBarActivity(bar).panoramaInput(session,panels.locked,bar)) {
+                        PlaybackGestures(session,clip,opts,panels.locked,bar,timeline.chapters,bullets = { links ->
                             if (!immersive && overlayOpacity > 0f && showOverlay)
                                 BulletLayer(session,bullets,chat,overlayOpacity,size,rows,opts.danDuration,windowFocused,opts.spatialDan,links,opts.danStyle)
                         }) {
@@ -907,7 +914,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     Tool(R.drawable.ic_player_focus_exit,"退出全景",selected = true) { toggleStage() }
                 }
             } else PlayerTools(session,active,source.live,controls,settings = settingsVisible,focused = focused,locked = panels.locked,
-                stacked = stacked, belowPicture = belowPicture, onBarSize = { barSize = it },
+                stacked = stacked, belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
                 bottomTiltDegrees = opts.playerBarTiltDegrees,
                 unlock = { panels.locked = false },
                 toggleFocus = { panels.toggleFocus(pictureHeight,aspect) },
@@ -918,7 +925,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
         // The portrait toolbar extends under both side windows. Anchor to the picture instead.
         if (portrait && portraitStereoOpen) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxHeight * PlayerSize.TOOLBAR_FRACTION)) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxHeight * layout.toolbarFraction)) {
                 Box(Modifier.size(2.dp)) {
                     StereoPopup(active,stereo,opts,true,{ portraitStereoOpen = false }) { switchStereo(it) }
                 }

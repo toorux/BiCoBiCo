@@ -96,6 +96,12 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
         multiLineControls = multiLine
         prefs.edit().putBoolean("multiLineControls",multiLine).apply()
     }
+    var autoHideControls by mutableStateOf(prefs.getBoolean("autoHideControls",false))
+        private set
+    fun changeAutoHideControls(enabled: Boolean) {
+        autoHideControls = enabled
+        prefs.edit().putBoolean("autoHideControls",enabled).apply()
+    }
     var convert by mutableStateOf(prefs.getBoolean("stereo",false))
     var audioMode by mutableStateOf(AudioMode.restore(
         prefs.getString("audioMode",null), prefs.getBoolean("spatialAudio",false)))
@@ -250,8 +256,9 @@ private suspend fun AwaitPointerEventScope.awaitCanvasDown(): PointerInputChange
     }
 }
 
+internal const val DOUBLE_TAP_MS = 380L
 internal fun isDoubleTap(elapsedMs: Long, distance: Float, slop: Float) =
-    elapsedMs in 30L..380L && distance < slop * 6
+    elapsedMs in 30L..DOUBLE_TAP_MS && distance < slop * 6
 
 internal fun previewIndex(points: org.json.JSONArray, ms: Long): Int {
     val first = if (points.length() > 1 && points.optLong(1) == 0L) 1 else 0
@@ -318,8 +325,17 @@ internal fun bulletHitDistance(rect: androidx.compose.ui.geometry.Rect, point: a
     return if (dx <= padding && dy <= padding) dx * dx + dy * dy else Float.POSITIVE_INFINITY
 }
 
+private fun SemanticsPropertyReceiver.videoActions(p: Playback,bar: PlayerBarVisibility?) {
+    if (bar == null) {
+        onClick("播放或暂停") { p.toggle(); true }
+    } else {
+        onClick(if (bar.visible) "隐藏播放控制栏" else "显示播放控制栏") { bar.toggle(); true }
+        customActions = listOf(CustomAccessibilityAction("播放或暂停") { bar.activity(); p.toggle(); true })
+    }
+}
+
 @Composable
-internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,locked: Boolean,
+internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,locked: Boolean,bar: PlayerBarVisibility?,
                               chapters: List<VideoMark>,bullets: @Composable (BulletLinks?) -> Unit,content: @Composable () -> Unit) {
     if (p.format.vr) {
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
@@ -377,7 +393,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
         .semantics {
             contentDescription = "视频画面"
             role = Role.Button
-            if (!locked) onClick("播放或暂停") { p.toggle(); true }
+            if (!locked) videoActions(p,bar)
         }
         .pointerInput(p,locked) {
             if (locked) return@pointerInput
@@ -392,7 +408,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                 }
             }
         }
-        .pointerInput(p,locked) {
+        .pointerInput(p,locked,bar) {
             if (locked) return@pointerInput
             var lastTap = -1000L
             var lastPoint = androidx.compose.ui.geometry.Offset.Zero
@@ -454,6 +470,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                                 } else {
                                     lastTap = step.uptimeMillis
                                     lastPoint = step.position
+                                    if (gesture.move(delta.x,delta.y,slop) == VideoGesture.PENDING) bar?.canvasTap()
                                 }
                             }
                             step.consume()
@@ -516,7 +533,7 @@ internal fun panoramaPointer(changes: List<PointerInputChange>, active: PointerI
     else changes.firstOrNull { it.id == active && (it.pressed || it.previousPressed) }
 
 @Composable
-internal fun Modifier.panoramaInput(p: Playback, locked: Boolean): Modifier {
+internal fun Modifier.panoramaInput(p: Playback, locked: Boolean, bar: PlayerBarVisibility?): Modifier {
     if (!p.format.vr || p.immersive || locked) return this
     val context = LocalContext.current
     var spatialDrag by remember(p) { mutableStateOf(false) }
@@ -533,9 +550,9 @@ internal fun Modifier.panoramaInput(p: Playback, locked: Boolean): Modifier {
         .semantics {
             contentDescription = "视频画面"
             role = Role.Button
-            onClick("播放或暂停") { p.toggle(); true }
+            videoActions(p,bar)
         }
-        .pointerInput(p) {
+        .pointerInput(p,bar) {
             val slop = viewConfiguration.touchSlop
             var lastTap = -1000L
             var lastPoint = androidx.compose.ui.geometry.Offset.Zero
@@ -584,6 +601,7 @@ internal fun Modifier.panoramaInput(p: Playback, locked: Boolean): Modifier {
                             } else {
                                 lastTap = step.uptimeMillis
                                 lastPoint = first.position
+                                if ((step.position-first.position).getDistance() <= slop) bar?.canvasTap()
                             }
                         }
                         down = null

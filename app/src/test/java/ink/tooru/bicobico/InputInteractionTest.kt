@@ -9,6 +9,8 @@ import ink.tooru.bicobico.content.panoramaPointer
 import ink.tooru.bicobico.content.isDoubleTap
 import ink.tooru.bicobico.content.Replies
 import ink.tooru.bicobico.content.VideoGesture
+import ink.tooru.bicobico.content.PlayerBarVisibility
+import ink.tooru.bicobico.content.DOUBLE_TAP_MS
 import ink.tooru.bicobico.data.likeFields
 import ink.tooru.bicobico.data.ServiceError
 import ink.tooru.bicobico.content.CommentRating
@@ -24,6 +26,53 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InputInteractionTest {
+    @Test fun activityWithoutCanvasTapKeepsHiddenControlsHidden() {
+        val bar = PlayerBarVisibility()
+        bar.timeout()
+        bar.activity()
+        bar.hold()
+        bar.release()
+        assertFalse(bar.visible)
+        assertNull(bar.timeoutMillis)
+    }
+
+    @Test fun idleAndSingleTapHideTheBarAndAnotherTapRestoresIt() {
+        val bar = PlayerBarVisibility()
+        assertTrue(bar.visible)
+        assertEquals(3000L,bar.timeoutMillis)
+        bar.timeout()
+        assertFalse(bar.visible)
+        assertNull(bar.timeoutMillis)
+        for (visible in listOf(true,false)) {
+            bar.hold()
+            bar.release()
+            bar.canvasTap()
+            assertEquals(DOUBLE_TAP_MS,bar.timeoutMillis)
+            assertEquals(!visible,bar.visible)
+            bar.timeout()
+            assertEquals(visible,bar.visible)
+        }
+    }
+
+    @Test fun secondPressCancelsSingleTapAndDragsAndMenusSuspendTheTimer() {
+        val bar = PlayerBarVisibility()
+        bar.canvasTap()
+        bar.hold()
+        bar.hold()
+        bar.release()
+        assertNull(bar.timeoutMillis)
+        bar.timeout()
+        assertTrue(bar.visible)
+        bar.release()
+        assertEquals(3000L,bar.timeoutMillis)
+        bar.timeout()
+        bar.canvasTap()
+        bar.hold()
+        bar.release()
+        assertNull(bar.timeoutMillis)
+        assertFalse(bar.visible)
+    }
+
     @Test fun panelHoverDoesNotHideEitherPressOfADoubleTap() {
         fun tap(at: Long, x: Float): PointerInputChange {
             val point = Offset(x,80f)

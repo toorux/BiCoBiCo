@@ -540,6 +540,13 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                         { if (it) "多行" else "单行" },opts::changeControlStyle)
                     Separator()
                 }
+                DropdownSetting("播放控制栏模式",opts.autoHideControls,listOf(false,true),
+                    { if (it) "自动隐藏" else "常驻" },opts::changeAutoHideControls)
+                if (opts.autoHideControls) {
+                    SettingHint("单击画面切换显隐，3 秒无操作后自动隐藏",
+                        Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                }
+                Separator()
                 DropdownSetting("画面比例",framing.ratio,PictureRatio.entries,{ it.label }) { framing.ratio = it }
                 Separator()
                 ModeSetting("显示方式") {

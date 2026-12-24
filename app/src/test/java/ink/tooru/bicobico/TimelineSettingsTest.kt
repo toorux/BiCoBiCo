@@ -41,6 +41,20 @@ class TimelineSettingsTest {
         assertTrue(PlaybackOptions(prefs).multiLineControls)
     }
 
+    @Test fun controlsStayVisibleByDefaultAndRememberVisibilitySeparatelyFromRowStyle() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertFalse(options.autoHideControls)
+        options.changeAutoHideControls(true)
+        options.changeControlStyle(false)
+        val reopened = PlaybackOptions(prefs)
+        assertTrue(reopened.autoHideControls)
+        assertFalse(reopened.multiLineControls)
+        reopened.changeAutoHideControls(false)
+        assertFalse(PlaybackOptions(prefs).autoHideControls)
+        assertFalse(PlaybackOptions(prefs).multiLineControls)
+    }
+
     @Test fun danmakuDefaultsApplyOnlyToUnsetPreferences() {
         val prefs = preferences()
         val opts = PlaybackOptions(prefs)
