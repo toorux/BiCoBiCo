@@ -24,12 +24,15 @@ import android.content.Context
 import android.os.Bundle
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.platform.LaunchActivity
+import ink.tooru.bicobico.platform.PlayerActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import com.pico.spatial.ui.design.menu.Menu
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.lifecycle.withResumed
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -201,6 +204,15 @@ internal class SearchRequest(val term: String = "")
 
 internal class HomeNavigation {
     var homeWindow: HomeWindow? = null
+    var homeResumed by mutableStateOf(false)
+    var returnHome: (() -> Boolean)? = null
+
+    suspend fun returnBeforeClose(): Boolean {
+        if (returnHome?.invoke() != true) return false
+        return withTimeoutOrNull(2000) {
+            snapshotFlow { homeResumed && !homeHidden }.first { it }
+        } == true
+    }
     var search by mutableStateOf<SearchRequest?>(null)
     var playingClip by mutableStateOf<Clip?>(null)
     var homeMaskDismissed by mutableStateOf(false)
@@ -212,11 +224,14 @@ internal class HomeNavigation {
         homeRestarted = false
     }
 
-    fun restoreOrLaunch(context: Context): Boolean {
-        val home = homeWindow
+    fun restoreOrLaunch(context: Context, original: HomeWindow?, finalAttempt: Boolean): Boolean {
+        val home = original?.takeIf { it.hiddenByPlayerNow } ?: homeWindow
+        if (home != null && !home.hiddenByPlayerNow) return true
         if (home?.restore() == true) return true
+        // Let later lifecycle events retry a failed task restore. An accepted
+        // startActivity request is not evidence that Android brought Home back.
+        if (home?.taskHidden == true && !finalAttempt) return false
         if (restoreHomeContainer?.invoke() == true) return true
-        if (home != null && !home.hiddenByPlayerNow) return false
         if (homeRestarted) return true
         homeRestarted = true
         val task = context.getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull {
@@ -224,16 +239,15 @@ internal class HomeNavigation {
         }
         if (task != null) {
             Log.i("BiCoBiCo","Bringing Home task to front task=${task.taskInfo.taskId}")
-            task.moveToFront()
-            return true
+            if (runCatching { task.moveToFront() }.isSuccess) return true
         }
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
             android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
             android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
         Log.i("BiCoBiCo","Launching Home activity")
-        context.startActivity(intent)
-        return true
+        return runCatching { context.startActivity(intent) }
+            .onFailure { Log.w("HomeTask","Home launch refused",it) }.isSuccess
     }
 
     fun searchTag(context: Context, tag: String) {
@@ -255,6 +269,13 @@ internal class HomeWindow(private val minimize: () -> Boolean, private val show:
     private var restoreTask: (() -> Boolean)? = null
     private var hiddenByPlayer = false
     val hiddenByPlayerNow get() = hiddenByPlayer
+    val taskHidden get() = restoreTask != null
+    fun onTaskResumed() {
+        if (!taskHidden) return
+        restoreTask = null
+        hiddenByPlayer = false
+    }
+    fun requestReturn(): Boolean = restoreTask?.invoke() ?: (!hiddenByPlayer || restore())
     fun hide(playerTaskId: Int? = null) {
         if (hiddenByPlayer) return
         restoreTask = playerTaskId?.let(hideTask)
@@ -349,12 +370,12 @@ internal class AppWindows {
                             .getOrDefault(false)
                         Log.i("HomeTask","Background task=$id player=$playerTaskId moved=$moved")
                         if (!moved) return@hideTask null
-                        navigation.homeHidden = true
+                        // Android hides the entire task including TabBar and Augment.
+                        // Only the decor fallback needs to remove them from Compose.
                         val restore: () -> Boolean = {
                             runCatching {
                                 if (activity.isDestroyed || activity.isFinishing) return@runCatching false
                                 manager.moveTaskToFront(id, 0)
-                                navigation.homeHidden = false
                                 Log.i("HomeTask","Requested foreground task=$id")
                                 true
                             }.onFailure { Log.w("HomeTask","Restore failed task=$id",it) }.getOrDefault(false)
@@ -396,10 +417,22 @@ internal class AppWindows {
                 )
                 navigation.restoreHomeContainer = { navigator.restoreWindowContainer() }
                 navigation.homeWindow = home
+                val resumed = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_PAUSE) navigation.homeResumed = false
+                    if (event == Lifecycle.Event.ON_RESUME) navigation.homeResumed = true
+                    if (event == Lifecycle.Event.ON_RESUME && home.taskHidden) {
+                        home.onTaskResumed()
+                        navigation.homeHidden = false
+                        navigation.markHomeStarted()
+                    }
+                }
+                activity?.lifecycle?.addObserver(resumed)
                 onDispose {
+                    activity?.lifecycle?.removeObserver(resumed)
                     activity?.onHomeTouch = null
                     caption.dispose()
                     if (navigation.homeWindow === home) {
+                        navigation.homeResumed = false
                         navigation.homeWindow = null
                         navigation.homeHidden = false
                     }
@@ -496,9 +529,16 @@ internal class AppWindows {
                     val home = navigation.homeWindow
                     val lifecycle = (player as? androidx.lifecycle.LifecycleOwner)?.lifecycle
                     var restored = false
-                    fun restoreHome() {
-                        if (!restored) restored = home?.restore() == true || navigation.restoreOrLaunch(context)
+                    fun restoreHome(finalAttempt: Boolean = false) {
+                        if (!restored) restored = navigation.restoreOrLaunch(context,home,finalAttempt)
                     }
+                    navigation.returnHome = {
+                        Log.i("HomeTask","Returning from player toolbar")
+                        val original = home ?: navigation.homeWindow
+                        original?.requestReturn() ?: navigation.restoreOrLaunch(context,null,true)
+                    }
+                    val playerActivity = player as? PlayerActivity
+                    playerActivity?.beforeFinish = { restoreHome() }
                     // Restore before the last foreground window disappears. A normal pause
                     // (system UI or focus change) must leave Home hidden.
                     val closing = LifecycleEventObserver { _, event ->
@@ -507,14 +547,16 @@ internal class AppWindows {
                             (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) &&
                             player?.isFinishing == true) {
                             Log.i("BiCoBiCo","Restoring Home after player close")
-                            restoreHome()
+                            restoreHome(finalAttempt = event == Lifecycle.Event.ON_DESTROY)
                         }
                     }
                     lifecycle?.addObserver(closing)
                     home?.hide(player?.taskId)
                     onDispose {
+                        navigation.returnHome = null
+                        playerActivity?.beforeFinish = null
                         lifecycle?.removeObserver(closing)
-                        restoreHome()
+                        restoreHome(finalAttempt = true)
                     }
                 }
             }

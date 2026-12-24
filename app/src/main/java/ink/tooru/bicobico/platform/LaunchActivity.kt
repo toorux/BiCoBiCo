@@ -33,7 +33,19 @@ class LaunchActivity : SpatialLaunchActivity() {
     }
 }
 
-class PlayerActivity : SpatialStubActivity()
+class PlayerActivity : SpatialStubActivity() {
+    internal var beforeFinish: (() -> Unit)? = null
+
+    override fun finish() {
+        beforeFinish?.invoke()
+        super.finish()
+    }
+
+    override fun finishAndRemoveTask() {
+        beforeFinish?.invoke()
+        super.finishAndRemoveTask()
+    }
+}
 
 class CreatorActivity : SpatialStubActivity()
 class GalleryActivity : SpatialStubActivity()

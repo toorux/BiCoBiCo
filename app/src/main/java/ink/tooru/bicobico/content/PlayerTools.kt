@@ -183,7 +183,7 @@ internal fun LoadingTool(label: String = "正在加载视频") {
 @Composable
 internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize,
                          stacked: Boolean, belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
-                         bottomTiltDegrees: Int,
+                         bottomTiltDegrees: Int, returnHome: (() -> Unit)?,
                          settings: Boolean, focused: Boolean, locked: Boolean, unlock: () -> Unit, toggleFocus: () -> Unit,
                          reconnect: () -> Unit, toggleSettings: () -> Unit, settingsContent: @Composable () -> Unit,
                          subtitles: SubtitleState, navigation: PlayerNavigation?, quality: @Composable () -> Unit, stereoTool: @Composable () -> Unit, formatTool: @Composable () -> Unit, danTool: @Composable () -> Unit, speedTool: @Composable () -> Unit,
@@ -193,6 +193,9 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
             val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(24.dp))
                 .observeBarActivity(bar).padding(4.dp)
             val showSkips = stacked || layout.showSkips
+            val homeTool: @Composable () -> Unit = {
+                if (returnHome != null) Tool(R.drawable.ic_arrow_left,"返回主窗口",click = returnHome)
+            }
             val transport: @Composable () -> Unit = {
                 if (live) RefreshButton("重新连接直播", onClick = reconnect)
                 else if (navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
@@ -225,8 +228,9 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     if (focused) "退出聚焦模式" else "聚焦模式",selected = focused,click = toggleFocus)
             }
             if (stacked) {
-                // Match both side groups to the three actions on the right.
+                // The live row also needs room for Home beside the quality picker.
                 val minimum = when {
+                    live && returnHome != null -> 488
                     live -> 432
                     else -> 500
                 }
@@ -237,6 +241,7 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     CompositionLocalProvider(LocalToolTipDirection provides direction) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
+                                if (live) homeTool()
                                 formatTool()
                                 stereoTool()
                                 quality()
@@ -260,8 +265,10 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     }
                     if (!live) {
                         val gap = 8
-                        val timelineWidth = (width - 3 * 48 - 3 * gap).coerceAtLeast(120)
+                        val buttons = if (returnHome == null) 3 else 4
+                        val timelineWidth = (width - buttons * 48 - 3 * gap).coerceAtLeast(120)
                         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                            homeTool()
                             VolumeTool(p,active)
                             Spacer(Modifier.width(gap.dp))
                             Timeline(p,timelineWidth)
@@ -277,9 +284,11 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                         Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
                         return@Row
                     }
+                    homeTool()
                     transport()
                     if (!live) {
-                        if (layout.showTimeline) Timeline(p, layout.timelineWidth)
+                        val trackWidth = layout.timelineWidth - if (returnHome != null) 48 else 0
+                        if (trackWidth >= 142) Timeline(p,trackWidth)
                         else Text(timeLabel((p?.position ?: 0L)/1000),fontSize = 14.sp,color = secondary,maxLines = 1,
                             modifier = Modifier.padding(horizontal = 7.dp))
                     }

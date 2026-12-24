@@ -674,7 +674,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (category == 0 && !clip.live && !multiLine && !controls.showTimeline) Timeline(session, width = 296)
+                    if (category == 0 && !clip.live && !multiLine &&
+                        controls.timelineWidth < (if (account.autoHideHome) 190 else 142)) Timeline(session, width = 296)
                     if (category == 0 && !clip.live && !controls.showSkips) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
                             Tool(R.drawable.ic_skip_back_10,"后退 10 秒",active) { session?.seek(session.position - 10000) }
@@ -895,6 +896,20 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     // Keep the controls and their menus visually above the canvas.
+    var returningHome by remember { mutableStateOf(false) }
+    val returnHome: (() -> Unit)? = if (account.autoHideHome) ({
+        if (!returningHome) {
+            returningHome = true
+            stageScope.launch {
+                try {
+                    if (navigation.returnBeforeClose()) stageNavigator.closeWindowContainer()
+                    else qualityNotice = "未能恢复主窗口，请重试或从 Dock 打开"
+                } finally {
+                    returningHome = false
+                }
+            }
+        }
+    }) else null
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(10f)) {
         key(maxWidth) {
             if (immersive) {
@@ -917,6 +932,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             } else PlayerTools(session,active,source.live,controls,settings = settingsVisible,focused = focused,locked = panels.locked,
                 stacked = stacked, belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
                 bottomTiltDegrees = opts.playerBarTiltDegrees,
+                returnHome = returnHome,
                 unlock = { panels.locked = false },
                 toggleFocus = { panels.toggleFocus(pictureHeight,aspect) },
                 reconnect = { retry() },toggleSettings = { setSettings(!settingsVisible) },
