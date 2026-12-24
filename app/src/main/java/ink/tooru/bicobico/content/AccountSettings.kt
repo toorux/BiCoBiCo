@@ -89,6 +89,7 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
             val mobile = when {
                 item.mobile == null -> "无移动授权"
                 !account.matches(item.mobile) -> "本版本未启用此移动授权"
+                item.mobile.refreshPending -> "移动续期待确认，若持续未恢复请重新登录"
                 item.mobile.expiresAt <= System.currentTimeMillis() -> "移动授权已过期"
                 else -> "已保存移动授权"
             }

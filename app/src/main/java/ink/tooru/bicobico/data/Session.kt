@@ -73,9 +73,6 @@ internal fun viewingPreferences(id: Long) = if (id > 0) "local_viewing_$id" else
 
 internal class Challenge(val token: String, val gt: String, val challenge: String)
 internal class Proof(val token: String, val challenge: String, val validate: String, val seccode: String)
-internal class SmsTicket(val phone: String, val key: String, val owner: WebRequests, val deadline: Long) {
-    val submitting = Mutex()
-}
 internal class SignedOut : Exception()
 internal class Scan(val url: String, val key: String, val mobile: Boolean = false,
                     val owner: WebRequests? = null, val deadline: Long = Long.MAX_VALUE) {
@@ -431,7 +428,7 @@ internal class Account(
                     owner.checkSession()
                     job.ensureActive()
                     if (scan != null && (scan !== currentScan || elapsed() >= scan.deadline)) throw ServiceError("二维码已过期")
-                    if (sms != null && elapsed() >= sms.deadline) throw ServiceError("短信验证码已过期，请重新获取")
+                    if (sms != null && (sms !== activeSms || elapsed() >= sms.deadline)) throw ServiceError("短信验证码已过期，请重新获取")
                     if (storageFailed) throw ServiceError("请先重试恢复或清除损坏的本机存储")
                     commit(accounts.login(identity))
                 }
@@ -451,7 +448,7 @@ internal class Account(
                 updateCookies = { sent,changes -> rotate(this,sent,changes) }
                 val token = identity?.mobile
                 if (token != null && mobile != null && token.audience == mobile.config.audience) {
-                    lease = MobileLease(mobile.config,token,now) { value ->
+                    lease = MobileLease(mobile.config,token,now,mobile) { value ->
                         synchronized(vault) {
                             checkSession()
                             val current = accounts.users.getValue(id)
@@ -462,6 +459,7 @@ internal class Account(
                             if (value == null) {
                                 lease = null
                                 dmApp = null
+                                problem = "移动授权已失效，请重新登录"
                             }
                         }
                     }
@@ -470,6 +468,7 @@ internal class Account(
             }
         }
         currentScan = null
+        activeSms = null
         sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
         receipts.clear()
@@ -535,48 +534,96 @@ internal class Account(
         return recommendationCards(owner.read(RequestStage.HOME,recommendationFields(index,more)),more)
     }
 
-    suspend fun challenge(): Challenge {
-        if (mobile != null) return mobile.smsChallenge()
-        val data = fetch("https://passport.bilibili.com/x/passport-login/captcha?source=main_web").first
+    private val smsLock = Mutex()
+    @Volatile private var activeSms: SmsTicket? = null
+    @Volatile private var smsRetryAt = 0L
+    fun smsWaitSeconds() = ((smsRetryAt-elapsed()+999)/1000).coerceIn(0,60).toInt()
+    fun cancelSms() = synchronized(vault) { activeSms = null }
+
+    private fun checkSms(ticket: SmsTicket) {
+        if (ticket !== activeSms || ticket.owner !== web || elapsed() >= ticket.deadline)
+            throw ServiceError("短信验证已过期，请重新获取")
+    }
+
+    suspend fun requestSms(number: SmsNumber, verify: suspend (Challenge) -> Proof): SmsTicket {
+        if (!smsLock.tryLock()) throw ServiceError("正在处理短信验证，请稍候")
+        try {
+            if (smsWaitSeconds() > 0) throw ServiceError("请等待倒计时结束后再试")
+            val ticket = SmsTicket(number,web,elapsed()+300_000)
+            activeSms = ticket
+            try {
+                val key = if (mobile == null) webSms(ticket,verify) else mobileSms(ticket,mobile,verify)
+                currentCoroutineContext().ensureActive()
+                checkSms(ticket)
+                ticket.key = key
+                ticket.deadline = elapsed()+300_000
+                smsRetryAt = elapsed()+60_000
+                return ticket
+            } catch (e: Exception) {
+                synchronized(vault) { if (activeSms === ticket) activeSms = null }
+                throw e
+            }
+        } finally { smsLock.unlock() }
+    }
+
+    private suspend fun mobileSms(ticket: SmsTicket, api: MobileApi, verify: suspend (Challenge) -> Proof): String {
+        val sessionId = smsSessionId(api.config.buvid ?: api.config.localId,now())
+        val seen = mutableSetOf<String>()
+        var proof: Proof? = null
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            checkSms(ticket)
+            // Keep a cooldown even if the network fails after the server received the request.
+            smsRetryAt = elapsed()+60_000
+            val reply = api.sendSms(ticket.number,sessionId,proof,device) { checkSms(ticket) }
+            reply.key?.let { return it }
+            val challenge = requireNotNull(reply.challenge)
+            smsRetryAt = 0L // A definite challenge is not an accepted SMS.
+            if (seen.size >= 3 || !seen.add(challenge.challenge))
+                throw ServiceError("安全验证重复，请稍后重新获取")
+            checkSms(ticket)
+            proof = verify(challenge)
+            if (proof.token != challenge.token || proof.validate.isBlank() || proof.seccode.isBlank() ||
+                proof.challenge.isBlank()) throw ServiceError("安全验证未完成")
+        }
+    }
+
+    private suspend fun webSms(ticket: SmsTicket, verify: suspend (Challenge) -> Proof): String {
+        val data = fetch("https://passport.bilibili.com/x/passport-login/captcha?source=main_web",owner = ticket.owner).first
         val gt = data.getJSONObject("geetest")
-        return Challenge(data.getString("token"), gt.getString("gt"), gt.getString("challenge"))
-    }
-
-    suspend fun sms(phone: String, proof: Proof): SmsTicket {
-        val owner = web
-        val key = if (mobile != null) mobile.sendSms(phone,proof,device,owner::checkSession)
-            else webSms(phone,proof)
-        owner.checkSession()
-        return SmsTicket(phone,key,owner,elapsed()+300_000)
-    }
-
-    private suspend fun webSms(phone: String, proof: Proof): String {
-        val result = fetch("https://passport.bilibili.com/x/passport-login/web/sms/send", fields = mapOf(
-            "cid" to "86", "tel" to phone, "source" to "main_web", "token" to proof.token,
-            "challenge" to proof.challenge, "validate" to proof.validate, "seccode" to proof.seccode)).first
-        return result.str("captcha_key").ifEmpty { throw ServiceError("短信未发送，请稍后重试") }
+        checkSms(ticket)
+        val proof = verify(Challenge(data.getString("token"),gt.getString("gt"),gt.getString("challenge")))
+        currentCoroutineContext().ensureActive()
+        checkSms(ticket)
+        smsRetryAt = elapsed()+60_000
+        val result = fetch("https://passport.bilibili.com/x/passport-login/web/sms/send",owner = ticket.owner,
+            fields = mapOf("cid" to ticket.number.cid,"tel" to ticket.number.phone,
+                "source" to "main_web","token" to proof.token,"challenge" to proof.challenge,
+                "validate" to proof.validate,"seccode" to proof.seccode)).first
+        return result.str("captcha_key").ifBlank { throw ServiceError("未取得短信凭证，请先查看手机") }
     }
 
     suspend fun login(ticket: SmsTicket, code: String) {
-        if (!ticket.submitting.tryLock()) throw ServiceError("正在验证，请稍候")
+        if (!code.matches(Regex("[0-9]{4,8}"))) throw ServiceError("请检查短信验证码")
+        if (!smsLock.tryLock()) throw ServiceError("正在验证，请稍候")
         try {
-            fun checkTicket() {
-                if (ticket.owner !== web || elapsed() >= ticket.deadline)
-                    throw ServiceError("短信验证码已过期，请重新获取")
-            }
-            checkTicket()
+            checkSms(ticket)
+            if (ticket.submitted) throw ServiceError("本次验证码已提交，请重新获取")
             if (mobile != null) {
-                val issued = mobile.loginSms(ticket.phone,code,ticket.key,device,::checkTicket)
+                val issued = mobile.loginSms(ticket,code,device) { checkSms(ticket) }
                 signIn(issued.cookies,ticket.owner,issued.token,sms = ticket)
-                return
-            }
-            loginWebSms(ticket,code)
-        } finally { ticket.submitting.unlock() }
+            } else loginWebSms(ticket,code)
+        } catch (e: ServiceError) {
+            // Only a definite wrong-code response allows a corrected code with this ticket.
+            if (e.status == 1006) ticket.submitted = false
+            throw e
+        } finally { smsLock.unlock() }
     }
 
     private suspend fun loginWebSms(ticket: SmsTicket, code: String) {
+        ticket.submitted = true
         val (data, cookies) = fetch("https://passport.bilibili.com/x/passport-login/web/login/sms",
-            fields = mapOf("cid" to "86", "tel" to ticket.phone, "code" to code, "captcha_key" to ticket.key,
+            fields = mapOf("cid" to ticket.number.cid, "tel" to ticket.number.phone, "code" to code, "captcha_key" to ticket.key,
                 "source" to "main_web", "keep" to "true"),owner = ticket.owner)
         if (data.optInt("status") != 0) throw ServiceError("账号需要进一步验证，请使用扫码登录")
         signIn(cookies,ticket.owner,sms = ticket)
@@ -721,6 +768,16 @@ internal class Account(
                     commit(next,legacy || next.encode() != raw)
                     storageFailed = false
                     problem = warning
+                }
+                // Only renew assigned accounts. Dormant accounts renew on first use.
+                val restored = web
+                for (lease in Purpose.entries.mapNotNull { session(it).lease }.distinct()) {
+                    try { lease.acquire() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) {
+                        restored.checkSession()
+                        problem = "部分移动授权暂不可用，请稍后重试或重新登录"
+                    }
                 }
             }
         } catch (e: CancellationException) { throw e }

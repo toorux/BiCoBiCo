@@ -1,6 +1,6 @@
 # 账号与鉴权对照
 
-本次在 BiCoBiCo `kettu/bicobico` 的 `2b8976b`（含问卷 9 的 `6a40c3b`）上补齐应用装配。对照版本为 [PiliPlus 固定提交](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/c9e6c2f78fb11f5ecad8533881e39d192595a312/lib)。下表中的 Dart 文件均相对此版本的 `lib/`，Kotlin 文件相对本项目主代码目录。只读查阅源码，未执行上游代码。
+本次在 `7466748` 上继续完善短信和移动续期，保留 `2b8976b` 的账号分流和问卷 9 的 `6a40c3b`。对照版本为 [PiliPlus 固定提交](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/c9e6c2f78fb11f5ecad8533881e39d192595a312/lib)。下表中的 Dart 文件均相对此版本的 `lib/`，Kotlin 文件相对本项目主代码目录。只读查阅源码，未执行上游代码。
 
 **默认构建提供 Web 扫码、短信、多账号和匿名用途。** 仓库没有与本应用匹配的移动客户端授权。移动扫码、移动短信、移动推荐、带用户身份的移动弹幕和移动续期、撤销只在本地合成测试中验证过。没有据此推断日本网络下的弹幕条数或直播首帧有改善。
 
@@ -8,15 +8,15 @@
 
 | PiliPlus 文件与行为 | BiCoBiCo 实际路径 | 差异及依赖 | 本地测试 |
 |---|---|---|---|
-| `pages/login/controller.dart:504–665`、`http/login.dart:95–150,267–326,369–381` 发送短信、获取公钥、提交验证码，读取 token_info 和 cookie_info | `content/SmsLogin.kt`、`data/Session.kt`、`MobileAuth.kt` 按客户端配置选择一种短信方式。移动短信与扫码共用身份验证与写入事务 | 先完成人机验证再发短信。使用本应用的参数和设备信息，不移植固定客户端身份。服务端要求额外验证时停止 | AccountIntegrationTest 的短信单次发送、双凭据恢复、拒绝、过期、切换账号和 Web 回归 |
+| `pages/login/controller.dart:504–665`、`http/login.dart:95–150,267–326,369–381` 发送短信、获取公钥、提交验证码，读取 token_info 和 cookie_info | `content/SmsLogin.kt`、`data/Session.kt`、`MobileAuth.kt` 按客户端配置选择一种短信方式。移动短信与扫码共用身份验证与写入事务 | 移动短信按响应触发安全验证，用户完成后接续。网页短信沿用前置验证。只使用本应用的参数和真实设备信息 | AccountIntegrationTest 的短信单次发送、双凭据恢复、拒绝、过期、切换账号和 Web 回归 |
 | `http/login.dart:34–69`、`http/api.dart:623–628`、`utils/app_sign.dart:7–53` 使用签名的 TV 二维码生成及轮询 | `MobileAuth.kt` 用固定 HTTPS 路由、签名查询、一次性 POST。支持顶层与 token_info，检查有效期、移动 UID、DedeUserID 与 Web nav。扫码绑定原会话和单调时钟，刷新或取消会作废旧票据 | 需本应用可用的签名与 TV 授权。身份一致性依赖可信签发响应及独立 Web 验证，未证明服务端接受移动令牌 | qrThroughNavAndEncryptedRestart、incompleteStaleExpiredOrMismatchedNeverReplacesOwner |
-| `utils/accounts/account.dart:49–143,253–297`、`utils/accounts.dart:29–49,73–89` 用 Hive 保存账号和用途。refresh 恢复映射、激活设备 | `Accounts.kt`、`Session.kt` 沿用 noBackupFilesDir、Android Keystore 和 AES-GCM。版本 2 整体加密，AtomicFile 替换，原格式先验证。解密或迁移失败保留原文件，显式清除需要确认 | 恢复映射不续期。JVM 用临时测试密钥和内存盘，Android Keystore、断电恢复需设备验证 | webSmsAndMigrationOnlyPublishAfterSuccessfulWrite、routesPersistAndOneSidedLogoutKeepsOtherUsers |
+| `utils/accounts/account.dart:49–143,253–297`、`utils/accounts.dart:29–49,73–89` 用 Hive 保存账号和用途。refresh 恢复映射、激活设备 | `Accounts.kt`、`Session.kt` 沿用 noBackupFilesDir、Android Keystore 和 AES-GCM。版本 2 整体加密，AtomicFile 替换，原格式先验证。解密或迁移失败保留原文件，显式清除需要确认 | 上游恢复映射本身不续期。本应用在恢复后检查已分配账号的移动凭据。JVM 用临时测试密钥和内存盘，Android Keystore、断电恢复需设备验证 | webSmsAndMigrationOnlyPublishAfterSuccessfulWrite、routesPersistAndOneSidedLogoutKeepsOtherUsers |
 | `utils/accounts/account_manager/account_mgr.dart:43–100,182–240` 选择账号、区分 Web 和 App、回写 Cookie | `WebRequests.kt`、`Session.kt`、`Accounts.kt` 分账号维护 WBI、用户 Cookie 和 CSRF，按固定域、端口和路径发出。云端轮换会话时重查 UID，旧响应失效 | 仅保存站点根作用域的白名单登录 Cookie。忽略更窄作用域，不扩大到其他主机。客户端上下文独立获取。禁止携带身份跟随重定向 | WebRequestsTest、cookieRotationIgnoresLateResponseAfterReauthorization、webKeepaliveAndSessionReplacementCannotChangeUid |
 | `http/video.dart:137–202,239–303`、`utils/accounts/api_type.dart:66–109` 移动推荐带应用签名，视频按类型取流 | `Community.kt`、`MobileAuth.kt` 移动 REST 只开放签名的推荐读请求。普通、HTML5、影视、预览及 DASH 自检使用视频用途的 Web 会话 | 支持移动推荐的客户端才使用此入口。仅 Web 和游客保留网页推荐。移动卡片仅接收可识别的普通视频，不移植固定设备身份或伪造反馈轨迹 | qrThroughNavAndEncryptedRestart、routesPersistAndOneSidedLogoutKeepsOtherUsers、WebRequestsTest |
 | `grpc/dm.dart:9–24`、`grpc/url.dart:18`、`grpc/grpc_req.dart:15–102`、`utils/accounts/grpc_headers.dart:52–85` 及 `grpc/bilibili/metadata*.dart` 与 metadata 子目录定义消息字段 | `DeviceInfo.kt`、`MobileDanmaku.kt` 使用实际包版本、系统、品牌、型号、网络、语言和时区。匹配授权才带用户元数据。大于 64 字节压缩，验证响应大小、状态头、尾部和业务详情 | 不复制上游 appId、设备标识、渠道或固定网络。移动游客不带 Web Cookie。错误不会重放为另一个账号，Web 分段备用遵守原有预算 | MobileLeaseTest、MobileDanmakuTest、sameCidRealRequestBuildersAndFakeWireResponses、RecoveryTest |
 | `http/live.dart:84–107,158–170`、`pages/live_room/controller_mixin/dm_stream.dart:40–56` 先 WBI 取流，独立取房间 token 再连接 | `Discovery.kt`、`LiveChat.kt` 使用主账号查询房间、取流和弹幕凭据。仅向校验后的聊天主机发送房间握手。直播推荐列表走推荐用途，关注列表走主账号 | 上游房间弹幕使用 heartbeat 身份。本项目固定主账号，确保房间 UID、握手与发送一致。媒体连接不附用户授权 | routesPersistAndOneSidedLogoutKeepsOtherUsers、RecoveryTest 的签名地址、线路、渐变及重试回归 |
 | `pages/login/controller.dart:695` 起、`utils/accounts/api_type.dart:6–126`、`utils/accounts.dart:73–89` 有主账号、心跳、推荐、视频及匿名 | `AccountSettings.kt`、`ViewingProgress.kt`、`Library.kt`、`HomePage.kt`、`AppWindows.kt` 绑定用途。切换时失效旧请求所有者、清理动态和私信投影、重建订阅、结束旧播放。进度、本机历史按历史账号，搜索和推荐缓存按推荐账号 | 主账号负责互动和弹幕发送。普通弹幕读取跟随视频，字幕和进度共用历史账号的 player 数据。取流与历史不同账号时忽略取流携带的进度。公共无身份资源继续公共读取 | AccountIntegrationTest、ViewingHistoryTest、ProgressAndSpaceTest、WebRequestsTest |
-| `pages/setting/view.dart:209–275`、`http/login.dart:513–527` 可选本机删除或带 CSRF 服务端退出 | `Session.kt`、`AccountSettings.kt` 分开本机移除、网页退出、移动撤销。Web 退出只在返回成功时移除网页凭据。失效不改派到其他账号 | 未找到可直接用于本应用的移动续期或撤销协议。无通道不发送请求，提示重新授权或在官方账号设置中管理 | matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate、MobileLeaseTest 的并发、失败退避、错 UID 及迟到拒绝 |
+| `pages/setting/view.dart:209–275`、`http/login.dart:513–527` 可选本机删除或带 CSRF 服务端退出 | `Session.kt`、`AccountSettings.kt` 分开本机移除、网页退出、移动撤销。Web 退出只在返回成功时移除网页凭据。失效不改派到其他账号 | 移动续期另见下文。生产配置没有获批的远端撤销协议，需在官方账号设置中管理 | matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate、MobileLeaseTest 的并发、失败退避、错 UID 及迟到拒绝 |
 
 ## 使用与接入
 
@@ -29,11 +29,21 @@
 | 字段 | 用途 |
 |---|---|
 | `APP_KEY`、`APP_SECRET` | 本应用获批的同一对客户端凭据。密钥只用于本地签名，不作为请求字段发送 |
-| `MOBI_APP`、`LOCAL_ID` | 同一客户端获准使用的移动应用标识和本地标识，不能从密钥推断 |
+| `MOBI_APP` | 必填。与密钥对匹配的获批客户端标识，不能从包名或设备类型推断 |
+| `LOCAL_ID` | 可选。扫码优先使用此值，未填时依次使用已配置的 BUVID、本安装生成并保存的随机 UUID |
+| `BUVID` | 可选。只有签发方提供了本应用可用的标识时才填写。短信优先用它作本地标识和登录会话输入。未提供时不伪造 BUVID，使用 LOCAL_ID 或安装 UUID |
+| `CHANNEL`、`APP_ID` | 可选。按签发方要求填写渠道和数字应用标识。未提供时省略对应渠道和统计字段 |
 
-只填密钥对不会开启移动登录。四项齐全并重新构建后，可选择“网页与移动授权”扫码，也可直接使用“手机验证码”。客户端只能检查配置格式，真实登录还需相应的 TV 扫码或移动短信权限及服务端签发双凭据。配置不会自动转换已有 Web 账号。
+只填密钥对不会开启移动登录。三项必填值齐全并重新构建后，可选择“网页与移动授权”扫码，也可直接使用“手机验证码”。客户端只能检查配置格式，真实登录还需相应的 TV 扫码或移动短信权限及服务端签发双凭据。配置不会自动转换已有 Web 账号。
 
-手机验证码没有额外开关。移动配置可用时，先进行安全验证，再向移动接口提交一次短信发送请求。输入验证码后，客户端获取服务端公钥，加密本次随机值并提交签名表单。手机号、验证结果和验证码不进入 URL。短信票据绑定原手机号和账号会话，五分钟后过期。配置缺失或不完整时走原网页短信流程。移动接口拒绝、要求额外验证或返回不完整时，不自动重发短信，也不把验证码转交网页接口。此时仍可主动选择网页扫码。
+手机验证码没有额外开关。配置缺失时走网页短信流程。移动端首次发码不预先请求挑战，只有明确返回验证要求且无发码凭证，才由用户在验证窗口完成后接续原会话。重复挑战、取消、票据过期或第三次验证后仍要求验证时停止。无需验证时一次请求即可，遇到挑战时可能多次调用同一接口。已取得发码凭证或发送结果不明时不会自动重发，也不会转交网页接口。60 秒倒计时由账号会话持有。换号、换区、退出界面、切换账号会使旧票据失效，发码成功后五分钟过期。验证码提交结果不明时不重复提交。明确返回验证码错误（1006）允许用户更正后重试。
+
+### 短信协议核对
+
+- 对照 `common/dial_prefix.dart` 和 `pages/login/view.dart:391–497`，将上游引用的公开区号表按区号和地区名整理为 [215 项本地清单](app/src/main/assets/dial-prefixes.txt)。无需联网读取。保留相同区号下的不同地区，支持中文名和数字搜索。文件不可用时保留大陆、日本、港澳台和美国。网页和移动的发送与登录均用所选区号。日本可输入国内格式，国际提交时移除一位前导 0。除大陆、日本和 +1 外只做数字与长度检查，最终由服务端验证。
+- 对照 `pages/login/controller.dart:123–195,504–665`，处理 -105 及成功响应中的验证地址。只解析受信 HTTPS 地址里的注册参数，不加载返回地址。参数缺失时用固定的安全中心接口取得注册信息。人机验证由 `VerifyActivity` 交给用户完成。手机号、验证码与验证证明只进入表单。
+- 对照 `http/login.dart:21–31,85–150,267–326`。使用本应用版本、真实型号、系统语言和当前地区、Android 平台、配置的应用标识和可选渠道。短信和公钥请求使用本应用 UA、语言和每次新建的跟踪标识。不会套用其他客户端的环境、实验组、分区、网络引擎、页面来源或固定设备身份。上游的第三方固定参数未照搬。若签发方要求注册设备标识、指定渠道或固定本地标识，须取得对应授权，随机安装 UUID 并不证明设备已注册。
+- 对照 `utils/login_utils.dart:113–134` 和 `utils/utils.dart:18–27`，应用进程内生成随机设备标识。按本地标识与毫秒时间生成会话摘要，挑战接续时保持不变。公钥 GET 仅在瞬时网络故障或 502/503/504 时额外尝试一次，要求 X.509 RSA 公钥至少 2048 位。用 SecureRandom 生成 16 位小写字母数字串，经标准 RSA/PKCS1 加密、Base64 和组件编码后作为 dt。签名排序及编码沿用 `utils/app_sign.dart` 的规则。对短信 POST、验证码提交和令牌轮换禁用传输重试。
 
 在“我的 → 设置 → 账号与用途”中按已获授权分别打开“移动端推荐”和“移动端弹幕身份”。两项默认关闭，按本机记住选择，从下次请求起生效，无需重新构建。缺少移动客户端配置时两个开关不可用。关闭推荐开关时使用网页推荐，关闭弹幕身份时移动弹幕按游客请求，保留网页备用路径。切换不会删除移动授权或更改账号用途。
 
@@ -41,11 +51,17 @@ Android 将文件作为 asset 打包。`SpatialApplication` 实现 `MobileProvid
 
 上游 `pages/login/controller.dart:675–691` 保存账号并提供用途选择，`utils/accounts/account_manager/account_mgr.dart:44–94` 分流 gRPC、移动签名请求和 Cookie。这里沿用已有账号设置和加密存储，先核对移动 UID、Cookie 与 Web nav 再提交。推荐使用推荐账号，普通弹幕使用视频账号，直播房间仍走主账号。移动推荐只支持已授权的登录账号，未复制上游固定设备参数、标识或全局拦截器。
 
-当前配置不提供移动续期和撤销。若需接入，仍需同一签发方和客户端获批的 `renew`、`revoke` 协议。续期应返回经签发方确认的新凭据和绝对毫秒到期时间，明确失效抛出 SignedOut，暂时性失败退避。撤销仅在服务端确认成功后返回。不将公开 OAuth 令牌用于上述 API。
+### 移动续期与恢复
+
+固定版本的 `utils/accounts.dart` 负责恢复用途，`utils/accounts/account.dart` 保存刷新令牌。未发现其实际调用移动续期接口。生产实现另参考 [bilive_client 的 refresh 和凭据更新](https://github.com/bilive/bilive_client/blob/master/bilive/lib/app_client.ts#L940-L958)。这是公开客户端实现，未获得签发方对本应用的实服确认。短信协议也可参见[公开接口整理](https://github.com/pskdje/bilibili-API-collect/blob/main/docs/login/login_action/SMS.md)。
+
+`MobileLease.acquire` 在有效期不足或等于 60 秒时，使用当前客户端签名向固定的 `passport.bilibili.com/x/passport-login/oauth2/refresh_token` 提交一次表单。只使用同一账号的移动凭据，不把 Web Cookie 带入移动请求，不用刷新响应替换网页账号。恢复时仅检查用途已分配的账号，后续由推荐和带身份弹幕按需检查。相同会话并发请求共用互斥锁，成功后同步更新访问令牌、刷新令牌和有效期，检查 UID、客户端归属及返回的用户 Cookie 标识。
+
+提交前把待确认状态写入加密账号存储，成功后通过 AtomicFile 整体替换。若本地落盘失败，当前会话只重试保存新凭据。明确限流时退避并尊重 Retry-After。响应丢失、账号不符、过时响应或进程中断时禁止重放，保留 Web 登录并提示重新授权。明确失效时清除对应移动凭据。生产配置未接入独立的远端撤销操作。实际签发、轮换、跨端撤销与服务端设备校验仍需获批环境验证。
 
 ## 验证范围
 
-`AccountIntegrationTest` 以合成输入流代替 Android AssetManager 文件读取，沿用生产配置解析、签名、账号和请求代码。覆盖缺文件、空白、单项、缺客户端参数、格式错误、仅扫码和完整授权。固定时钟下分别核对申请、轮询、推荐的签名向量，以及敏感值不出现在请求、对象文本和账号存储中。测试不读取开发者填写的配置。
+`AccountIntegrationTest` 以合成输入流代替 Android AssetManager 文件读取，沿用生产配置解析、签名、账号和请求代码。覆盖缺文件、空白、单项、缺客户端参数、格式错误、自动本地标识、可选字段、国际区号、追加挑战、迟到回调、结果不明、过期和完整授权。生产续期使用本地拦截器验证并发、重启、限流、原子写入失败、错 UID、切换账号和拒绝。固定时钟下分别核对申请、轮询、推荐的签名向量，以及敏感值不出现在请求、对象文本和账号存储中。测试不读取开发者填写的配置。
 
 本地服务由 OkHttp 拦截器返回合成数据，时钟和存储由测试注入。固定 CID 300、第 5 段，游客 gRPC、授权 gRPC、Web 分别注入 0、1、2 条，解析得到的原始和可显示条数分别为 0/0、1/1、2/2。此差异由夹具设定。另注入 gRPC 16，验证拒绝后没有补发请求，移动凭据单独失效且 Web 保留。
 

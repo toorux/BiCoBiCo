@@ -6,7 +6,8 @@ import java.security.MessageDigest
 import java.util.Properties
 
 // Packaged credentials are extractable. Only use a grant that permits client-side signing.
-internal class AssetMobileProvider(private val open: (String) -> InputStream) : MobileProvider {
+internal class AssetMobileProvider(private val installationId: () -> String = { java.util.UUID.randomUUID().toString() },
+                                   private val open: (String) -> InputStream) : MobileProvider {
     override val mobileClient: MobileClient? by lazy {
         val fields = Properties()
         try {
@@ -22,8 +23,9 @@ internal class AssetMobileProvider(private val open: (String) -> InputStream) : 
         val key = field("APP_KEY")?.takeUnless { '/' in it } ?: return@lazy null
         val secret = field("APP_SECRET") ?: return@lazy null
         val app = field("MOBI_APP")?.takeUnless { '/' in it } ?: return@lazy null
-        val localId = field("LOCAL_ID") ?: return@lazy null
-        MobileClient(key,app,localId,sign = { query ->
+        val localId = field("LOCAL_ID") ?: field("BUVID") ?: installationId()
+        MobileClient(key,app,localId,buvid = field("BUVID"),channel = field("CHANNEL"),
+            appId = field("APP_ID")?.toIntOrNull()?.takeIf { it > 0 },sign = { query ->
             val digest = MessageDigest.getInstance("MD5")
             digest.update(query.encodeToByteArray())
             digest.digest(secret.encodeToByteArray()).joinToString("") { "%02x".format(it) }

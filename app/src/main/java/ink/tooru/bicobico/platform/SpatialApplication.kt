@@ -11,7 +11,12 @@ import ink.tooru.bicobico.data.AssetMobileProvider
 import ink.tooru.bicobico.data.MobileProvider
 
 internal class SpatialApplication : Application(), ImageLoaderFactory, MobileProvider {
-    private val provider = AssetMobileProvider { assets.open(it) }
+    private val provider = AssetMobileProvider(installationId = {
+        val prefs = getSharedPreferences("mobile-client",MODE_PRIVATE)
+        prefs.getString("installationId",null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit().putString("installationId",it).apply()
+        }
+    }) { assets.open(it) }
     override val mobileClient get() = provider.mobileClient
 
     override fun newImageLoader() = ImageLoader.Builder(this)
