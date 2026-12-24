@@ -25,7 +25,9 @@ internal class MobileClient(
     val sign: suspend (canonicalQuery: String) -> String,
     val renew: (suspend (MobileToken) -> MobileToken)? = null,
     val revoke: (suspend (MobileToken) -> Unit)? = null,
-    val buvid: String? = null, val channel: String? = null, val appId: Int? = null
+    val buvid: String? = null, val channel: String? = null, val appId: Int? = null,
+    // Only the signed feed query uses this value. Headers and token ownership use mobiApp.
+    val feedMobiApp: String = mobiApp
 ) {
     init { require(appKey.isNotBlank() && mobiApp.isNotBlank() && localId.isNotBlank()) }
     val audience = "$appKey/$mobiApp"
@@ -338,7 +340,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         require(token.audience == config.audience && token.expiresAt > now())
         val fields = buildMap {
             put("idx",index.toString())
-            put("mobi_app",config.mobiApp)
+            put("mobi_app",config.feedMobiApp)
             put("build",build.toString())
             put("platform","android")
             put("https_url_req","1")

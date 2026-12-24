@@ -405,7 +405,10 @@ class AccountIntegrationTest {
     }
 
     @Test fun defaultAndOverrideReachSignedRequestsAndGrpc() = runBlocking {
-        for ((extra,app) in listOf("" to "android_hd",identity to "test-app")) {
+        for ((extra,app,feedApp) in listOf(
+            Triple("","android_hd","android_i"),
+            Triple(identity,"test-app","test-app")
+        )) {
             disk = null
             requests.clear()
             val client = requireNotNull(provider(credentials + extra).mobileClient)
@@ -434,7 +437,9 @@ class AccountIntegrationTest {
             a.enableMobileFeed(true)
             assertEquals("BVtest",a.recommendations(0,false).single().bvid)
             val feed = requests.last()
-            assertEquals(app,feed.url.queryParameter("mobi_app"))
+            assertEquals("https://app.bilibili.com/x/v2/feed/index",feed.url.newBuilder().query(null).build().toString())
+            assertEquals(listOf(feedApp),feed.url.queryParameterValues("mobi_app"))
+            assertTrue(feed.url.queryParameter("appkey") == client.appKey)
             assertEquals(app,feed.header("app-key"))
             assertNull(feed.header("Cookie"))
             for (url in listOf(qr,poll,feed.url)) {
@@ -443,6 +448,7 @@ class AccountIntegrationTest {
             val video = a.videoWeb
             val token = video.lease!!.acquire()
             assertTrue(a.matches(token))
+            assertTrue(token.audience == client.appKey + "/" + app)
             val dm = mobileRequest(300,5,device,video.dmApp,token).mobileWire()
             for (name in listOf("x-bili-device-bin","x-bili-metadata-bin")) {
                 val metadata = java.util.Base64.getDecoder().decode(dm.header(name)).decodeToString()
@@ -450,6 +456,26 @@ class AccountIntegrationTest {
                 if (app != "android_hd") assertFalse("android_hd" in metadata)
             }
         }
+    }
+
+    @Test fun blankAndExplicitFeedSettingsKeepTheSameSigningClientOnRestart() = runBlocking {
+        val original = account(provider(credentials).mobileClient)
+        original.loginDual()
+        original.enableMobileFeed(true)
+        for ((setting,expected) in listOf("" to "android_i"," \t" to "android_i","android_hd" to "android_hd")) {
+            val client = requireNotNull(provider(credentials + "MOBI_APP=" + setting).mobileClient)
+            val restored = account(client)
+            restored.restore()
+            assertEquals("BVtest",restored.recommendations(2,true).single().bvid)
+            val request = requests.last()
+            assertEquals("android_hd",request.header("app-key"))
+            assertEquals(expected,request.url.queryParameter("mobi_app"))
+            val query = "access_key=test-access-11&appkey=local&build=23&https_url_req=1&idx=2" +
+                "&mobi_app=$expected&platform=android&pull=false&ts=1700000000"
+            assertTrue(request.url.queryParameter("sign") == client.sign(query))
+        }
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/auth_code") })
+        assertTrue(requests.none { it.url.encodedPath == refreshPath })
     }
 
     @Test fun restartRenewsOnlyTheMatchingMobileAppAndPreservesWeb() = runBlocking {
