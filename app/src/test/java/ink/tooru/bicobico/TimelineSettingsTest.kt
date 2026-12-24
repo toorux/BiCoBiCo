@@ -2,6 +2,10 @@ package ink.tooru.bicobico.data
 
 import android.content.SharedPreferences
 import ink.tooru.bicobico.content.PlaybackOptions
+import ink.tooru.bicobico.content.GestureMode
+import ink.tooru.bicobico.content.GestureSettings
+import ink.tooru.bicobico.content.WheelDelay
+import ink.tooru.bicobico.content.WheelDistance
 import ink.tooru.bicobico.content.StereoDanmaku
 import ink.tooru.bicobico.player.*
 import kotlinx.coroutines.runBlocking
@@ -30,6 +34,17 @@ class TimelineSettingsTest {
                 else -> error(method.name)
             }
         } as SharedPreferences
+    }
+
+    @Test fun wheelPreferencesSurviveSwitchingBackToTraditional() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertEquals(GestureSettings(GestureMode.TRADITIONAL,WheelDelay.MEDIUM,WheelDistance.MEDIUM),options.gestures)
+        val wheel = GestureSettings(GestureMode.WHEEL,WheelDelay.FAST,WheelDistance.LONG)
+        options.changeGestures(wheel)
+        assertEquals(wheel,PlaybackOptions(prefs).gestures)
+        options.changeGestures(wheel.copy(mode = GestureMode.TRADITIONAL))
+        assertEquals(wheel.copy(mode = GestureMode.TRADITIONAL),PlaybackOptions(prefs).gestures)
     }
 
     @Test fun multiLineControlsAreEnabledByDefaultAndRemainUserSelectable() {

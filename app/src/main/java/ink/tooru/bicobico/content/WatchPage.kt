@@ -832,7 +832,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     val spatial = LocalSpatialContainerStateManager.current
                     val windowFocused = spatial.isFocused.value
                     val showOverlay = windowFocused || (spatial.isOnstage.value && spatial.isSighted.value)
-                    Box(Modifier.aspectRatio(aspect).observeBarActivity(bar).panoramaInput(session,panels.locked,bar)) {
+                    Box(Modifier.aspectRatio(aspect).observeBarActivity(bar)
+                        .panoramaInput(session,panels.locked || opts.gestures.mode == GestureMode.WHEEL,bar)) {
                         PlaybackGestures(session,clip,opts,panels.locked,bar,timeline.chapters,bullets = { links ->
                             if (!immersive && overlayOpacity > 0f && showOverlay)
                                 BulletLayer(session,bullets,chat,overlayOpacity,size,rows,opts.danDuration,windowFocused,opts.spatialDan,links,opts.danStyle)

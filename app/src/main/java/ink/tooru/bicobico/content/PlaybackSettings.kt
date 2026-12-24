@@ -607,13 +607,38 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 }
             }
             if (panels.focused) SettingHint("退出聚焦模式后将显示侧面板",Modifier.padding(horizontal = 4.dp))
-            if (!live) {
+            val gestures = opts.gestures
+            Group("手势操作") {
+                DropdownSetting("手势操作模式",gestures.mode,GestureMode.entries,{ it.label }) {
+                    opts.changeGestures(gestures.copy(mode = it))
+                }
+                if (gestures.mode == GestureMode.WHEEL) {
+                    Separator()
+                    DropdownSetting("长按时间",gestures.delay,WheelDelay.entries,{ it.label }) {
+                        opts.changeGestures(gestures.copy(delay = it))
+                    }
+                    Separator()
+                    DropdownSetting("二阶段触发距离",gestures.distance,WheelDistance.entries,{ it.label }) {
+                        opts.changeGestures(gestures.copy(distance = it))
+                    }
+                    SettingHint(when (gestures.distance) {
+                        WheelDistance.SHORT -> "拖到图标附近锁定功能"
+                        WheelDistance.MEDIUM -> "拖到轮盘外沿锁定功能"
+                        WheelDistance.LONG -> "拖出轮盘一段距离后锁定功能"
+                    },Modifier.padding(4.dp))
+                }
+            }
+            if (!live && gestures.mode == GestureMode.TRADITIONAL) {
                 Text("长按快进",color = secondary,fontSize = 15.sp)
                 val options = listOf(1.5f,2f,3f)
                 OptionGrid(listOf("1.5×","2×","3×"),options.indexOf(opts.holdSpeed),3) { opts.holdSpeed = options[it] }
             }
-            SettingHint(if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
-                else "单击显隐控制栏，双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
+            SettingHint(if (gestures.mode == GestureMode.WHEEL)
+                "长按唤出轮盘，保持按住。向左选亮度，向右选音量，再上下调节。" +
+                    if (live) "直播仅支持这两项。"
+                    else "向下选进度，再左右拖动。向上选倍速，再左滑至 0.5× 或右滑至 2×、3×，松手恢复原速。"
+                else if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
+                else "双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
                 Modifier.padding(horizontal = 4.dp))
         }
         3 -> {
