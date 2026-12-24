@@ -101,6 +101,17 @@ class PlayerSizeTest {
         assertEquals(504,PlayerSize.fit(504,9f/16).sideHeight(740,56,true))
     }
 
+    @Test fun persistentControlsCanAlignBothSidePanelsToThePictureOrTheBarBottom() {
+        val layout = PlayerSize(504,896)
+        for ((belowPicture,barHeight) in listOf(false to 56,true to 104)) {
+            assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture,matchPicture = true))
+            assertEquals(layout.barBottom(barHeight,belowPicture),
+                layout.sideHeight(810,barHeight,belowPicture,matchPicture = false))
+            assertEquals(layout.height,layout.sideHeight(900,barHeight,belowPicture,matchPicture = false))
+            assertEquals(layout.height,layout.copy(detachedBar = true).sideHeight(810,barHeight,true,matchPicture = false))
+        }
+    }
+
     @Test fun playbackModesRememberIndependentHeights() {
         val saved = mutableMapOf("windowPictureHeight" to 580)
         fun height(aspect: Float, feed: Boolean = false) = PlayerHeightProfile.select(aspect,feed).let {

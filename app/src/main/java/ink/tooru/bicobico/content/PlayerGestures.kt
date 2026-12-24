@@ -118,6 +118,12 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
         autoHideControls = enabled
         prefs.edit().putBoolean("autoHideControls",enabled).apply()
     }
+    var matchPictureHeight by mutableStateOf(prefs.getBoolean("sidePanelsMatchPictureHeight",false))
+        private set
+    fun changeSidePanelHeight(matchPicture: Boolean) {
+        matchPictureHeight = matchPicture
+        prefs.edit().putBoolean("sidePanelsMatchPictureHeight",matchPicture).apply()
+    }
     var convert by mutableStateOf(prefs.getBoolean("stereo",false))
     var audioMode by mutableStateOf(AudioMode.restore(
         prefs.getString("audioMode",null), prefs.getBoolean("spatialAudio",false)))

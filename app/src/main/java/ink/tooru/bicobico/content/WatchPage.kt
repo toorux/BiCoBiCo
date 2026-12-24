@@ -461,7 +461,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     val barWidth = with(density) { barSize.width.toDp().value.roundToInt() }
     val barHeight = with(density) { barSize.height.toDp().value.roundToInt() }
-    val sideHeight = layout.sideHeight(barWidth,barHeight,belowPicture)
+    val sideHeight = layout.sideHeight(barWidth,barHeight,belowPicture,opts.matchPictureHeight)
     // Persist the last accepted size even when another clip is opened immediately after a drag.
     DisposableEffect(prefs,profile.key) {
         onDispose { prefs.edit().putInt(profile.key,pictureHeight).apply() }
@@ -691,7 +691,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
                     PlaybackSettings(panels,category,framing,session,clip.live,opts,stereo,active,{ switchStereo(it) },::switchAudio,
                         input,selectedLine,::selectLine,
-                        feed,openCommunitySettings = { communityOpen = true })
+                        feed,barOverhangs = barWidth > layout.windowWidth,openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
                         SettingHint(if (bulletError) "弹幕暂不可用" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
                 }

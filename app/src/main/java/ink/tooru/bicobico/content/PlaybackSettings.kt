@@ -527,7 +527,7 @@ private fun CdnSettings(stream: Stream, selected: Int, select: (Int) -> Unit) {
 internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,stereo: Boolean,
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
     stream: Stream?, cdnPreference: Int, selectLine: (Int) -> Unit,
-    feed: WatchFeed?,openCommunitySettings: () -> Unit) {
+    feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit) {
     if (category == 1) {
         DanmakuSettings(opts,stereo)
         return
@@ -545,6 +545,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 if (opts.autoHideControls) {
                     SettingHint("单击画面切换显隐，3 秒无操作后自动隐藏",
                         Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                } else {
+                    Separator()
+                    DropdownSetting("侧栏高度",opts.matchPictureHeight,listOf(true,false),
+                        { if (it) "半高" else "全高" },opts::changeSidePanelHeight)
+                    if (barOverhangs && !opts.matchPictureHeight) {
+                        SettingHint("控制栏超出窗口宽度，侧栏暂时与画面等高",
+                            Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                    }
                 }
                 Separator()
                 DropdownSetting("画面比例",framing.ratio,PictureRatio.entries,{ it.label }) { framing.ratio = it }

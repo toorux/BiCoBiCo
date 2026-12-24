@@ -50,8 +50,9 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
     fun barBottom(barHeight: Int, belowPicture: Boolean) =
         if (belowPicture) height + BAR_GAP + barHeight else windowHeight + barHeight / 2
 
-    fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean): Int =
-        if (detachedBar || barWidth > windowWidth || barHeight <= 0) height else barBottom(barHeight,belowPicture)
+    fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean, matchPicture: Boolean = false): Int =
+        if (detachedBar || matchPicture || barWidth > windowWidth || barHeight <= 0) height
+        else barBottom(barHeight,belowPicture)
 
     val showSkips get() = windowWidth >= 572
     val showExtras get() = windowWidth >= 764

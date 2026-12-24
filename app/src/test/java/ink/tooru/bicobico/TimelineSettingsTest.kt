@@ -70,6 +70,20 @@ class TimelineSettingsTest {
         assertFalse(PlaybackOptions(prefs).multiLineControls)
     }
 
+    @Test fun sidePanelsDefaultToFullHeightAndRememberAlignmentAcrossControlModes() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertFalse(options.matchPictureHeight)
+        options.changeSidePanelHeight(true)
+        assertTrue(options.matchPictureHeight)
+        options.changeAutoHideControls(true)
+        val reopened = PlaybackOptions(prefs)
+        reopened.changeAutoHideControls(false)
+        assertTrue(reopened.matchPictureHeight)
+        reopened.changeSidePanelHeight(false)
+        assertFalse(PlaybackOptions(prefs).matchPictureHeight)
+    }
+
     @Test fun danmakuDefaultsApplyOnlyToUnsetPreferences() {
         val prefs = preferences()
         val opts = PlaybackOptions(prefs)
