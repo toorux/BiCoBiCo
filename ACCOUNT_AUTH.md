@@ -2,13 +2,13 @@
 
 本次在 BiCoBiCo `kettu/bicobico` 的 `2b8976b`（含问卷 9 的 `6a40c3b`）上补齐应用装配。对照版本为 [PiliPlus 固定提交](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/c9e6c2f78fb11f5ecad8533881e39d192595a312/lib)。下表中的 Dart 文件均相对此版本的 `lib/`，Kotlin 文件相对本项目主代码目录。只读查阅源码，未执行上游代码。
 
-**默认构建提供 Web 扫码、短信、多账号和匿名用途。** 仓库没有与本应用匹配的移动客户端授权。移动扫码、移动推荐、带用户身份的移动弹幕和移动续期、撤销只在本地合成测试中验证过。没有据此推断日本网络下的弹幕条数或直播首帧有改善。
+**默认构建提供 Web 扫码、短信、多账号和匿名用途。** 仓库没有与本应用匹配的移动客户端授权。移动扫码、移动短信、移动推荐、带用户身份的移动弹幕和移动续期、撤销只在本地合成测试中验证过。没有据此推断日本网络下的弹幕条数或直播首帧有改善。
 
 ## 调用链与证据
 
 | PiliPlus 文件与行为 | BiCoBiCo 实际路径 | 差异及依赖 | 本地测试 |
 |---|---|---|---|
-| `pages/login/view.dart:597–600`、`pages/login/controller.dart:76–109,212–241,469–477,675–692` 区分扫码、短信、密码和 Cookie 登录。扫码成功读取 data 顶层令牌和 cookie_info | `content/AccountPage.kt`、`SmsLogin.kt`、`data/Session.kt` 保留 Web 扫码、短信。双凭据使用单独入口，共用身份验证与写入事务 | 沿用 Web 短信。没有收集密码或导入用户 Cookie。旧 Web 账号不自动升级 | AccountIntegrationTest 的 Web、短信、双凭据、迁移和异常测试 |
+| `pages/login/controller.dart:504–665`、`http/login.dart:95–150,267–326,369–381` 发送短信、获取公钥、提交验证码，读取 token_info 和 cookie_info | `content/SmsLogin.kt`、`data/Session.kt`、`MobileAuth.kt` 按客户端配置选择一种短信方式。移动短信与扫码共用身份验证与写入事务 | 先完成人机验证再发短信。使用本应用的参数和设备信息，不移植固定客户端身份。服务端要求额外验证时停止 | AccountIntegrationTest 的短信单次发送、双凭据恢复、拒绝、过期、切换账号和 Web 回归 |
 | `http/login.dart:34–69`、`http/api.dart:623–628`、`utils/app_sign.dart:7–53` 使用签名的 TV 二维码生成及轮询 | `MobileAuth.kt` 用固定 HTTPS 路由、签名查询、一次性 POST。支持顶层与 token_info，检查有效期、移动 UID、DedeUserID 与 Web nav。扫码绑定原会话和单调时钟，刷新或取消会作废旧票据 | 需本应用可用的签名与 TV 授权。身份一致性依赖可信签发响应及独立 Web 验证，未证明服务端接受移动令牌 | qrThroughNavAndEncryptedRestart、incompleteStaleExpiredOrMismatchedNeverReplacesOwner |
 | `utils/accounts/account.dart:49–143,253–297`、`utils/accounts.dart:29–49,73–89` 用 Hive 保存账号和用途。refresh 恢复映射、激活设备 | `Accounts.kt`、`Session.kt` 沿用 noBackupFilesDir、Android Keystore 和 AES-GCM。版本 2 整体加密，AtomicFile 替换，原格式先验证。解密或迁移失败保留原文件，显式清除需要确认 | 恢复映射不续期。JVM 用临时测试密钥和内存盘，Android Keystore、断电恢复需设备验证 | webSmsAndMigrationOnlyPublishAfterSuccessfulWrite、routesPersistAndOneSidedLogoutKeepsOtherUsers |
 | `utils/accounts/account_manager/account_mgr.dart:43–100,182–240` 选择账号、区分 Web 和 App、回写 Cookie | `WebRequests.kt`、`Session.kt`、`Accounts.kt` 分账号维护 WBI、用户 Cookie 和 CSRF，按固定域、端口和路径发出。云端轮换会话时重查 UID，旧响应失效 | 仅保存站点根作用域的白名单登录 Cookie。忽略更窄作用域，不扩大到其他主机。客户端上下文独立获取。禁止携带身份跟随重定向 | WebRequestsTest、cookieRotationIgnoresLateResponseAfterReauthorization、webKeepaliveAndSessionReplacementCannotChangeUid |
@@ -29,9 +29,11 @@
 | 字段 | 用途 |
 |---|---|
 | `APP_KEY`、`APP_SECRET` | 本应用获批的同一对客户端凭据。密钥只用于本地签名，不作为请求字段发送 |
-| `MOBI_APP`、`LOCAL_ID` | 同一客户端获准使用的移动应用标识和扫码参数，不能从密钥推断 |
+| `MOBI_APP`、`LOCAL_ID` | 同一客户端获准使用的移动应用标识和本地标识，不能从密钥推断 |
 
-只填密钥对不会开启移动登录。四项齐全并重新构建后，无需修改代码即可在登录页选择“网页与移动授权”。配置缺失、空白或不完整时仍可网页扫码和短信登录。客户端只能检查配置格式，真实登录还需签发方允许对应的 TV 扫码协议和服务端签发双凭据。配置不会自动转换已有 Web 账号。
+只填密钥对不会开启移动登录。四项齐全并重新构建后，可选择“网页与移动授权”扫码，也可直接使用“手机验证码”。客户端只能检查配置格式，真实登录还需相应的 TV 扫码或移动短信权限及服务端签发双凭据。配置不会自动转换已有 Web 账号。
+
+手机验证码没有额外开关。移动配置可用时，先进行安全验证，再向移动接口提交一次短信发送请求。输入验证码后，客户端获取服务端公钥，加密本次随机值并提交签名表单。手机号、验证结果和验证码不进入 URL。短信票据绑定原手机号和账号会话，五分钟后过期。配置缺失或不完整时走原网页短信流程。移动接口拒绝、要求额外验证或返回不完整时，不自动重发短信，也不把验证码转交网页接口。此时仍可主动选择网页扫码。
 
 在“我的 → 设置 → 账号与用途”中按已获授权分别打开“移动端推荐”和“移动端弹幕身份”。两项默认关闭，按本机记住选择，从下次请求起生效，无需重新构建。缺少移动客户端配置时两个开关不可用。关闭推荐开关时使用网页推荐，关闭弹幕身份时移动弹幕按游客请求，保留网页备用路径。切换不会删除移动授权或更改账号用途。
 

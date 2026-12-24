@@ -50,6 +50,12 @@ class AccountIntegrationTest {
     private var missing = false
     private var logoutCode = 0
     private var responseCookie: String? = null
+    private var challengeAgain = false
+    private var navDelay = 0L
+    private val smsPublicKey by lazy {
+        val key = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+        java.util.Base64.getEncoder().encodeToString(key.encoded)
+    }
     private var block: (() -> Unit)? = null
     private val requests = CopyOnWriteArrayList<Request>()
     private val images = """{"img_url":"https://example.org/${"a".repeat(32)}.png","sub_url":"https://example.org/${"b".repeat(32)}.png"}"""
@@ -60,6 +66,18 @@ class AccountIntegrationTest {
         val path = req.url.encodedPath
         val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
         val body = when (path) {
+            "/x/safecenter/captcha/pre" -> ok("""{"recaptcha_token":"test-pre","gee_gt":"test-gt-id","gee_challenge":"test-challenge"}""")
+            "/x/passport-login/captcha" -> ok("""{"token":"test-web","geetest":{"gt":"test-gt-id","challenge":"test-challenge"}}""")
+            "/x/passport-login/web/sms/send" -> ok("""{"captcha_key":"test-web-ticket"}""")
+            "/x/passport-login/sms/send" -> if (challengeAgain) ok("""{"recaptcha_url":"https://example.invalid/"}""")
+                else ok("""{"recaptcha_url":"","captcha_key":"test-sms-ticket"}""")
+            "/x/passport-login/web/key" -> ok("""{"key":"-----BEGIN PUBLIC KEY-----\n$smsPublicKey\n-----END PUBLIC KEY-----"}""")
+            "/x/passport-login/login/sms" -> if (code != 0) """{"code":$code}""" else ok("""
+                {"token_info":{"mid":$mid,"expires_in":3600,"access_token":"test-access-$mid"
+                ${if (missing) "" else ",\"refresh_token\":\"test-next\""}},
+                "cookie_info":{"cookies":[{"name":"DedeUserID","value":"${cookieMid ?: mid}"},
+                {"name":"SESSDATA","value":"test$mid"},{"name":"bili_jct","value":"test-csrf-$mid"}]}}
+            """)
             "/x/passport-tv-login/qrcode/auth_code" -> ok("""{"url":"https://passport.bilibili.com/test","auth_code":"test-ticket"}""")
             "/x/passport-tv-login/qrcode/poll" -> if (code != 0) """{"code":$code}""" else ok("""
                 {"mid":$mid,"expires_in":3600,"access_token":"test-access-$mid",
@@ -71,7 +89,10 @@ class AccountIntegrationTest {
             "/x/passport-login/web/qrcode/poll" -> ok("""{"code":0}""")
             "/x/passport-login/web/login/sms" -> ok("""{"status":0}""")
             RequestStage.CONTEXT.path -> ok("""{"b_3":"test","b_4":"test"}""")
-            RequestStage.NAV.path -> ok("""{"isLogin":true,"mid":$id,"uname":"user$id","wbi_img":$images}""")
+            RequestStage.NAV.path -> {
+                clock += navDelay
+                ok("""{"isLogin":true,"mid":$id,"uname":"user$id","wbi_img":$images}""")
+            }
             RequestStage.HOME.path -> ok("""{"item":[{"bvid":"BVweb","title":"web"}]}""")
             "/login/exit/v2" -> """{"code":$logoutCode}"""
             "/x/v2/feed/index" -> ok("""{"items":[{"goto":"av","bvid":"BVtest","title":"test","param":"5"}]}""")
@@ -80,7 +101,7 @@ class AccountIntegrationTest {
         }
         Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("local")
             .body(body.toResponseBody()).apply {
-                if (path == "/x/passport-login/web/qrcode/poll" || path.endsWith("/login/sms"))
+                if (path == "/x/passport-login/web/qrcode/poll" || path == "/x/passport-login/web/login/sms")
                     addHeader("Set-Cookie","SESSDATA=test$mid; Domain=bilibili.com; Path=/; Secure")
                 if (path == "/x/test") responseCookie?.let { addHeader("Set-Cookie",it) }
             }.build()
@@ -208,6 +229,87 @@ class AccountIntegrationTest {
         assertFalse(listOf(scan,a.accounts,a.accounts.users[11],a.videoWeb.lease!!.acquire()).joinToString().contains("test-"))
     }
 
+    private suspend fun Account.sendTestSms(): SmsTicket {
+        val challenge = challenge()
+        return sms("test-phone",Proof(challenge.token,challenge.challenge,"test-validate","test-proof"))
+    }
+
+    @Test fun smsSendsOnceAndRestoresBothCredentials() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        a.login(ticket,"123456")
+        val passport = requests.filter { it.url.host == "passport.bilibili.com" }
+        assertEquals(listOf("/x/safecenter/captcha/pre","/x/passport-login/sms/send",
+            "/x/passport-login/web/key","/x/passport-login/login/sms"),passport.map { it.url.encodedPath })
+        assertTrue(passport.all { it.url.query == null && it.header("Cookie") == null &&
+            it.header("authorization") == null })
+        fun body(request: Request): String {
+            assertTrue(request.body!!.isOneShot())
+            return Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+        }
+        val send = body(passport[1])
+        val login = body(passport[3])
+        assertTrue("recaptcha_token=test-pre" in send && "gee_validate=test-validate" in send)
+        assertTrue("captcha_key=test-sms-ticket" in login && "code=123456" in login && "dt=" in login)
+        assertTrue(listOf(send,login).all { "tel=test-phone" in it && "sign=" in it && "synthetic-only" !in it })
+        val text = listOf(ticket,requests,store.load()).joinToString()
+        assertTrue(listOf("123456","test-phone","test-proof","test-sms-ticket","synthetic-only").none { it in text })
+        val restored = account()
+        restored.restore()
+        assertEquals(11L,restored.user!!.id)
+        assertNotNull(restored.web.auth)
+        assertEquals(11L,restored.videoWeb.lease!!.acquire().mid)
+    }
+
+    @Test fun rejectedOrIncompleteSmsNeverResendsOrReplacesOwner() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val original = disk
+        val ticket = a.sendTestSms()
+        mid = 22
+        code = -400
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        code = 0
+        missing = true
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        missing = false
+        nav = 11
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        assertSame(original,disk)
+        assertEquals(11L,a.user!!.id)
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/sms/send") })
+        assertTrue(requests.none { it.url.encodedPath.endsWith("/web/login/sms") })
+        val count = requests.size
+        clock += 300000
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        assertEquals(count,requests.size)
+    }
+
+    @Test fun additionalChallengeStopsAndChangedAccountInvalidatesSms() = runBlocking {
+        val a = account()
+        challengeAgain = true
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/sms/send") })
+        challengeAgain = false
+        val ticket = a.sendTestSms()
+        a.loginDual()
+        val count = requests.size
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        assertEquals(count,requests.size)
+    }
+
+    @Test fun smsExpiryDuringWebVerificationPreventsPublishingBothCredentials() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        clock += 299_000
+        navDelay = 1_000
+        val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
+        assertTrue(failure is ServiceError && failure.message!!.contains("过期"))
+        assertNull(disk)
+        assertNull(a.user)
+        assertNull(a.web.lease)
+    }
+
     @Test fun webSmsAndMigrationOnlyPublishAfterSuccessfulWrite() = runBlocking {
         store.save("SESSDATA=test11; bili_jct=test")
         val original = disk
@@ -224,7 +326,9 @@ class AccountIntegrationTest {
         assertFalse(a.supportsMobile)
         assertEquals(ScanStatus.Done,a.poll(a.begin()))
         mid = 22
-        a.login("test","test","test")
+        a.login(a.sendTestSms(),"123456")
+        assertEquals(1,requests.count { it.url.encodedPath == "/x/passport-login/web/sms/send" })
+        assertTrue(requests.none { it.url.encodedPath == "/x/passport-login/sms/send" })
         assertEquals(2,a.accounts.users.size)
         assertNull(a.videoWeb.lease)
         val corrupt = disk!!.also { it[15] = (it[15].toInt() xor 1).toByte() }
