@@ -63,7 +63,7 @@ internal suspend fun Account.playerData(clip: Clip): JSONObject {
         if (clip.episode > 0) put("ep_id",clip.episode.toString())
         if (clip.season > 0) put("season_id",clip.season.toString())
     }
-    return web.read(RequestStage.PLAYER,fields)
+    return historyWeb.read(RequestStage.PLAYER,fields)
 }
 
 // A disconnected POST may already be recorded. Only a new playback checkpoint or
@@ -89,7 +89,7 @@ internal class ProgressSync(private val account: Account) {
                 val key = report.clip.historyIdentity
                 if (pending[key] !== report || !enabled(report.revision)) continue
                 try {
-                    account.submit("/x/click-interface/web/heartbeat",heartbeat(report.clip,report.seconds))
+                    account.submit("/x/click-interface/web/heartbeat",heartbeat(report.clip,report.seconds),report.revision)
                     if (pending[key] === report) pending.remove(key)
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
@@ -100,7 +100,7 @@ internal class ProgressSync(private val account: Account) {
             }
         }
     }
-    private fun enabled(revision: Int) = account.syncProgress && account.user != null && account.revision == revision
+    private fun enabled(revision: Int) = account.syncProgress && account.historyUser != null && account.revision == revision
     fun reset() { pending.clear() }
 
     suspend fun uploadLocal(clip: Clip) {
@@ -114,7 +114,7 @@ internal class ProgressSync(private val account: Account) {
             throw ServiceError("已有新的观看进度，请刷新后再试")
         pending.remove(key)
         try {
-            account.submit("/x/click-interface/web/heartbeat",heartbeat(clip,requireNotNull(clip.reportSeconds)))
+            account.submit("/x/click-interface/web/heartbeat",heartbeat(clip,requireNotNull(clip.reportSeconds)),revision)
             if (enabled(revision)) account.syncIssue = pending.values.lastOrNull { it.error != null }?.error
         } catch (e: Exception) {
             if (enabled(revision) && prior != null && key !in pending) pending[key] = prior

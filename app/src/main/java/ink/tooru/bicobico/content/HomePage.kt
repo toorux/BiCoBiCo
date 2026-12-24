@@ -167,7 +167,7 @@ private class Feed {
 internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNavigation,
                       showPlayer: () -> Unit, browse: (WatchFeed) -> Unit, open: (Clip) -> Unit) {
     val context = LocalContext.current
-    val storage = viewingPreferences(account.user?.id ?: 0)
+    val storage = viewingPreferences(account.historyId)
     val prefs = remember(storage) { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
     val recent = remember(historyVersion, prefs) { prefs.localViewingHistory() }
     var channel by remember { mutableStateOf(Channel.HOME) }
@@ -185,6 +185,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         }
     }
     LaunchedEffect(account.revision) {
+        navigation.search = null
         account.reloadPreferences()
         if (account.user != null) try { account.enrich() } catch (e: Exception) { e.readable() }
     }
@@ -256,7 +257,8 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             .clearAndSetSemantics {}
         Box(Modifier.fillMaxSize().then(backdrop)) {
             if (search != null) key(account.revision,search) {
-                SearchPage(account,prefs,open,search.term) { navigation.search = null }
+                val searches = context.getSharedPreferences(viewingPreferences(account.recommendationId),0)
+                SearchPage(account,searches,open,search.term) { navigation.search = null }
             } else HomeSection(section,feed,control,account,recent,open,navigation.playingClip?.title,showPlayer,
                 browse = { cards ->
                     val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
@@ -339,7 +341,10 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                         browse: (List<Clip>) -> Unit, selectRecommendation: (Channel) -> Unit) {
     if (channel == Channel.MINE || channel == Channel.FEED) {
         CompositionLocalProvider(LocalRefresh provides control) {
-            key(channel,account.revision) { MyPage(account, recent, channel == Channel.FEED, open) }
+            var settings by remember(channel) { mutableStateOf(false) }
+            key(channel,account.revision) {
+                MyPage(account,recent,channel == Channel.FEED,open,settings) { settings = it }
+            }
         }
         return
     }
@@ -362,7 +367,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
         }
     }
     val homePrefs = if (channel == Channel.HOME) {
-        LocalContext.current.getSharedPreferences(viewingPreferences(account.user?.id ?: 0),Context.MODE_PRIVATE)
+        LocalContext.current.getSharedPreferences(viewingPreferences(account.recommendationId),Context.MODE_PRIVATE)
     } else null
     LaunchedEffect(channel, feed, feed.page, feed.refresh) {
         if (feed.loaded == feed.page) return@LaunchedEffect
@@ -434,7 +439,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             if (channel == Channel.HOME || channel == Channel.HOT) {
                 val title = when {
                     channel == Channel.HOT -> "全站热门"
-                    account.user != null -> "为你推荐"
+                    account.homeWeb.auth != null -> "为你推荐"
                     else -> "游客推荐"
                 }
                 Text(title,color = primary,fontWeight = FontWeight.Bold,fontSize = 26.sp)

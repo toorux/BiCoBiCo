@@ -28,20 +28,22 @@ import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.*
 
 @Composable
-private fun QrLogin(account: Account, cancel: () -> Unit) {
+private fun QrLogin(account: Account, dual: Boolean, cancel: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var status by remember { mutableStateOf("正在获取二维码…") }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt,dual) {
         failed = false
         qr = null
         status = "正在获取二维码…"
+        var active: Scan? = null
         try {
-            val scan = account.begin()
+            val scan = account.begin(dual)
+            active = scan
             qr = withContext(Dispatchers.Default) { qrBitmap(scan.url) }
             status = "请用哔哩哔哩手机客户端扫码"
-            val deadline = android.os.SystemClock.elapsedRealtime() + 180000
+            val deadline = scan.deadline
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 delay(2500)
                 when (account.poll(scan)) {
@@ -53,6 +55,7 @@ private fun QrLogin(account: Account, cancel: () -> Unit) {
             }
             status = "二维码已过期"
         } catch (e: Exception) { status = e.readable() }
+        finally { active?.let(account::cancelScan) }
         qr = null
         failed = true
     }
@@ -85,7 +88,8 @@ private fun HomePlaybackSettings(account: Account) {
 }
 
 @Composable
-internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (Clip) -> Unit) {
+internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (Clip) -> Unit,
+                    settings: Boolean, showSettings: (Boolean) -> Unit) {
     val user = account.user
     var about by remember(user?.id, feed) { mutableStateOf(false) }
     var loggingIn by remember { mutableStateOf(false) }
@@ -111,16 +115,15 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
         return
     }
     var target by remember(user?.id) {
-        mutableStateOf(Destination(if (account.myPageHistory) Shelf.HISTORY else Shelf.PROFILE))
+        mutableStateOf(Destination(if (settings) Shelf.SETTINGS else if (account.myPageHistory) Shelf.HISTORY else Shelf.PROFILE))
     }
     var back by remember(user?.id) { mutableStateOf<Destination?>(null) }
-    var signingOut by remember(user?.id) { mutableStateOf(false) }
-    val requiresLogin = user == null && target.shelf != Shelf.SETTINGS && target.shelf != Shelf.LOCAL
+    val requiresLogin = (if (target.shelf == Shelf.HISTORY) account.historyUser else user) == null && target.shelf != Shelf.SETTINGS && target.shelf != Shelf.LOCAL
     fun select(shelf: Shelf) {
         about = false
+        showSettings(shelf == Shelf.SETTINGS)
         target = Destination(shelf)
         back = null
-        signingOut = false
     }
     Row(Modifier.fillMaxSize().padding(24.dp,18.dp),horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(Modifier.width(222.dp).fillMaxHeight().background(primary.copy(.045f),RoundedCornerShape(26.dp))
@@ -183,7 +186,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                 back?.let { parent -> BackButton { target = parent; back = null } }
                 Text(target.title,color = primary,fontWeight = FontWeight.Bold,fontSize = 26.sp,
                     modifier = Modifier.weight(1f),maxLines = 1,overflow = TextOverflow.Ellipsis)
-                if (target.shelf == Shelf.HISTORY && user != null) {
+                if (target.shelf == Shelf.HISTORY && account.historyUser != null) {
                     val hint = if (!account.syncProgress) "同步已关闭，新进度仅保存在本机" else account.syncIssue
                     if (hint != null) Text(hint,color = secondary,fontSize = 15.sp,maxLines = 1,
                         modifier = Modifier.widthIn(max = 420.dp),overflow = TextOverflow.Ellipsis)
@@ -223,24 +226,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text("黑名单",color = primary,fontSize = 17.sp,modifier = Modifier.weight(1f))
                     SettingHint("管理已拉黑的用户  ›")
                 }
-                Text("账号",color = secondary,fontSize = 16.sp)
-                Row(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(if (signingOut) "确认退出当前账号？" else user?.name ?: "未登录",color = primary,fontSize = 17.sp)
-                        if (user != null && !signingOut) SettingHint(listOf(user.vip,"${user.coins} 硬币")
-                            .filter { it.isNotBlank() }.joinToString(" · "))
-                    }
-                    if (user == null) {
-                        Action("登录",true) { loggingIn = true }
-                    } else if (signingOut) {
-                        Action("取消") { signingOut = false }
-                        Action("确认退出",true) { account.logout() }
-                    } else {
-                        Action("重新登录") { loggingIn = true }
-                        Action("退出登录") { signingOut = true }
-                    }
-                }
+                AccountSettings(account) { loggingIn = true }
                 Text("应用",color = secondary,fontSize = 16.sp)
                 AboutEntry { about = true }
             }
@@ -256,13 +242,14 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
 
 @Composable
 private fun Login(account: Account, cancel: () -> Unit) {
-    var sms by remember { mutableStateOf(false) }
+    var mode by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("扫码登录", !sms) { sms = false }
-            Action("手机验证码", sms) { sms = true }
+            Action("网页扫码", mode == 0) { mode = 0 }
+            if (account.supportsMobile) Action("网页与移动授权",mode == 2) { mode = 2 }
+            Action("手机验证码", mode == 1) { mode = 1 }
         }
-        if (sms) SmsLogin(account, cancel) else QrLogin(account, cancel)
+        if (mode == 1) SmsLogin(account, cancel) else key(mode) { QrLogin(account,mode == 2,cancel) }
     }
 }
 

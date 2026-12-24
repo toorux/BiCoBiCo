@@ -155,7 +155,7 @@ internal fun laterPage(data: JSONObject, page: Int): Page {
 }
 
 internal suspend fun Account.library(target: Destination, cursor: String?, later: LaterFilter = LaterFilter()): Page {
-    val me = user ?: if (target.shelf == Shelf.SPACE && target.id > 0) Profile(0, "", "", 0, "", 0.0) else throw SignedOut()
+    val me = (if (target.shelf == Shelf.HISTORY) historyUser else user) ?: if (target.shelf == Shelf.SPACE && target.id > 0) Profile(0, "", "", 0, "", 0.0) else throw SignedOut()
     val page = cursor?.toIntOrNull() ?: 1
     fun next(size: Int) = if (size >= 20) (page + 1).toString() else null
     return when (target.shelf) {

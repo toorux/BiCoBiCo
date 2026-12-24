@@ -108,16 +108,36 @@ internal class EndpointLimits {
 // One instance per login or guest session. Old responses can only update their own instance.
 internal class WebRequests(
     private val http: OkHttpClient,
-    private val auth: String?,
+    auth: String?,
     private val waits: MutableMap<RequestStage,WebWait> = mutableMapOf(),
     private val expired: suspend (WebRequests) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    @Volatile var identity: Identity? = null
+    private val initialAuth = auth
+    val auth: String?
+        get() {
+            val user = identity ?: return initialAuth
+            return user.cookies.header(navUrl,now())
+        }
+    @Volatile var lease: MobileLease? = null
+    @Volatile var dmApp: String? = null
+    var deviceInfo: DeviceInfo? = null
+    var updateCookies: (suspend (String,List<okhttp3.Cookie>) -> Unit)? = null
+
+    suspend fun acceptCookies(response: okhttp3.Response, sent: String?) {
+        checkSession()
+        if (sent == null || !response.isSuccessful || !webTarget(response.request.url)) return
+        val changes = okhttp3.Cookie.parseAll(response.request.url,response.headers)
+        if (changes.isNotEmpty()) updateCookies?.invoke(sent,changes)
+    }
+
     private val calls = ApiCalls()
     internal val dmLimits = EndpointLimits()
 
     internal suspend fun segmentRequest(clip: Clip, part: Long): Request {
         require(clip.cid > 0 && part > 0)
+        if (identity != null && auth == null) throw SignedOut()
         val client = clientCookies()
         val query = signedQuery(buildMap {
             put("type","1")
@@ -173,7 +193,10 @@ internal class WebRequests(
         checkWait(stage)
         val result = withContext(Dispatchers.IO) {
             val suffix = if (query.isEmpty()) "" else "?$query"
-            val cookies = listOfNotNull(auth.takeUnless { stage == RequestStage.CONTEXT },client.takeIf { it.isNotEmpty() })
+            val sent = auth.takeUnless { stage == RequestStage.CONTEXT }
+            if (identity != null && sent == null && stage != RequestStage.CONTEXT) throw SignedOut()
+            if (body != null && sent != null && csrf(sent) != body["csrf"]) throw ServiceError("操作凭据已更新，请重试")
+            val cookies = listOfNotNull(sent,client.takeIf { it.isNotEmpty() })
             val live = stage in setOf(RequestStage.ROOM,RequestStage.LIVE,RequestStage.CHAT,RequestStage.SEND)
             val origin = when {
                 live -> "https://live.bilibili.com"
@@ -187,6 +210,7 @@ internal class WebRequests(
                 .apply { if (body != null) post(formBody(body)) }
                 .apply { if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; ")) }.build()
             checkSession()
+            require(webTarget(request.url))
             try {
                 calls.execute(when {
                     body != null -> writeHttp
@@ -194,6 +218,7 @@ internal class WebRequests(
                     else -> http
                 },request,retry = stage != RequestStage.CHAT && stage != RequestStage.LIVE,fields = body) {
                     checkSession()
+                    if (sent != null && sent != auth) throw CancellationException()
                     checkWait(stage)
                 }.use { response ->
                     checkSession()
@@ -250,6 +275,9 @@ internal class WebRequests(
                         }
                         throw ServiceError("${stage.label} · $message（$code）",failure)
                     }
+                    if (stage == RequestStage.NAV && identity != null && data?.optLong("mid") != identity?.id)
+                        throw SignedOut()
+                    acceptCookies(response,sent)
                     data ?: throw ServiceError("${stage.label}数据缺失")
                 }
             } catch (e: IOException) {
@@ -351,7 +379,7 @@ internal class WebRequests(
 
     suspend fun submit(stage: RequestStage, fields: Map<String,String>): JSONObject {
         require(stage.write)
-        val csrf = (auth ?: throw SignedOut()).substringAfter("; bili_jct=","")
+        val csrf = csrf(auth ?: throw SignedOut())
         if (csrf.isBlank()) throw ServiceError("旧登录缺少操作凭据，请重新登录")
         val body = fields + ("csrf" to csrf)
         return if (stage == RequestStage.SEND)

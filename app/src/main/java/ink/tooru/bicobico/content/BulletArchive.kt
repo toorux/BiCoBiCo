@@ -167,7 +167,7 @@ internal class BulletArchive(private val catalog: Map<String,String> = emptyMap(
 internal fun rememberBulletArchive(clip: Clip, player: Playback?, start: Long,
                                    catalog: Map<String,String>, enabled: Boolean): Pair<BulletArchive,Long> {
     val account = LocalAccount.current
-    val owner = remember(account,account.revision) { account.web }
+    val owner = remember(account,account.revision) { account.videoWeb }
     val connectivity = LocalContext.current.getSystemService(ConnectivityManager::class.java)
     val archive = remember(clip.bvid,clip.cid,owner,catalog) {
         BulletArchive(catalog,network = { connectivity?.activeNetwork })

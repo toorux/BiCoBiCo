@@ -107,7 +107,7 @@ internal fun recommendationFields(index: Int, more: Boolean) = mapOf(
 )
 
 internal suspend fun Account.recommendations(index: Int, more: Boolean) =
-    recommendationCards(web.read(RequestStage.HOME,recommendationFields(index,more)),more)
+    homeCards(index,more)
 
 internal fun recommendationCards(data: JSONObject, more: Boolean): List<Clip> {
     val items = data.optJSONArray("item") ?: throw ServiceError("推荐数据缺失")

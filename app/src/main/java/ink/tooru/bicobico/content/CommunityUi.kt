@@ -125,7 +125,7 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
                     val kind = if (post != null && !post.submission) "动态" else clip?.cardKind ?: "投稿"
                     PopupAction("${kind}分享卡",R.drawable.ic_share_card,featured = true) { sharing = true }
                 }
-                if (account.user != null && account.syncProgress && clip?.canUploadHistory() == true &&
+                if (account.historyUser != null && account.syncProgress && clip?.canUploadHistory() == true &&
                     !submitted) {
                     PopupAction("同步这条到 B 站",R.drawable.ic_refresh) { confirm = "同步" }
                 }
@@ -138,7 +138,7 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
                     if (mid != owner) PopupAction("查看用户主页",R.drawable.ic_person_fill,onClick = withCreator(mid,close))
                     PopupAction("拉黑",R.drawable.ic_block) { confirm = "拉黑" }
                 }
-                if (clip?.recommendationTrack != null && clip.aid > 0 && mid > 0 && mid != account.user?.id) {
+                if (clip?.recommendationTrack != null && clip.aid > 0 && mid > 0 && mid != account.recommendationId && account.homeWeb.auth != null) {
                     PopupAction("不感兴趣",R.drawable.ic_minus_circle) { runAction("已反馈",close) { account.dislike(clip,1) } }
                     PopupAction("不再推荐该 UP 主",R.drawable.ic_block) { runAction("已反馈",close) { account.dislike(clip,4) } }
                 }

@@ -18,10 +18,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 private const val ALIAS = "bicobico.session.v1"
 private const val PASSPORT = "https://passport.bilibili.com/x/passport-login/web/qrcode/"
@@ -40,8 +38,13 @@ internal fun formBody(fields: Map<String,String>) = oneShot(FormBody.Builder().a
     fields.forEach { (k,v) -> add(k,v) }
 }.build())
 
-private class Vault(context: Context) {
-    private val file = File(context.noBackupFilesDir, "account.bin")
+internal interface AccountStore {
+    fun load(): String?
+    fun save(value: String)
+}
+
+private class Vault(context: Context) : AccountStore {
+    private val file = android.util.AtomicFile(File(context.noBackupFilesDir, "account.bin"))
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return store.getKey(ALIAS, null) as? SecretKey ?: KeyGenerator
@@ -52,21 +55,16 @@ private class Vault(context: Context) {
                 generateKey()
             }
     }
-    fun load(): String? {
-        if (!file.exists()) return null
-        val bytes = file.readBytes()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        return cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
-    }
-    fun save(cookie: String) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        file.writeBytes(cipher.iv + cipher.doFinal(cookie.encodeToByteArray()))
-    }
-    fun clear() {
-        if (file.exists() && !file.delete()) {
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    override fun load(): String? = if (file.baseFile.exists()) unseal(key(),file.readFully()) else null
+    override fun save(value: String) {
+        val bytes = seal(key(),value)
+        val stream = file.startWrite()
+        try {
+            stream.write(bytes)
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
         }
     }
 }
@@ -76,7 +74,10 @@ internal fun viewingPreferences(id: Long) = if (id > 0) "local_viewing_$id" else
 internal class Challenge(val token: String, val gt: String, val challenge: String)
 internal class Proof(val token: String, val challenge: String, val validate: String, val seccode: String)
 internal class SignedOut : Exception()
-internal class Scan(val url: String, val key: String)
+internal class Scan(val url: String, val key: String, val mobile: Boolean = false,
+                    val owner: WebRequests? = null, val deadline: Long = Long.MAX_VALUE) {
+    val polling = Mutex()
+}
 internal enum class ScanStatus { Waiting, Confirm, Expired, Done }
 internal fun scanStatus(code: Int) = when (code) {
     86101 -> ScanStatus.Waiting
@@ -103,10 +104,31 @@ internal fun profile(data: JSONObject): Profile {
         })
 }
 
+internal fun requestPurpose(path: String) = when (path.substringBefore('?')) {
+    "/x/click-interface/web/heartbeat", "/x/web-interface/history/cursor",
+    "/pgc/view/web/season/user/status" -> Purpose.HISTORY
+    "/x/web-interface/feedback/dislike" -> Purpose.HOME
+    else -> Purpose.MAIN
+}
+
 // This client never follows redirects or shares a cookie jar with covers, playback or the browser.
-internal class Account(context: Context) {
+internal class Account(
+    private val preferences: android.content.SharedPreferences,
+    private val vault: AccountStore,
+    transport: okhttp3.OkHttpClient,
+    private val device: DeviceInfo,
+    config: MobileClient?,
+    private val debugProfile: Boolean = false,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime
+) {
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences("presentation",0),
+        Vault(context.applicationContext),Bili.client,DeviceInfo.from(context.applicationContext),
+        (context.applicationContext as? MobileProvider)?.mobileClient,
+        context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    )
     val dynamicPages = DynamicPages()
-    private val preferences = context.applicationContext.getSharedPreferences("presentation",0)
     val livePreference get() = preferences.getString("livePreference",null)
     fun rememberLine(line: LiveLine) {
         preferences.edit().putString("livePreference",line.preference).apply()
@@ -147,7 +169,7 @@ internal class Account(context: Context) {
     var syncProgress by mutableStateOf(preferences.getBoolean("syncProgress",true))
         private set
     var syncIssue by mutableStateOf<String?>(null)
-    val progress = ProgressSync(this)
+    val progress by lazy { ProgressSync(this) }
     fun enableProgress(value: Boolean) {
         syncProgress = value
         syncIssue = null
@@ -175,16 +197,32 @@ internal class Account(context: Context) {
         preferences.edit().remove("hidden_${user?.id ?: 0}").apply()
     }
     private val loginLock = Mutex()
-    private val vault = Vault(context.applicationContext)
-    private val http = Bili.client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val http = transport.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
     private val writeHttp = http.newBuilder().retryOnConnectionFailure(false).build()
     private val resumeHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
-    @Volatile internal var web: WebRequests = WebRequests(http,null,expired = { owner ->
-        withContext(Dispatchers.Main.immediate) { expire(owner) }
-    })
+    private val mobile = config?.let {
+        MobileApi(it,http,now)
+    }
+    val supportsMobile get() = mobile != null
+    fun matches(token: MobileToken) = token.audience == mobile?.config?.audience
+    private val base: WebRequests = WebRequests(http,null,expired = {
+        withContext(Dispatchers.IO) { expire(it) }
+    },now = now)
+    var accounts by mutableStateOf(Accounts())
         private set
-    private val debugProfile = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-    @Volatile private var cookie: String? = null
+    private var storageFailed by mutableStateOf(false)
+    private var assigned = emptyMap<Purpose,Long>()
+    @Volatile private var sessions: Map<Long,WebRequests> = mapOf(0L to base.nextSession(null).apply { deviceInfo = device })
+    fun session(purpose: Purpose): WebRequests = synchronized(vault) { sessions.getValue(assigned[purpose] ?: 0L) }
+    val web get() = session(Purpose.MAIN)
+    val videoWeb get() = session(Purpose.VIDEO)
+    val homeWeb get() = session(Purpose.HOME)
+    val historyWeb get() = session(Purpose.HISTORY)
+    val videoUser get() = videoWeb.identity?.profile
+    val historyId get() = accounts.id(Purpose.HISTORY)
+    val historyUser get() = historyWeb.identity?.takeIf { it.cookies.isNotEmpty() }?.profile
+    val recommendationId get() = accounts.id(Purpose.HOME)
+    private val cookie get() = web.auth
     var user by mutableStateOf<Profile?>(null)
         private set
     var checking by mutableStateOf(true)
@@ -194,15 +232,15 @@ internal class Account(context: Context) {
     var revision by mutableIntStateOf(0)
         private set
 
-    private suspend fun fetch(url: String, auth: String? = null, fields: Map<String, String>? = null): Pair<JSONObject,List<Cookie>> {
-        val owner = web
+    private suspend fun fetch(url: String, auth: String? = null, fields: Map<String, String>? = null,
+                              owner: WebRequests = web): Pair<JSONObject,List<Cookie>> {
         val stamp = owner.verificationStamp()
         val profileRequest = fields == null && url.startsWith("$API/") && isProfileEndpoint(url.toHttpUrl())
         val client = if (profileRequest) owner.clientCookies() else ""
         owner.checkSession()
-        if (auth != null && auth != cookie) throw CancellationException()
+        if (auth != null && auth != owner.auth) throw CancellationException()
         return try {
-            execute(url,auth,fields,client).also { owner.checkSession() }
+            execute(url,auth,fields,client,session = owner).also { owner.checkSession() }
         } catch (e: SignedOut) {
             owner.checkSession()
             if (auth != null) {
@@ -217,7 +255,7 @@ internal class Account(context: Context) {
     private val cooldowns = EndpointLimits()
 
     private suspend fun execute(url: String, auth: String?, fields: Map<String,String>?, clientCookies: String,
-                                upload: MultipartBody? = null) =
+                                upload: MultipartBody? = null, session: WebRequests = web) =
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
             val desktop = chat || "/heartbeat" in url || "/feedback/dislike" in url ||
@@ -241,6 +279,7 @@ internal class Account(context: Context) {
                         header("Origin","https://space.bilibili.com")
                     fields?.let { params -> post(formBody(params)) }
                     if (auth != null) {
+                        require(webTarget(url.toHttpUrl()))
                         require(url.startsWith("$API/") || url.startsWith("https://api.vc.bilibili.com/") ||
                             url.startsWith("https://message.bilibili.com/") || (fields == null && url.startsWith("$LIVE_API/")))
                     }
@@ -249,11 +288,10 @@ internal class Account(context: Context) {
                 }.build()
             val resume = "/season/user/status?" in url
             cooldowns.check(request.url)
-            val session = web
             val client = if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http
             calls.execute(client,request,session,retry = LIVE_INDEX !in url,fields = fields) {
                 session.checkSession()
-                if (auth != null && auth != cookie) throw CancellationException()
+                if (auth != null && auth != session.auth) throw CancellationException()
                 cooldowns.check(request.url)
             }.use { response ->
                 val feed = url.startsWith("$API/x/polymer/web-dynamic/") && "/feed/" in url
@@ -296,63 +334,182 @@ internal class Account(context: Context) {
                 when (code) {
                     0 -> Unit
                     -101 -> throw SignedOut()
-                    else -> throw ServiceError(root.str("message").take(60).ifBlank { "暂时无法加载" },code)
+                    else -> throw ServiceError("请求未完成（$code）",code)
                 }
+                session.acceptCookies(response,auth)
                 (root.optJSONObject("data") ?: root.optJSONObject("result") ?: JSONObject().put("items", root.optJSONArray("data"))) to Cookie.parseAll(request.url, response.headers)
             }
         }
 
-    suspend fun begin(): Scan {
-        val j = fetch(PASSPORT + "generate").first
-        val url = j.getString("url").toHttpUrl()
-        require(url.isHttps && (url.host == "bilibili.com" || url.host.endsWith(".bilibili.com")))
-        return Scan(url.toString(), j.getString("qrcode_key"))
+    @Volatile private var currentScan: Scan? = null
+    suspend fun begin(dual: Boolean = false): Scan {
+        currentScan = null
+        val owner = web
+        val deadline = elapsed() + 180000
+        val scan = if (dual) requireNotNull(mobile).begin() else {
+            val j = fetch(PASSPORT + "generate").first
+            Scan(qrAddress(j.getString("url")),j.getString("qrcode_key").also { require(it.isNotBlank()) })
+        }
+        owner.checkSession()
+        return Scan(scan.url,scan.key,dual,owner,deadline).also { currentScan = it }
     }
 
     suspend fun poll(scan: Scan): ScanStatus {
-        val owner = web
+        if (!scan.polling.tryLock()) return ScanStatus.Waiting
+        return try {
+            if (currentScan !== scan) ScanStatus.Expired else pollOnce(scan).also {
+                if (it == ScanStatus.Expired || it == ScanStatus.Done) cancelScan(scan)
+            }
+        } finally { scan.polling.unlock() }
+    }
+
+    fun cancelScan(scan: Scan) = synchronized(vault) {
+        if (currentScan === scan) currentScan = null
+    }
+
+    private suspend fun pollOnce(scan: Scan): ScanStatus {
+        val owner = requireNotNull(scan.owner)
+        owner.checkSession()
+        if (elapsed() >= scan.deadline) return ScanStatus.Expired
+        if (scan.mobile) {
+            val result = requireNotNull(mobile).poll(scan)
+            result.issued?.let { signIn(it.cookies,owner,it.token,scan) }
+            return result.status
+        }
         val url = (PASSPORT + "poll").toHttpUrl().newBuilder().addQueryParameter("qrcode_key", scan.key).build()
         val (data, cookies) = fetch(url.toString())
         val status = scanStatus(data.getInt("code"))
-        if (status == ScanStatus.Done) signIn(cookies,owner)
+        if (status == ScanStatus.Done) signIn(cookies,owner,scan = scan)
         return status
     }
 
-    private suspend fun signIn(cookies: List<Cookie>, owner: WebRequests) {
+    private suspend fun verifiedLogin(owner: WebRequests, input: List<Cookie>, token: MobileToken?): Identity {
+        val cookies = loginCookies(input,now())
+        val candidate = owner.nextSession(requireNotNull(cookies.header(navUrl,now())))
+        var received = emptyList<Cookie>()
+        candidate.updateCookies = { _,updates -> received = updates }
+        val profile = candidate.verify()
         owner.checkSession()
-        val session = cookies.lastOrNull { it.name == "SESSDATA" && it.value.isNotBlank() }
-            ?: throw ServiceError("未完成验证，请重试或使用扫码登录")
-        val csrf = cookies.lastOrNull { it.name == "bili_jct" }?.value
-        val value = "SESSDATA=" + session.value + if (csrf.isNullOrBlank()) "" else "; bili_jct=$csrf"
-        val candidate = owner.nextSession(value)
-        val verified = candidate.verify()
+        val changed = mergeCookies(cookies,received,now())
+        val value = changed.header(navUrl,now()) ?: throw SignedOut()
+        if (changed.first().value != cookies.first().value && owner.nextSession(value).verify().id != profile.id)
+            throw SignedOut()
+        if (token != null && token.expiresAt <= now()) throw ServiceError("移动授权已过期")
+        return Identity(profile,changed,token)
+    }
+
+    private suspend fun signIn(input: List<Cookie>, owner: WebRequests, token: MobileToken? = null,
+                               scan: Scan? = null) {
         owner.checkSession()
+        val identity = verifiedLogin(owner,input,token)
         loginLock.withLock {
-            withContext(NonCancellable) {
-                withContext(Dispatchers.IO) {
-                    synchronized(vault) {
-                        owner.checkSession()
-                        vault.save(value)
-                    }
-                }
+            withContext(Dispatchers.IO) {
+                val job = currentCoroutineContext()
                 synchronized(vault) {
                     owner.checkSession()
-                    activate(candidate,value,verified)
+                    job.ensureActive()
+                    if (scan != null && (scan !== currentScan || elapsed() >= scan.deadline)) throw ServiceError("二维码已过期")
+                    if (storageFailed) throw ServiceError("请先重试恢复或清除损坏的本机存储")
+                    commit(accounts.login(identity))
                 }
             }
         }
     }
 
-    private fun activate(next: WebRequests, value: String?, verified: Profile?) {
-        web.invalidate()
+    // The file, all purpose bindings and the revision change together. Old owners never
+    // resolve their UID through a new map, even if the same UID logs in again.
+    private fun commit(next: Accounts, save: Boolean = true) {
+        if (save) vault.save(next.encode())
+        val bindings = (next.users.keys + 0L).associateWith { id ->
+            val identity = next.users[id]
+            base.nextSession(identity?.cookies?.header(navUrl,now())).apply {
+                this.identity = identity
+                deviceInfo = device
+                updateCookies = { sent,changes -> rotate(this,sent,changes) }
+                val token = identity?.mobile
+                if (token != null && mobile != null && token.audience == mobile.config.audience) {
+                    lease = MobileLease(mobile.config,token,now) { value ->
+                        synchronized(vault) {
+                            checkSession()
+                            val current = accounts.users.getValue(id)
+                            val changed = accounts.replace(current.copy(mobile = value))
+                            vault.save(changed.encode())
+                            accounts = changed
+                            this.identity = changed.users.getValue(id)
+                            if (value == null) {
+                                lease = null
+                                dmApp = null
+                            }
+                        }
+                    }
+                    if (mobile.config.dm) dmApp = mobile.config.mobiApp
+                }
+            }
+        }
+        currentScan = null
+        sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
         receipts.clear()
-        cookie = value
-        user = verified
-        web = next
+        accounts = next
+        assigned = Purpose.entries.associateWith(next::id)
+        sessions = bindings
+        user = next.users[next.id(Purpose.MAIN)]?.takeIf { it.cookies.isNotEmpty() }?.profile
+        unreadCount = 0
+        hidden = emptySet()
+        feedback = emptySet()
+        inboxVersion = 0
         revision++
         problem = null
         checking = false
+    }
+
+    private suspend fun rotate(owner: WebRequests, sent: String, changes: List<Cookie>) {
+        val snapshot = owner.identity ?: return
+        if (sent != owner.auth) return
+        val proposed = mergeCookies(snapshot.cookies,changes,now())
+        val header = proposed.header(navUrl,now())
+        if (header != null && proposed.first().value != snapshot.cookies.first().value) {
+            // A server rotation must never silently turn an assigned account into another one.
+            val profile = owner.nextSession(header).verify()
+            if (profile.id != snapshot.id) throw ServiceError("登录信息不匹配，请重新授权")
+        }
+        synchronized(vault) {
+            applyCookies(owner,sent,changes)
+        }
+    }
+
+    private fun applyCookies(owner: WebRequests, sent: String, changes: List<Cookie>) {
+        owner.checkSession()
+        val current = accounts.users.getValue(requireNotNull(owner.identity).id)
+        if (sent != owner.auth) return
+        val cookies = mergeCookies(current.cookies,changes,now())
+        if (cookies == current.cookies) return
+        val value = cookies.header(navUrl,now())
+        if (value == null) {
+            commit(accounts.replace(current.copy(cookies = emptyList())))
+            throw SignedOut()
+        }
+        val updated = current.copy(cookies = cookies)
+        val next = accounts.replace(updated)
+        vault.save(next.encode())
+        accounts = next
+        owner.identity = updated
+    }
+
+    suspend fun homeCards(index: Int, more: Boolean): List<Clip> {
+        val owner = homeWeb
+        val lease = owner.lease
+        if (mobile != null && mobile.config.feed && lease != null) {
+            val token = lease.acquire()
+            owner.checkSession()
+            try {
+                return mobile.feed(index,token,device.build,owner::checkSession).also {
+                    owner.checkSession()
+                    if (it.isEmpty() && !more) throw ServiceError("暂时没有推荐内容")
+                }
+            } catch (e: SignedOut) { lease.reject(token); throw e }
+        }
+        return recommendationCards(owner.read(RequestStage.HOME,recommendationFields(index,more)),more)
     }
 
     suspend fun challenge(): Challenge {
@@ -379,16 +536,16 @@ internal class Account(context: Context) {
 
     internal suspend fun liveRead(path: String, query: String): JSONObject {
         require(path in setOf(LIVE_INDEX,LIVE_FOLLOW))
-        val auth = if (user != null) cookie else null
-        val data = fetch("$LIVE_API$path?$query",auth).first
-        if (auth != null && auth != cookie) throw CancellationException()
+        val owner = if (path == LIVE_INDEX) homeWeb else web
+        val data = fetch("$LIVE_API$path?$query",owner.auth,owner = owner).first
+        owner.checkSession()
         return data
     }
 
     suspend fun read(path: String): JSONObject {
         if (path.startsWith(RequestStage.PREVIEW.path + "?")) {
             val url = (API + path).toHttpUrl()
-            return web.read(RequestStage.PREVIEW,url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() })
+            return videoWeb.read(RequestStage.PREVIEW,url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() })
         }
         return if (user == null) fetch(API + path).first else get(path)
     }
@@ -409,7 +566,7 @@ internal class Account(context: Context) {
     suspend fun sendChatImage(peer: Long, bytes: ByteArray) {
         val auth = cookie ?: throw SignedOut()
         val owner = revision
-        val csrf = auth.substringAfter("; bili_jct=", "")
+        val csrf = csrf(auth)
         if (csrf.isBlank()) throw ServiceError("请重新登录后发送图片")
         val info = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,info)
@@ -432,9 +589,9 @@ internal class Account(context: Context) {
                            reportReason: Int = 0): JSONObject {
         val auth = cookie ?: throw SignedOut()
         val me = user ?: throw SignedOut()
-        val csrf = auth.substringAfter("; bili_jct=", "")
+        val csrf = csrf(auth)
         if (csrf.isBlank()) throw ServiceError("请重新登录后操作私信")
-        val request = chatRequest(me.id,peer,action,seq,content,csrf,chatDevice,System.currentTimeMillis()/1000,reportReason)
+        val request = chatRequest(me.id,peer,action,seq,content,csrf,chatDevice,now()/1000,reportReason)
         val owner = web
         val signed = owner.signedQuery(request.query ?: request.body)
         if (web !== owner || auth != cookie || me.id != user?.id) throw CancellationException()
@@ -443,34 +600,38 @@ internal class Account(context: Context) {
         val body = if (request.query != null) request.body else request.body + signed.split('&').filter {
             it.startsWith("wts=") || it.startsWith("w_rid=")
         }.associate { it.substringBefore('=') to it.substringAfter('=') }
-        val data = fetch("$CHAT/${request.path}$suffix",auth,body).first
-        if (auth != cookie || me.id != user?.id) throw CancellationException()
+        val data = fetch("$CHAT/${request.path}$suffix",auth,body,owner).first
+        if (owner !== web || me.id != user?.id) throw CancellationException()
         return data
     }
 
     suspend fun messageData(url: String): JSONObject {
-        val auth = cookie ?: throw SignedOut()
-        val data = fetch(url, auth).first
-        if (auth != cookie) throw CancellationException()
+        val owner = web
+        val auth = owner.auth ?: throw SignedOut()
+        val data = fetch(url,auth,owner = owner).first
+        owner.checkSession()
         return data
     }
 
-    suspend fun submit(path: String, fields: Map<String, String>) : JSONObject {
-        val owner = web
-        val auth = cookie ?: throw ServiceError("请先在「我的」登录")
+    suspend fun submit(path: String, fields: Map<String, String>, expectedRevision: Int? = null): JSONObject {
+        val owner = synchronized(vault) {
+            if (expectedRevision != null && revision != expectedRevision) throw CancellationException()
+            session(requestPurpose(path))
+        }
+        val auth = owner.auth ?: throw ServiceError("请先登录对应用途的账号")
         val stage = if (path == LIVE_MESSAGE) RequestStage.SEND else RequestStage.entries.find { it.write && it.path == path }
         if (stage != null) return owner.submit(stage,fields)
-        val csrf = auth.substringAfter("; bili_jct=", "")
+        val csrf = csrf(auth)
         if (csrf.isBlank()) throw ServiceError("旧登录缺少操作凭据，请在「我的」重新登录")
         val params = fields + ("csrf" to csrf)
-        val data = fetch(API + path,auth,params).first
-        if (web !== owner || auth != cookie) throw CancellationException()
+        val data = fetch(API + path,auth,params,owner).first
+        owner.checkSession()
         return data
     }
 
     suspend fun sendDanmaku(clip: Clip, message: String, progress: Long) {
         submit(if (clip.live) LIVE_MESSAGE else "/x/v2/dm/post",
-            danmakuFields(clip,message,progress,System.currentTimeMillis()))
+            danmakuFields(clip,message,progress,now()))
     }
 
     suspend fun restore() {
@@ -485,40 +646,108 @@ internal class Account(context: Context) {
         checking = true
         problem = null
         try {
-            val saved = withContext(Dispatchers.IO) { synchronized(vault) { vault.load() } } ?: return
-            owner.checkSession()
-            val candidate = owner.nextSession(saved)
-            val verified = candidate.verify()
-            synchronized(vault) {
-                owner.checkSession()
-                activate(candidate,saved,verified)
+            withContext(Dispatchers.IO) {
+                val raw = synchronized(vault) { vault.load() } ?: return@withContext
+                val legacy = raw.startsWith("SESSDATA=")
+                var next = if (legacy) {
+                    Accounts().login(verifiedLogin(owner,legacyCookies(raw),null))
+                } else Accounts.decode(raw)
+                var warning: String? = null
+                if (!legacy) for (id in Purpose.entries.map { next.id(it) }.distinct()) {
+                    val item = next.users[id] ?: continue
+                    if (item.cookies.isEmpty()) continue
+                    val cookie = item.cookies.header(navUrl,now())
+                    try {
+                        if (cookie == null) throw SignedOut()
+                        val verified = verifiedLogin(owner,item.cookies,null)
+                        if (verified.id != id) throw SignedOut()
+                        next = next.replace(verified.copy(mobile = item.mobile))
+                    } catch (e: SignedOut) {
+                        next = next.replace(item.copy(cookies = emptyList()))
+                        warning = "部分账号的网页登录已过期，请重新扫码"
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { warning = "暂未能刷新账号信息，请稍后重试" }
+                }
+                synchronized(vault) {
+                    owner.checkSession()
+                    commit(next,legacy || next.encode() != raw)
+                    storageFailed = false
+                    problem = warning
+                }
             }
-        } catch (e: SignedOut) {
-            expire(owner)
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            if (web === owner) problem = (e as? ServiceError)?.message ?: "无法恢复登录，请重试或重新扫码"
+        catch (_: Exception) {
+            if (web === owner) {
+                storageFailed = true
+                problem = "无法恢复登录，原文件已保留。请重试或清除本机账号"
+            }
         } finally { if (web === owner) checking = false }
     }
 
-    private fun expire(owner: WebRequests): Unit = synchronized(vault) {
-        if (web === owner) {
-            logout()
-            problem = "登录已过期，请重新扫码"
+    private fun expire(owner: WebRequests, requested: Boolean = false): Unit = synchronized(vault) {
+        val id = owner.identity?.id ?: return@synchronized
+        if (sessions[id] === owner) {
+            commit(accounts.replace(accounts.users.getValue(id).copy(cookies = emptyList())))
+            problem = if (requested) "已退出网页登录" else "网页登录已过期，请重新扫码"
         }
     }
 
-    fun logout() = synchronized(vault) {
-        vault.clear()
-        activate(web.nextSession(null),null,null)
+    suspend fun assign(purpose: Purpose, id: Long?) = change { it.assign(purpose,id) }
+    suspend fun remove(id: Long) = change { it.remove(id) }
+    suspend fun clearBroken() = change {
+        require(storageFailed)
+        Accounts()
+    }
+
+    private suspend fun change(transform: (Accounts) -> Accounts) {
+        val owner = web
+        loginLock.withLock {
+            withContext(Dispatchers.IO) {
+                synchronized(vault) {
+                    owner.checkSession()
+                    commit(transform(accounts))
+                    storageFailed = false
+                }
+            }
+        }
+    }
+    val canClear get() = storageFailed
+    fun canRevoke(id: Long) = mobile?.config?.revoke != null &&
+        accounts.users[id]?.mobile?.audience == mobile.config.audience
+
+    suspend fun logout(id: Long, mobileOnly: Boolean) {
+        val owner = synchronized(vault) { sessions.getValue(id) }
+        loginLock.withLock {
+            owner.checkSession()
+            if (mobileOnly) {
+                require(canRevoke(id))
+                val lease = requireNotNull(owner.lease)
+                val token = lease.acquire()
+                requireNotNull(mobile?.config?.revoke).invoke(token)
+                lease.reject(token)
+            } else {
+                val auth = owner.auth ?: throw SignedOut()
+                val key = csrf(auth)
+                if (key.isBlank()) throw ServiceError("缺少网页退出凭据")
+                val url = "https://passport.bilibili.com/login/exit/v2"
+                val fields = mapOf("biliCSRF" to key)
+                val request = Request.Builder().url(url).header("Cookie",auth).header("User-Agent",Bili.WEB_UA)
+                    .header("Referer","https://www.bilibili.com/").post(formBody(fields)).build()
+                calls.execute(writeHttp,request,owner,fields = fields,check = owner::checkSession).use {
+                    if (!it.isSuccessful || runCatching { JSONObject(it.body!!.string()).getInt("code") }.getOrNull() != 0)
+                        throw ServiceError("服务端未确认网页退出，已保留本机账号")
+                }
+                withContext(Dispatchers.IO) { expire(owner,requested = true) }
+            }
+        }
     }
 
     suspend fun get(path: String): JSONObject {
-        val owner = web
-        val auth = cookie ?: throw SignedOut()
+        val owner = session(requestPurpose(path))
+        val auth = owner.auth ?: throw SignedOut()
         return try {
-            val result = fetch(API + path, auth).first
-            if (cookie != auth || web !== owner) throw CancellationException()
+            val result = fetch(API + path,auth,owner = owner).first
+            owner.checkSession()
             result
         } catch (e: IOException) {
             throw ServiceError(when (e) {
@@ -532,13 +761,29 @@ internal class Account(context: Context) {
         }
     }
 
+    // User-requested Web keepalive, independent of mobile access or refresh grants.
+    suspend fun verifyWeb(id: Long) {
+        val owner = synchronized(vault) { sessions.getValue(id) }
+        if (owner.auth == null) throw SignedOut()
+        try {
+            val verified = owner.verify()
+            owner.checkSession()
+            if (verified.id != id) throw SignedOut()
+            if (owner === web) user = verified
+        } catch (e: SignedOut) {
+            withContext(Dispatchers.IO) { expire(owner) }
+            throw e
+        }
+    }
+
     suspend fun enrich() {
         val current = user ?: return
+        val owner = web
         val stats = get("/x/web-interface/nav/stat")
-        if (user?.id != current.id) return
+        if (owner !== web || user?.id != current.id) return
         user = current.copy(following = stats.optLong("following"), fans = stats.optLong("follower"),
             posts = stats.optLong("dynamic_count"))
         val card = get("/x/web-interface/card?mid=${current.id}").optJSONObject("card")
-        if (user?.id == current.id) user = user?.copy(signature = card?.str("sign").orEmpty())
+        if (owner === web && user?.id == current.id) user = user?.copy(signature = card?.str("sign").orEmpty())
     }
 }

@@ -289,7 +289,7 @@ internal class AppWindows {
         val revision = account.revision
         opener.open(scope,clip,account::details) { preview ->
             if (account.revision != revision) return@open
-            viewer = account.user?.id ?: 0
+            viewer = account.historyId
             browsing = null
             singleRevision = revision
             singlePreview = preview
@@ -361,7 +361,7 @@ internal class AppWindows {
                         browse = { feed ->
                             opener.cancel()
                             singlePreview = null
-                            viewer = account.user?.id ?: 0
+                            viewer = account.historyId
                             watching = null
                             browsing = feed
                             navigator.openWindowContainer(PLAYER_WINDOW, "active")

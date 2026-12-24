@@ -1,0 +1,384 @@
+package ink.tooru.bicobico.data
+
+import android.content.SharedPreferences
+import kotlinx.coroutines.*
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.spec.SecretKeySpec
+
+class AccountIntegrationTest {
+    private var clock = 1700000000000L
+    private val device = DeviceInfo(23,"1.3.2","test","headset","15") { 1 }
+    private val prefs = Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences::class.java)) {
+        _,method,args -> if (method.name == "getBoolean") args!![1] else error(method.name)
+    } as SharedPreferences
+    private val key = SecretKeySpec(ByteArray(16) { it.toByte() },"AES")
+    private var disk: ByteArray? = null
+    private var full = false
+    private val store = object : AccountStore {
+        override fun load() = disk?.let { unseal(key,it) }
+        override fun save(value: String) {
+            if (full) throw IOException()
+            disk = seal(key,value)
+        }
+    }
+    private var mid = 11L
+    private var nav: Long? = null
+    private var cookieMid: Long? = null
+    private var code = 0
+    private var missing = false
+    private var logoutCode = 0
+    private var responseCookie: String? = null
+    private var block: (() -> Unit)? = null
+    private val requests = CopyOnWriteArrayList<Request>()
+    private val images = """{"img_url":"https://example.org/${"a".repeat(32)}.png","sub_url":"https://example.org/${"b".repeat(32)}.png"}"""
+    private fun ok(data: String) = """{"code":0,"data":$data}"""
+    private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+        val req = chain.request()
+        requests.add(req)
+        val path = req.url.encodedPath
+        val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
+        val body = when (path) {
+            "/x/passport-tv-login/qrcode/auth_code" -> ok("""{"url":"https://passport.bilibili.com/test","auth_code":"test-ticket"}""")
+            "/x/passport-tv-login/qrcode/poll" -> if (code != 0) """{"code":$code}""" else ok("""
+                {"mid":$mid,"expires_in":3600,"access_token":"test-access-$mid",
+                ${if (missing) "" else "\"refresh_token\":\"test-next\","}
+                "cookie_info":{"cookies":[{"name":"DedeUserID","value":"${cookieMid ?: mid}"},
+                {"name":"SESSDATA","value":"test$mid"},{"name":"bili_jct","value":"test-csrf-$mid"}]}}
+            """)
+            "/x/passport-login/web/qrcode/generate" -> ok("""{"url":"https://passport.bilibili.com/example","qrcode_key":"web-test"}""")
+            "/x/passport-login/web/qrcode/poll" -> ok("""{"code":0}""")
+            "/x/passport-login/web/login/sms" -> ok("""{"status":0}""")
+            RequestStage.CONTEXT.path -> ok("""{"b_3":"test","b_4":"test"}""")
+            RequestStage.NAV.path -> ok("""{"isLogin":true,"mid":$id,"uname":"user$id","wbi_img":$images}""")
+            "/login/exit/v2" -> """{"code":$logoutCode}"""
+            "/x/v2/feed/index" -> ok("""{"items":[{"goto":"av","bvid":"BVtest","title":"test","param":"5"}]}""")
+            "/x/test" -> { block?.invoke(); ok("{}") }
+            else -> ok("{}")
+        }
+        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("local")
+            .body(body.toResponseBody()).apply {
+                if (path == "/x/passport-login/web/qrcode/poll" || path.endsWith("/login/sms"))
+                    addHeader("Set-Cookie","SESSDATA=test$mid; Domain=bilibili.com; Path=/; Secure")
+                if (path == "/x/test") responseCookie?.let { addHeader("Set-Cookie",it) }
+            }.build()
+    }.build()
+    private val config = MobileClient("local","test-app","test-id",true,true,sign = {
+        val keys = it.split('&').map { field -> field.substringBefore('=') }
+        assertEquals(keys.sorted(),keys)
+        assertTrue("appkey=local" in it.split('&'))
+        "a".repeat(32)
+    })
+    private fun account(client: MobileClient? = config) =
+        Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
+    private suspend fun Account.loginDual() = assertEquals(ScanStatus.Done,poll(begin(true)))
+
+    @Test fun qrThroughNavAndEncryptedRestart() = runBlocking {
+        val a = account()
+        val scan = a.begin(true)
+        code = 86039
+        assertEquals(ScanStatus.Waiting,a.poll(scan))
+        code = 86090
+        assertEquals(ScanStatus.Confirm,a.poll(scan))
+        code = 0
+        assertEquals(ScanStatus.Done,a.poll(scan))
+        assertEquals(11L,a.user!!.id)
+        assertTrue(requests.take(4).all { it.header("Cookie") == null && it.body!!.isOneShot() && it.url.queryParameter("sign") != null })
+        assertFalse(disk!!.decodeToString().contains("test-access"))
+        val restored = account()
+        restored.restore()
+        assertEquals(11L,restored.videoWeb.lease!!.acquire().mid)
+        assertEquals(11L,restored.historyId)
+        assertEquals("BVtest",restored.recommendations(0,false).single().bvid)
+        val rest = requests.last()
+        assertNull(rest.header("Cookie"))
+        assertNull(rest.header("authorization"))
+        assertEquals("test-access-11",rest.url.queryParameter("access_key"))
+        assertFalse(listOf(scan,a.accounts,a.accounts.users[11],a.videoWeb.lease!!.acquire()).joinToString().contains("test-"))
+    }
+
+    @Test fun webSmsAndMigrationOnlyPublishAfterSuccessfulWrite() = runBlocking {
+        store.save("SESSDATA=test11; bili_jct=test")
+        val original = disk
+        full = true
+        val a = account(null)
+        a.restore()
+        assertTrue(a.canClear)
+        assertSame(original,disk)
+        assertNull(a.user)
+        full = false
+        a.restore()
+        assertEquals(11L,a.user!!.id)
+        assertEquals(1,Accounts.decode(store.load()!!).users.size)
+        assertFalse(a.supportsMobile)
+        assertEquals(ScanStatus.Done,a.poll(a.begin()))
+        mid = 22
+        a.login("test","test","test")
+        assertEquals(2,a.accounts.users.size)
+        assertNull(a.videoWeb.lease)
+        val corrupt = disk!!.also { it[15] = (it[15].toInt() xor 1).toByte() }
+        val b = account()
+        b.restore()
+        assertTrue(b.canClear)
+        assertNull(b.user)
+        assertSame(corrupt,disk)
+        assertTrue(runCatching { b.loginDual() }.isFailure)
+        assertSame(corrupt,disk)
+        b.clearBroken()
+        assertTrue(Accounts.decode(store.load()!!).users.isEmpty())
+    }
+
+    @Test fun incompleteStaleExpiredOrMismatchedNeverReplacesOwner() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val original = disk
+        val first = a.web
+        mid = 22
+        cookieMid = 11
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        cookieMid = null
+        nav = 11
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        nav = null
+        missing = true
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        missing = false
+        code = 86038
+        assertEquals(ScanStatus.Expired,a.poll(a.begin(true)))
+        code = 0
+        val cancelled = a.begin(true)
+        a.cancelScan(cancelled)
+        assertEquals(ScanStatus.Expired,a.poll(cancelled))
+        val late = a.begin(true)
+        clock += 180001
+        assertEquals(ScanStatus.Expired,a.poll(late))
+        full = true
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        full = false
+        assertSame(original,disk)
+        assertSame(first,a.web)
+        val old = a.begin()
+        a.loginDual()
+        assertEquals(ScanStatus.Expired,a.poll(old))
+        assertEquals(22L,a.user!!.id)
+    }
+
+    @Test fun routesPersistAndOneSidedLogoutKeepsOtherUsers() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.HISTORY,11)
+        a.assign(Purpose.HOME,0)
+        a.assign(Purpose.VIDEO,11)
+        val b = account()
+        b.restore()
+        assertEquals(22L,b.user!!.id)
+        assertNull(b.homeWeb.auth)
+        assertSame(b.videoWeb,b.historyWeb)
+        b.submit("/x/click-interface/web/heartbeat",mapOf("test" to "1"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        val posted = Buffer().also { requests.last().body!!.writeTo(it) }.readUtf8()
+        assertTrue(posted.contains("csrf=test-csrf-11"))
+        b.get("/x/web-interface/history/cursor?ps=20")
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        b.videoWeb.videoFormats(Clip("","","","BVtest",cid = 3),80)
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        b.web.read(RequestStage.CHAT,mapOf("id" to "3"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
+        logoutCode = -1
+        assertTrue(runCatching { b.logout(11,false) }.isFailure)
+        assertNotNull(b.historyWeb.auth)
+        logoutCode = 0
+        b.logout(11,false)
+        assertNull(b.historyWeb.auth)
+        assertNotNull(b.videoWeb.lease)
+        assertEquals(22L,b.user!!.id)
+        assertTrue(runCatching { b.submit("/x/click-interface/web/heartbeat",emptyMap()) }.isFailure)
+        val count = requests.size
+        b.remove(11)
+        assertEquals(count,requests.size)
+        assertEquals(0L,b.historyId)
+        assertNull(b.videoWeb.lease)
+        assertEquals(22L,b.user!!.id)
+    }
+
+    @Test fun cookieRotationIgnoresLateResponseAfterReauthorization() = runBlocking {
+        val a = account()
+        a.loginDual()
+        responseCookie = "bili_jct=rotated; Domain=bilibili.com; Path=/; Secure"
+        a.get("/x/test")
+        assertEquals("rotated",csrf(a.web.auth!!))
+        val saved = Accounts.decode(store.load()!!)
+        assertEquals("rotated",csrf(saved.users.getValue(11).cookies.header(navUrl,clock)!!))
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        block = { started.countDown(); release.await(5,TimeUnit.SECONDS) }
+        val old = a.web
+        val read = async(Dispatchers.IO) { runCatching { a.get("/x/test") } }
+        assertTrue(started.await(5,TimeUnit.SECONDS))
+        try { a.loginDual() } finally { release.countDown() }
+        assertTrue(read.await().exceptionOrNull() is CancellationException)
+        assertNotSame(old,a.web)
+        assertEquals("test-csrf-11",csrf(a.web.auth!!))
+        assertEquals(1,a.accounts.users.size)
+    }
+
+    @Test fun allowedDestinationsOnlyAndNoRedirectOrReplay() = runBlocking {
+        val cookies = legacyCookies("SESSDATA=test")
+        for (url in listOf("https://api.bilibili.com.invalid/", "http://api.bilibili.com/",
+            "https://api.bilibili.com:8443/","https://i0.hdslb.com/test","https://app.bilibili.com/",
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/poll","https://example.org/")) {
+            assertNull(cookies.header(url.toHttpUrl(),clock))
+        }
+        assertTrue(runCatching { qrAddress("https://bilibili.com@invalid.test/") }.isFailure)
+        val hostOnly = Cookie.parse(navUrl,"SESSDATA=bad; Path=/")!!
+        assertEquals(cookies,mergeCookies(cookies,listOf(hostOnly),clock))
+        val remove = Cookie.parse(navUrl,"SESSDATA=; Max-Age=0; Domain=bilibili.com; Path=/")!!
+        assertNull(mergeCookies(cookies,listOf(remove),clock).header(navUrl,clock))
+        var count = 0
+        val fake = OkHttpClient.Builder().addInterceptor {
+            count++
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(307).message("redirect")
+                .header("Location","https://example.org/").body("".toResponseBody()).build()
+        }.build()
+        assertTrue(runCatching { MobileApi(config,fake) { clock }.begin() }.isFailure)
+        assertEquals(1,count)
+    }
+    @Test fun sameCidRealRequestBuildersAndFakeWireResponses() = runBlocking {
+        val a = account()
+        val clip = Clip("","","","BVtest",cid = 300,aid = 15)
+        val seen = mutableListOf<Request>()
+        var status = "0"
+        val service = OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+            val request = chain.request()
+            seen.add(request)
+            val web = request.url.host == "api.bilibili.com"
+            val row = byteArrayOf(10,3,58,1,65)
+            val bytes = when {
+                web -> row+row
+                request.header("authorization") != null -> Buffer().writeByte(0).writeInt(row.size).write(row).readByteArray()
+                else -> ByteArray(5)
+            }
+            Response.Builder().request(request).code(200).message("fixture").protocol(Protocol.HTTP_2)
+                .header("Content-Type",if (web) "application/octet-stream" else "application/grpc")
+                .body(bytes.toResponseBody()).build()
+        }.build()
+        val grpc = service.newBuilder().mobileTransport().build()
+        suspend fun fetch() = a.videoWeb.loadSegment(clip,5,false,grpc) { Headers.Builder().add("grpc-status",status).build() }
+        val guest = fetch()
+        a.loginDual()
+        val authorized = fetch()
+        val web = a.videoWeb.loadSegment(clip,5,true,service)
+        val values = listOf(guest,authorized,web)
+        assertEquals(listOf(0,1,2),values.map { it.raw })
+        assertEquals(listOf(0,1,2),values.map { it.rows.size })
+        assertNull(seen[0].header("authorization"))
+        assertNotNull(seen[1].header("authorization"))
+        seen.take(2).forEach {
+            assertNull(it.header("Cookie"))
+            assertArrayEquals(mobileSegmentRequest(300,5),it.segmentPayload())
+        }
+        assertNotNull(seen[2].header("Cookie"))
+        assertNull(seen[2].header("authorization"))
+        assertEquals("300",seen[2].url.queryParameter("oid"))
+        assertEquals("5",seen[2].url.queryParameter("segment_index"))
+        status = "16"
+        assertTrue(runCatching { fetch() }.exceptionOrNull() is ServiceError)
+        assertEquals(4,seen.size)
+        assertNull(a.videoWeb.lease)
+        assertNotNull(a.web.auth)
+        assertNull(Accounts.decode(store.load()!!).users[11]!!.mobile)
+    }
+
+    @Test fun webKeepaliveAndSessionReplacementCannotChangeUid() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.verifyWeb(11)
+        val previous = disk
+        responseCookie = "SESSDATA=test22; Domain=bilibili.com; Path=/; Secure"
+        assertTrue(runCatching { a.get("/x/test") }.isFailure)
+        assertSame(previous,disk)
+        assertEquals(11L,a.user!!.id)
+        val count = requests.size
+        for (url in listOf("https://message.bilibili.com/static/avatar.png",
+            "https://api.bilibili.com/images/cover.jpg","https://api.vc.bilibili.com/other",
+            "https://example.org/","https://api.bilibili.com.invalid/x/test"))
+            assertTrue(runCatching { a.messageData(url) }.isFailure)
+        assertEquals(count,requests.size)
+    }
+
+    @Test fun matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate() = runBlocking {
+        var revoked = false
+        val provider = MobileClient("local","test-app","test-id",true,true,config.sign,
+            renew = { MobileToken(it.mid,it.audience,"renewed","next",clock+1000000) },
+            revoke = { revoked = it.access == "renewed" })
+        val a = account(provider)
+        a.loginDual()
+        clock += 3600001
+        assertEquals("renewed",a.videoWeb.lease!!.acquire().access)
+        val restored = account(provider)
+        restored.restore()
+        assertEquals("next",restored.videoWeb.lease!!.acquire().refresh)
+        restored.logout(11,true)
+        assertTrue(revoked)
+        assertNull(restored.videoWeb.lease)
+        assertNotNull(restored.web.auth)
+        assertNull(Accounts.decode(store.load()!!).users.getValue(11).mobile)
+    }
+
+    @Test fun switchStopsStaleHeartbeatAndRefreshResult() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val provider = MobileClient("local","test-app","test-id",true,true,config.sign,renew = {
+            started.complete(Unit)
+            resume.await()
+            MobileToken(it.mid,it.audience,"late","next",clock+1000000)
+        })
+        val a = account(provider)
+        a.loginDual()
+        val previous = a.revision
+        clock += 3600001
+        val lease = a.videoWeb.lease!!
+        val task = async { runCatching { lease.acquire() } }
+        started.await()
+        a.assign(Purpose.MAIN,0)
+        val committed = disk
+        val count = requests.size
+        resume.complete(Unit)
+        assertTrue(task.await().exceptionOrNull() is CancellationException)
+        assertTrue(runCatching {
+            a.submit("/x/click-interface/web/heartbeat",emptyMap(),previous)
+        }.exceptionOrNull() is CancellationException)
+        assertSame(committed,disk)
+        assertEquals(count,requests.size)
+        assertNull(a.user)
+        assertNull(a.historyUser)
+        assertNull(a.videoWeb.lease)
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 0L })
+    }
+
+    @Test fun webReauthorizationKeepsMobileAndMismatchedBuildNeverUsesIt() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val old = a.web
+        assertEquals(ScanStatus.Done,a.poll(a.begin()))
+        assertNotSame(old,a.web)
+        assertEquals(11L,a.videoWeb.lease!!.acquire().mid)
+        val other = account(MobileClient("other","test-app","local",true,true,config.sign))
+        other.restore()
+        assertNull(other.videoWeb.lease)
+        assertNotNull(other.videoWeb.auth)
+        assertFalse(other.canRevoke(11))
+        assertFalse(other.matches(other.accounts.users.getValue(11).mobile!!))
+    }
+}

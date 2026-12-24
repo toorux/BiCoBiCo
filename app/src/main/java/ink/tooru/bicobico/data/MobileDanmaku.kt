@@ -57,6 +57,8 @@ internal fun mobileReply(frame: Buffer, encoding: String?): Segment {
 private val dmClient = Bili.client.newBuilder().followRedirects(false).followSslRedirects(false)
     .callTimeout(8,java.util.concurrent.TimeUnit.SECONDS).build()
 
+private val mobileDmClient = dmClient.newBuilder().mobileTransport().build()
+
 // Only metadata the client actually has. No Android HD identity or invented device id.
 private fun localeMetadata(): String {
     val locale = java.util.Locale.getDefault()
@@ -75,12 +77,31 @@ private fun localeMetadata(): String {
     }.readByteString().base64()
 }
 
-internal fun mobileRequest(cid: Long, part: Long) = Request.Builder().url(DM_URL)
-    .header("User-Agent","BiCoBiCo/Android grpc-okhttp")
-    .header("te","trailers").header("grpc-accept-encoding","gzip,identity")
-    .header("grpc-timeout","8S").header("x-bili-locale-bin",localeMetadata())
-    .post(oneShot(mobileSegmentRequest(cid,part).toRequestBody("application/grpc".toMediaType())))
-    .build()
+internal fun grpcBody(plain: ByteArray): ByteArray {
+    if (plain.size - 5 <= 64) return plain
+    val compressed = Buffer()
+    okio.GzipSink(compressed).buffer().use { it.write(plain,5,plain.size-5) }
+    return Buffer().apply {
+        writeByte(1).writeInt(compressed.size.toInt())
+        writeAll(compressed)
+    }.readByteArray()
+}
+
+internal fun mobileRequest(cid: Long, part: Long, info: DeviceInfo? = null, app: String? = null,
+                           token: MobileToken? = null): Request {
+    val body = grpcBody(mobileSegmentRequest(cid,part))
+    return Request.Builder().url(DM_URL)
+        .apply {
+            require(info != null || token == null)
+            if (info != null) deviceHeaders(info,app,token)
+            if (body[0].toInt() == 1) header("grpc-encoding","gzip")
+        }
+        .header("User-Agent","BiCoBiCo/Android grpc-okhttp")
+        .header("te","trailers").header("grpc-accept-encoding","gzip,identity")
+        .header("grpc-timeout","8S").header("x-bili-locale-bin",localeMetadata())
+        .post(oneShot(body.toRequestBody("application/grpc".toMediaType())))
+        .build().protectMobile()
+}
 
 // google.rpc.Status.details contains Any messages wrapping Bilibili's business status.
 // Only expose numeric codes. Unknown details must never enable a fallback.
@@ -122,51 +143,67 @@ internal fun checkGrpc(headers: Headers, trailers: Headers) {
     if (codes.isEmpty()) throw IOException("Missing gRPC status")
 }
 
-internal suspend fun WebRequests.segment(clip: Clip, part: Long, web: Boolean): Segment {
-    checkSession()
-    val request = if (web) segmentRequest(clip,part) else mobileRequest(clip.cid,part)
-    dmLimits.check(request.url)
-    return dmClient.newCall(request).consume { response ->
-        checkSession()
-        val after = response.header("Retry-After")
-        if (!response.isSuccessful || after != null) {
-            dmLimits.record(request.url,response.code,after)
-            if (after == null && response.code in setOf(502,503,504)) throw IOException()
-            throw ServiceError("弹幕请求失败（HTTP ${response.code}）",response.code)
-        }
-        fun status(trailers: Headers) {
-            try { checkGrpc(response.headers,trailers) }
-            catch (e: ServiceError) {
-                dmLimits.record(request.url,if (e.status == 8) 429 else e.status,null)
-                throw e
-            }
-        }
-        // A truncated error body must not hide a denial already present in the headers.
-        if (!web && (response.header("grpc-status-details-bin") != null ||
-                response.headers.values("grpc-status").any { it !in setOf("0","4","14") }))
-            status(Headers.Builder().build())
-        val source = requireNotNull(response.body).source()
-        require(!source.request(MAX_DM_BYTES + 6))
-        val frame = Buffer().apply { writeAll(source) }
-        if (!web) {
-            val trailers = response.trailers()
-            val wait = trailers["Retry-After"]
-            if (wait != null) dmLimits.record(request.url,429,wait)
-            status(trailers)
-            require(response.header("Content-Type").orEmpty().startsWith("application/grpc",true))
-            mobileReply(frame,response.header("grpc-encoding"))
-        } else {
-            if (response.header("Content-Type").orEmpty().contains("json",true) ||
-                frame.size > 0 && frame[0].toInt() == 123) {
-                val code = runCatching { org.json.JSONObject(frame.readUtf8()).optInt("code",-1) }.getOrDefault(-1)
-                dmLimits.record(request.url,code,after)
-                throw ServiceError("网页弹幕请求失败（$code）",code)
-            }
-            require(frame.size <= MAX_DM_BYTES)
-            segmentReply(frame.readByteArray()).copy(web = true)
-        }
-    }.also {
-        checkSession()
+internal suspend fun WebRequests.segment(clip: Clip, part: Long, web: Boolean): Segment =
+    loadSegment(clip,part,web,if (web) dmClient else mobileDmClient).also {
         android.util.Log.i("BiCoBiCo","Danmaku web=$web part=$part state=${it.state} raw=${it.raw} rows=${it.rows.size}")
+    }
+
+internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolean, client: OkHttpClient,
+                                             readTrailers: (Response) -> Headers = Response::trailers): Segment {
+    checkSession()
+    val token = if (web || dmApp == null) null else lease?.acquire()
+    checkSession()
+    val sent = auth
+    val request = if (web) segmentRequest(clip,part) else mobileRequest(clip.cid,part,deviceInfo,dmApp,token)
+    dmLimits.check(request.url)
+    var received: Response? = null
+    return try {
+        client.newCall(request).consume { response ->
+            checkSession()
+            val after = response.header("Retry-After")
+            if (!response.isSuccessful || after != null) {
+                dmLimits.record(request.url,response.code,after)
+                if (after == null && response.code in setOf(502,503,504)) throw IOException()
+                throw ServiceError("弹幕请求失败（HTTP ${response.code}）",response.code)
+            }
+            fun status(trailers: Headers) {
+                try { checkGrpc(response.headers,trailers) }
+                catch (e: ServiceError) {
+                    dmLimits.record(request.url,if (e.status == 8) 429 else e.status,null)
+                    throw e
+                }
+            }
+            // A truncated error body must not hide a denial already present in the headers.
+            if (!web && (response.header("grpc-status-details-bin") != null ||
+                    response.headers.values("grpc-status").any { it !in setOf("0","4","14") }))
+                status(Headers.Builder().build())
+            val source = requireNotNull(response.body).source()
+            require(!source.request(MAX_DM_BYTES + 6))
+            val frame = Buffer().apply { writeAll(source) }
+            if (!web) {
+                val trailers = readTrailers(response)
+                val wait = trailers["Retry-After"]
+                if (wait != null) dmLimits.record(request.url,429,wait)
+                status(trailers)
+                require(response.header("Content-Type").orEmpty().startsWith("application/grpc",true))
+                mobileReply(frame,response.header("grpc-encoding"))
+            } else {
+                if (response.header("Content-Type").orEmpty().contains("json",true) ||
+                    frame.size > 0 && frame[0].toInt() == 123) {
+                    val code = runCatching { org.json.JSONObject(frame.readUtf8()).optInt("code",-1) }.getOrDefault(-1)
+                    dmLimits.record(request.url,code,after)
+                    throw ServiceError("网页弹幕请求失败（$code）",code)
+                }
+                received = response
+                require(frame.size <= MAX_DM_BYTES)
+                segmentReply(frame.readByteArray()).copy(web = true)
+            }
+        }
+    } catch (e: ServiceError) {
+        if (token != null && e.status in setOf(-101,16,401)) lease?.reject(token)
+        throw e
+    }.also {
+        received?.let { response -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { acceptCookies(response,sent) } }
+        checkSession()
     }
 }

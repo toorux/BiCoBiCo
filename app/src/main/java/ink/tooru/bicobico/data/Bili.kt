@@ -125,7 +125,7 @@ object Bili {
     internal suspend fun playback(c: Clip, quality: Int, account: Account, progressive: Boolean = false,
                                   previousMarks: List<VideoMark> = emptyList()): Sources = withContext(Dispatchers.IO) {
         if (c.live) return@withContext Sources(listOf(account.livePlayback(c.room,quality)))
-        vodPlayback(c,quality,account.web,account.user,progressive,previousMarks)
+        vodPlayback(c,quality,account.videoWeb,account.videoUser,progressive,previousMarks)
     }
 
     internal suspend fun vodPlayback(c: Clip, quality: Int, owner: WebRequests, user: Profile?,

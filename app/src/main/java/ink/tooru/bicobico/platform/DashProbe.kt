@@ -13,18 +13,18 @@ import org.json.JSONObject
 private fun unavailable(state: Long) = listOf(-1L,-1L,state) + List(10 + Mirror.entries.size * 3) { -1L }
 
 internal suspend fun Context.checkDash(account: Account?, clip: Clip?): List<Long> {
-    val user = account?.user ?: return unavailable(0)
+    val user = account?.videoUser ?: return unavailable(0)
     if (clip == null) return unavailable(2)
     val quality = getSharedPreferences(viewingPreferences(user.id),0).getInt("resolution",80)
     val data = try {
-        account.web.videoFormats(clip,quality)
+        account.videoWeb.videoFormats(clip,quality)
     } catch (e: CancellationException) { throw e }
       catch (_: SignedOut) { return unavailable(3) }
       catch (_: Exception) { return unavailable(4) }
     val start = System.nanoTime()
     return dashResults(data,quality) { url ->
         currentCoroutineContext().ensureActive()
-        if (account.user?.id != user.id) CdnSample(-8)
+        if (account.videoUser?.id != user.id) CdnSample(-8)
         else withTimeoutOrNull(18000-elapsed(start)) { testCdn(url,65536) } ?: CdnSample(-9)
     }
 }

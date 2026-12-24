@@ -158,7 +158,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             val sources = Bili.playback(c,quality,account,progressive,previousMarks)
             val loaded = sources.tracks.first()
             if (c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
-                account.user != null && !source.localHistory && source.historyMs == null) {
+                account.historyUser != null && account.videoWeb === account.historyWeb && !source.localHistory && source.historyMs == null) {
                 sources.resumeMs?.takeIf { it > 0 && (c.duration <= 0 || it < c.duration * 1000 - 3000) }?.let {
                     start = it
                     qualityNotice = "已从 ${timeLabel(it/1000)} 继续播放"
@@ -406,7 +406,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             previousAspect = session.aspect
             val next = remaining.firstOrNull()
             val reason = playbackFailure(session.errorCode,session.errorCause)
-            qualityEvent(quality,input,next,reason,account.user,session.errorCode)
+            qualityEvent(quality,input,next,reason,account.videoUser,session.errorCode)
             if (previousQuality == 0) previousQuality = input.quality
             if (next != null) {
                 remaining = remaining.drop(1)

@@ -49,15 +49,15 @@ internal class RemoteSearchRepository(private val account: Account) : SearchRepo
     val params = mutableMapOf("keyword" to term.trim(),"search_type" to kind.api,"page" to page.toString(),
         "page_size" to "20","platform" to "pc","web_location" to "1430654")
     if (kind == SearchKind.VIDEO && order.isNotEmpty()) params["order"] = order
-    val session = web
-    val stage = if (user != null || session.canSign) RequestStage.SEARCH else RequestStage.PUBLIC_SEARCH
+    val session = homeWeb
+    val stage = if (session.auth != null || session.canSign) RequestStage.SEARCH else RequestStage.PUBLIC_SEARCH
     val data = session.read(stage,params)
     searchResults(data,kind,page)
     }
 }
 
 internal suspend fun Account.suggestions(term: String): List<String> {
-    val data = web.read(RequestStage.SUGGEST,mapOf("term" to term.trim(),"highlight" to "0",
+    val data = homeWeb.read(RequestStage.SUGGEST,mapOf("term" to term.trim(),"highlight" to "0",
         "spmid" to "333.1365","web_location" to "333.1365"))
     return data.optJSONObject("result")?.optJSONArray("tag").objects()
         .map { it.str("value").ifBlank { it.str("name") }.plain() }.filter { it.isNotBlank() }.distinct().take(9)
