@@ -59,7 +59,7 @@ private val dmClient = Bili.client.newBuilder().followRedirects(false).followSsl
 
 private val mobileDmClient = dmClient.newBuilder().mobileTransport().build()
 
-// Only metadata the client actually has. No Android HD identity or invented device id.
+// Report the actual locale independently of the configured mobile client.
 private fun localeMetadata(): String {
     val locale = java.util.Locale.getDefault()
     fun Buffer.field(tag: Int, bytes: ByteArray) {

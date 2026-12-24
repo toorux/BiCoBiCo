@@ -5,6 +5,9 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Properties
 
+private const val DEFAULT_MOBI_APP = "android_hd"
+private val mobileAppId = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
+
 // Packaged credentials are extractable. Only use a grant that permits client-side signing.
 internal class AssetMobileProvider(private val installationId: () -> String = { java.util.UUID.randomUUID().toString() },
                                    private val open: (String) -> InputStream) : MobileProvider {
@@ -22,7 +25,9 @@ internal class AssetMobileProvider(private val installationId: () -> String = { 
         }
         val key = field("APP_KEY")?.takeUnless { '/' in it } ?: return@lazy null
         val secret = field("APP_SECRET") ?: return@lazy null
-        val app = field("MOBI_APP")?.takeUnless { '/' in it } ?: return@lazy null
+        // A malformed override must never select a different token audience by falling back.
+        val app = fields.getProperty("MOBI_APP").orEmpty().trim().ifEmpty { DEFAULT_MOBI_APP }
+        if (!mobileAppId.matches(app)) return@lazy null
         val localId = field("LOCAL_ID") ?: field("BUVID") ?: installationId()
         MobileClient(key,app,localId,buvid = field("BUVID"),channel = field("CHANNEL"),
             appId = field("APP_ID")?.toIntOrNull()?.takeIf { it > 0 },sign = { query ->

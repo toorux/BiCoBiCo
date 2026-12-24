@@ -135,7 +135,7 @@ class AccountIntegrationTest {
     @Test fun incompleteAssetKeepsWebLoginAndNeverRequestsMobileAuth() = runBlocking {
         for (contents in listOf(null,"","APP_KEY=\nAPP_SECRET=\n",identity + "APP_KEY=local",
             identity + "APP_SECRET=synthetic-only",identity + "APP_KEY=local\nAPP_SECRET= \t",
-            credentials,credentials + "LOCAL_ID=test-id",
+            "APP_KEY=  \nAPP_SECRET=fixture\nMOBI_APP=android_hd",
             credentials + identity + "bad=\\uxxxx")) {
             val a = account(provider(contents).mobileClient)
             assertFalse(a.supportsMobile)
@@ -378,15 +378,99 @@ class AccountIntegrationTest {
         assertTrue(smsNonce().decodeToString().matches(Regex("[0-9a-z]{16}")))
     }
 
-    @Test fun localIdIsOptionalAndMobileAppIsNeverGuessed() {
+    @Test fun mobileAppDefaultsOnlyWhenMissingOrBlankAndLocalIdIsGeneratedOnce() {
         var generated = 0
         val provider = AssetMobileProvider(installationId = { generated++; "local-install" }) {
-            (credentials+"MOBI_APP=test-app").byteInputStream()
+            credentials.byteInputStream()
         }
         assertTrue(provider.mobileClient!!.localId == "local-install")
         assertNull(provider.mobileClient!!.buvid)
+        assertEquals("android_hd",provider.mobileClient!!.mobiApp)
         assertEquals(1,generated)
-        assertNull(provider(credentials).mobileClient)
+        for (extra in listOf("MOBI_APP=","MOBI_APP= \t ","MOBI_APP=\\u3000","LOCAL_ID=test-id")) {
+            assertEquals("android_hd",provider(credentials + extra).mobileClient!!.mobiApp)
+        }
+        val custom = provider(credentials + "MOBI_APP=  custom.app-2_x  \nLOCAL_ID=test-id").mobileClient!!
+        assertEquals("custom.app-2_x",custom.mobiApp)
+        assertEquals("test-id",custom.localId)
+    }
+
+    @Test fun invalidMobileAppNeverFallsBackToAnotherIdentity() = runBlocking {
+        for (invalid in listOf("bad/app","a b","a\\tb","a\\u0000b","中文","x&y","?","#","a:b")) {
+            val a = account(provider(credentials + "MOBI_APP=" + invalid).mobileClient)
+            assertFalse(a.supportsMobile)
+            assertTrue(runCatching { a.begin(true) }.isFailure)
+        }
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun defaultAndOverrideReachSignedRequestsAndGrpc() = runBlocking {
+        for ((extra,app) in listOf("" to "android_hd",identity to "test-app")) {
+            disk = null
+            requests.clear()
+            val client = requireNotNull(provider(credentials + extra).mobileClient)
+            val a = account(client)
+            assertTrue(a.supportsMobile)
+            a.loginDual()
+            val qr = requests.first().url
+            assertEquals(app,qr.queryParameter("mobi_app"))
+            assertEquals(client.localId,qr.queryParameter("local_id"))
+            val poll = requests.first { it.url.encodedPath.endsWith("/poll") }.url
+            assertEquals(client.localId,poll.queryParameter("local_id"))
+            assertNull(poll.queryParameter("mobi_app"))
+            var attempts = 0
+            onSend = { if (attempts++ == 0) challengeReply(1) else sentReply }
+            a.login(a.sendTestSms(),"123456")
+            val sms = requests.filter { it.url.encodedPath.startsWith("/x/passport-login/") }
+            assertEquals(4,sms.size)
+            assertTrue(sms.all { it.header("app-key") == app })
+            for (request in sms.filter { it.method == "POST" }) {
+                val fields = request.fields()
+                assertEquals(app,fields["mobi_app"])
+                assertEquals(client.localId,fields["local_id"])
+                assertFalse(fields["sign"].isNullOrBlank())
+            }
+            a.enableMobileDm(true)
+            a.enableMobileFeed(true)
+            assertEquals("BVtest",a.recommendations(0,false).single().bvid)
+            val feed = requests.last()
+            assertEquals(app,feed.url.queryParameter("mobi_app"))
+            assertEquals(app,feed.header("app-key"))
+            assertNull(feed.header("Cookie"))
+            for (url in listOf(qr,poll,feed.url)) {
+                assertTrue(client.sign(url.encodedQuery!!.substringBefore("&sign=")) == url.queryParameter("sign"))
+            }
+            val video = a.videoWeb
+            val token = video.lease!!.acquire()
+            assertTrue(a.matches(token))
+            val dm = mobileRequest(300,5,device,video.dmApp,token).mobileWire()
+            for (name in listOf("x-bili-device-bin","x-bili-metadata-bin")) {
+                val metadata = java.util.Base64.getDecoder().decode(dm.header(name)).decodeToString()
+                assertTrue(app in metadata)
+                if (app != "android_hd") assertFalse("android_hd" in metadata)
+            }
+        }
+    }
+
+    @Test fun restartRenewsOnlyTheMatchingMobileAppAndPreservesWeb() = runBlocking {
+        val a = account(provider(credentials).mobileClient)
+        a.loginDual()
+        a.enableMobileDm(true)
+        a.enableMobileFeed(true)
+        clock += 3540000
+        val other = account(provider(credentials + identity).mobileClient)
+        other.restore()
+        assertNotNull(other.web.auth)
+        assertNull(other.videoWeb.lease)
+        assertNull(other.videoWeb.dmApp)
+        assertFalse(other.matches(other.accounts.users.getValue(11).mobile!!))
+        assertEquals("BVweb",other.recommendations(0,false).single().bvid)
+        assertTrue(requests.none { it.url.encodedPath == refreshPath })
+        val restored = account(provider(credentials + "MOBI_APP=android_hd").mobileClient)
+        restored.restore()
+        assertEquals("android_hd",restored.videoWeb.dmApp)
+        assertEquals("android_hd",requests.single { it.url.encodedPath == refreshPath }.fields()["mobi_app"])
+        assertTrue(restored.videoWeb.lease!!.acquire().access == "rotated-11")
     }
 
     @Test fun dialPrefixesPreserveSharedCodesValidateNumbersAndFallBack() {
@@ -720,6 +804,7 @@ class AccountIntegrationTest {
         assertNull(refresh.url.query)
         assertNull(refresh.header("Cookie"))
         val fields = refresh.fields()
+        assertEquals("test-app",fields["mobi_app"])
         assertTrue(fields["access_key"] == "test-access-11" && fields["refresh_token"] == "test-next")
         assertTrue(fields["sign"]?.length == 32)
         val b = account()

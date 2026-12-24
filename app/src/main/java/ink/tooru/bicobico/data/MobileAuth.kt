@@ -168,7 +168,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     private val qr = "https://passport.bilibili.com/x/passport-tv-login/qrcode/"
     private val passport = "https://passport.bilibili.com/x/passport-login/"
 
-    private enum class Transport { GET, QR_POST, FORM_POST }
+    private enum class Transport { FEED_GET, QR_POST, FORM_POST }
 
     private suspend fun exchange(endpoint: String, fields: Map<String,String>, transport: Transport,
                                  check: () -> Unit = {}, device: DeviceInfo? = null): JSONObject {
@@ -181,7 +181,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             // Phone, verification proof and SMS code must stay out of the URL.
             Transport.FORM_POST -> builder.url(endpoint).post(formBody(params + ("sign" to signature)))
             Transport.QR_POST -> builder.url("$endpoint?$query&sign=$signature").post(formBody(emptyMap()))
-            Transport.GET -> builder.url("$endpoint?$query&sign=$signature")
+            Transport.FEED_GET -> builder.header("app-key",config.mobiApp).url("$endpoint?$query&sign=$signature")
         }
         return execute(builder,check)
     }
@@ -345,7 +345,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             put("pull",(index == 0).toString())
             put("access_key",token.access)
         }
-        val items = exchange("https://app.bilibili.com/x/v2/feed/index",fields,Transport.GET,check)
+        val items = exchange("https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check)
             .getJSONObject("data").getJSONArray("items")
         return items.objects().filter { it.str("goto") == "av" && !it.has("ad_info") }.mapNotNull {
             val args = it.optJSONObject("args")
