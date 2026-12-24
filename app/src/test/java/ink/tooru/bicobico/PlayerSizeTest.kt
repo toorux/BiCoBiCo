@@ -18,6 +18,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerSizeTest {
+    @Test fun playerRestoresOriginalTaskOnceWithoutChangingCaption() {
+        var calls = 0
+        val home = HomeWindow({ error("Unexpected decor hide") }, { error("Unexpected decor restore") },
+            hideTask = { id ->
+                assertEquals(42, id)
+                calls++
+                { calls++; true }
+            })
+        home.hide(42)
+        home.hide(42)
+        assertTrue(home.restore())
+        assertFalse(home.restore())
+        assertEquals(2, calls)
+    }
+
     @Test fun sideMenusStayInsideBothPanelEdgesAtAnyScale() {
         for (scale in 1..4) for (x in listOf(0,24,180,336,360)) for (width in listOf(52,174,240,318,356)) {
             val left = panelPopupLeft(x*scale,360*scale,width*scale,16*scale)
