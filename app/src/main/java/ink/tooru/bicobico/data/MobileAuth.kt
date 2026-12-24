@@ -16,7 +16,6 @@ internal interface MobileProvider {
 
 internal class MobileClient(
     val appKey: String, val mobiApp: String, val localId: String,
-    val dm: Boolean, val feed: Boolean,
     val sign: suspend (canonicalQuery: String) -> String,
     val renew: (suspend (MobileToken) -> MobileToken)? = null,
     val revoke: (suspend (MobileToken) -> Unit)? = null
@@ -199,8 +198,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         }
     }
 
-    suspend fun feed(index: Int, token: MobileToken?, build: Int, check: () -> Unit = {}): List<Clip> {
-        require(config.feed && (token == null || token.audience == config.audience && token.expiresAt > now()))
+    suspend fun feed(index: Int, token: MobileToken, build: Int, check: () -> Unit = {}): List<Clip> {
+        require(token.audience == config.audience && token.expiresAt > now())
         val fields = buildMap {
             put("idx",index.toString())
             put("mobi_app",config.mobiApp)
@@ -208,7 +207,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             put("platform","android")
             put("https_url_req","1")
             put("pull",(index == 0).toString())
-            if (token != null) put("access_key",token.access)
+            put("access_key",token.access)
         }
         val items = exchange("https://app.bilibili.com/x/v2/feed/index",fields,false,check)
             .getJSONObject("data").getJSONArray("items")

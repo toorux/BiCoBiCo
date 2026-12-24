@@ -23,7 +23,7 @@ class MobileLeaseTest {
     private fun token(until: Long = now+1, mid: Long = 11, audience: String = "local/test") =
         MobileToken(mid,audience,"fixture-$until","fixture-next-$until",until)
     private fun client(renew: (suspend (MobileToken) -> MobileToken)? = null) =
-        MobileClient("local","test","local",true,true,{ "b".repeat(32) },renew)
+        MobileClient("local","test","local",{ "b".repeat(32) },renew)
 
     @Test fun concurrentRefreshRotatesOnceAndIgnoresOldRejection() = runBlocking {
         val old = token()

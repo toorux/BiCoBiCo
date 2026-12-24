@@ -204,6 +204,25 @@ internal class Account(
         MobileApi(it,http,now)
     }
     val supportsMobile get() = mobile != null
+    var mobileFeed by mutableStateOf(supportsMobile && preferences.getBoolean("mobileFeed",false))
+        private set
+    var mobileDm by mutableStateOf(supportsMobile && preferences.getBoolean("mobileDm",false))
+        private set
+    fun enableMobileFeed(enabled: Boolean) {
+        if (!supportsMobile) return
+        mobileFeed = enabled
+        preferences.edit().putBoolean("mobileFeed",enabled).apply()
+    }
+    fun enableMobileDm(enabled: Boolean) {
+        val app = mobile?.config?.mobiApp ?: return
+        synchronized(vault) {
+            mobileDm = enabled
+            sessions.values.forEach { session ->
+                session.dmApp = app.takeIf { enabled && session.lease != null }
+            }
+        }
+        preferences.edit().putBoolean("mobileDm",enabled).apply()
+    }
     fun matches(token: MobileToken) = token.audience == mobile?.config?.audience
     private val base: WebRequests = WebRequests(http,null,expired = {
         withContext(Dispatchers.IO) { expire(it) }
@@ -442,7 +461,7 @@ internal class Account(
                             }
                         }
                     }
-                    if (mobile.config.dm) dmApp = mobile.config.mobiApp
+                    if (mobileDm) dmApp = mobile.config.mobiApp
                 }
             }
         }
@@ -499,7 +518,7 @@ internal class Account(
     suspend fun homeCards(index: Int, more: Boolean): List<Clip> {
         val owner = homeWeb
         val lease = owner.lease
-        if (mobile != null && mobile.config.feed && lease != null) {
+        if (mobile != null && mobileFeed && lease != null) {
             val token = lease.acquire()
             owner.checkSession()
             try {

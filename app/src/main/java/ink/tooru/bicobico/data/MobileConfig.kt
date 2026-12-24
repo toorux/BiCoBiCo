@@ -23,11 +23,10 @@ internal class AssetMobileProvider(private val open: (String) -> InputStream) : 
         val secret = field("APP_SECRET") ?: return@lazy null
         val app = field("MOBI_APP")?.takeUnless { '/' in it } ?: return@lazy null
         val localId = field("LOCAL_ID") ?: return@lazy null
-        MobileClient(key,app,localId,dm = field("ENABLE_DM") == "true",
-            feed = field("ENABLE_FEED") == "true",sign = { query ->
-                val digest = MessageDigest.getInstance("MD5")
-                digest.update(query.encodeToByteArray())
-                digest.digest(secret.encodeToByteArray()).joinToString("") { "%02x".format(it) }
-            })
+        MobileClient(key,app,localId,sign = { query ->
+            val digest = MessageDigest.getInstance("MD5")
+            digest.update(query.encodeToByteArray())
+            digest.digest(secret.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+        })
     }
 }

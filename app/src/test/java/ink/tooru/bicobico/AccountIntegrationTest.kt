@@ -18,8 +18,20 @@ import javax.crypto.spec.SecretKeySpec
 class AccountIntegrationTest {
     private var clock = 1700000000000L
     private val device = DeviceInfo(23,"1.3.2","test","headset","15") { 1 }
+    private val flags = mutableMapOf<String,Boolean>()
+    private val editor = Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences.Editor::class.java)) {
+        self,method,args -> when (method.name) {
+            "putBoolean" -> { flags[args!![0] as String] = args[1] as Boolean; self }
+            "apply" -> null
+            else -> error(method.name)
+        }
+    }
     private val prefs = Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences::class.java)) {
-        _,method,args -> if (method.name == "getBoolean") args!![1] else error(method.name)
+        _,method,args -> when (method.name) {
+            "getBoolean" -> flags[args!![0] as String] ?: args[1]
+            "edit" -> editor
+            else -> error(method.name)
+        }
     } as SharedPreferences
     private val key = SecretKeySpec(ByteArray(16) { it.toByte() },"AES")
     private var disk: ByteArray? = null
@@ -79,7 +91,7 @@ class AccountIntegrationTest {
         assertEquals("mobile-auth.properties",path)
         contents?.byteInputStream() ?: throw IOException()
     }
-    private val authorized = provider(credentials + identity + "ENABLE_DM=true\nENABLE_FEED=true")
+    private val authorized = provider(credentials + identity)
     private val config = requireNotNull(authorized.mobileClient)
     private fun account(client: MobileClient? = config) =
         Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
@@ -106,7 +118,8 @@ class AccountIntegrationTest {
         val qr = requireNotNull(provider(credentials + identity).mobileClient)
         val a = account(qr)
         a.loginDual()
-        assertFalse(qr.feed)
+        assertFalse(a.mobileFeed)
+        assertFalse(a.mobileDm)
         assertEquals("BVweb",a.recommendations(0,false).single().bvid)
         assertTrue(requests.last().header("Cookie")!!.contains("test11"))
         assertNull(requests.last().url.queryParameter("access_key"))
@@ -115,8 +128,39 @@ class AccountIntegrationTest {
         assertFalse(a.canRevoke(11))
     }
 
+    @Test fun mobileSettingsPersistIndependentlyWithoutReplacingSessions() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val owner = a.videoWeb
+        a.enableMobileDm(true)
+        assertSame(owner,a.videoWeb)
+        assertEquals("test-app",owner.dmApp)
+        assertEquals("BVweb",a.recommendations(0,false).single().bvid)
+        val restored = account()
+        restored.restore()
+        assertTrue(restored.mobileDm)
+        assertFalse(restored.mobileFeed)
+        assertEquals("test-app",restored.videoWeb.dmApp)
+        restored.enableMobileFeed(true)
+        restored.enableMobileDm(false)
+        assertNull(restored.videoWeb.dmApp)
+        assertEquals("BVtest",restored.recommendations(0,false).single().bvid)
+        val again = account()
+        again.restore()
+        assertFalse(again.mobileDm)
+        assertTrue(again.mobileFeed)
+        again.enableMobileFeed(false)
+        assertEquals("BVweb",again.recommendations(0,false).single().bvid)
+        assertFalse(account().mobileFeed)
+        val web = account(null)
+        web.enableMobileDm(true)
+        web.enableMobileFeed(true)
+        assertFalse(web.mobileDm || web.mobileFeed)
+    }
+
     @Test fun feedUsesAssignedAccountAndAnonymousNeverBorrowsToken() = runBlocking {
         val a = account()
+        a.enableMobileFeed(true)
         a.loginDual()
         mid = 22
         a.loginDual()
@@ -133,6 +177,7 @@ class AccountIntegrationTest {
 
     @Test fun qrThroughNavAndEncryptedRestart() = runBlocking {
         val a = account()
+        a.enableMobileFeed(true)
         assertTrue(a.supportsMobile)
         assertSame(config,authorized.mobileClient)
         val scan = a.begin(true)
@@ -334,6 +379,7 @@ class AccountIntegrationTest {
         suspend fun fetch() = a.videoWeb.loadSegment(clip,5,false,grpc) { Headers.Builder().add("grpc-status",status).build() }
         val guest = fetch()
         a.loginDual()
+        a.enableMobileDm(true)
         val authorized = fetch()
         val web = a.videoWeb.loadSegment(clip,5,true,service)
         val values = listOf(guest,authorized,web)
@@ -352,9 +398,14 @@ class AccountIntegrationTest {
         assertNull(seen[2].header("authorization"))
         assertEquals("300",seen[2].url.queryParameter("oid"))
         assertEquals("5",seen[2].url.queryParameter("segment_index"))
+        a.enableMobileDm(false)
+        assertEquals(0,fetch().raw)
+        assertNull(seen.last().header("authorization"))
+        assertNotNull(a.videoWeb.lease)
+        a.enableMobileDm(true)
         status = "16"
         assertTrue(runCatching { fetch() }.exceptionOrNull() is ServiceError)
-        assertEquals(4,seen.size)
+        assertEquals(5,seen.size)
         assertNull(a.videoWeb.lease)
         assertNotNull(a.web.auth)
         assertNull(Accounts.decode(store.load()!!).users[11]!!.mobile)
@@ -379,7 +430,7 @@ class AccountIntegrationTest {
 
     @Test fun matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate() = runBlocking {
         var revoked = false
-        val provider = MobileClient("local","test-app","test-id",true,true,config.sign,
+        val provider = MobileClient("local","test-app","test-id",config.sign,
             renew = { MobileToken(it.mid,it.audience,"renewed","next",clock+1000000) },
             revoke = { revoked = it.access == "renewed" })
         val a = account(provider)
@@ -399,7 +450,7 @@ class AccountIntegrationTest {
     @Test fun switchStopsStaleHeartbeatAndRefreshResult() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
-        val provider = MobileClient("local","test-app","test-id",true,true,config.sign,renew = {
+        val provider = MobileClient("local","test-app","test-id",config.sign,renew = {
             started.complete(Unit)
             resume.await()
             MobileToken(it.mid,it.audience,"late","next",clock+1000000)
@@ -434,7 +485,7 @@ class AccountIntegrationTest {
         assertEquals(ScanStatus.Done,a.poll(a.begin()))
         assertNotSame(old,a.web)
         assertEquals(11L,a.videoWeb.lease!!.acquire().mid)
-        val other = account(MobileClient("other","test-app","local",true,true,config.sign))
+        val other = account(MobileClient("other","test-app","local",config.sign))
         other.restore()
         assertNull(other.videoWeb.lease)
         assertNotNull(other.videoWeb.auth)

@@ -151,10 +151,12 @@ internal suspend fun WebRequests.segment(clip: Clip, part: Long, web: Boolean): 
 internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolean, client: OkHttpClient,
                                              readTrailers: (Response) -> Headers = Response::trailers): Segment {
     checkSession()
-    val token = if (web || dmApp == null) null else lease?.acquire()
+    val app = if (web) null else dmApp
+    val token = if (app == null) null else lease?.acquire()?.takeIf { app == dmApp }
     checkSession()
     val sent = auth
-    val request = if (web) segmentRequest(clip,part) else mobileRequest(clip.cid,part,deviceInfo,dmApp,token)
+    val request = if (web) segmentRequest(clip,part) else
+        mobileRequest(clip.cid,part,deviceInfo,app.takeIf { token != null },token)
     dmLimits.check(request.url)
     var received: Response? = null
     return try {

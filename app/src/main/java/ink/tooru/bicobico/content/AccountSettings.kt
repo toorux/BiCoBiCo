@@ -47,6 +47,16 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
     }
     (notice ?: account.problem)?.let { Text(it,color = secondary,fontSize = 15.sp) }
     if (busy) Text("正在处理…",color = secondary,fontSize = 15.sp)
+    Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp,10.dp)) {
+        Setting("移动端推荐",account.mobileFeed,available = account.supportsMobile,
+            hint = "使用推荐账号的移动授权获取首页推荐，无授权时使用网页推荐。",
+            change = account::enableMobileFeed)
+        Spacer(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(primary.copy(.07f)))
+        Setting("移动端弹幕身份",account.mobileDm,available = account.supportsMobile,
+            hint = "读取移动端弹幕时使用视频账号的移动授权，关闭后以游客身份读取。",
+            change = account::enableMobileDm)
+        if (!account.supportsMobile) SettingHint("此版本未配置移动客户端，两项功能暂不可用。")
+    }
     if (accounts.users.isEmpty()) return
     Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
