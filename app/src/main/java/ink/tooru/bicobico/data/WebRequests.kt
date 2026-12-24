@@ -113,6 +113,25 @@ internal class WebRequests(
     private val expired: suspend (WebRequests) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    private val calls = ApiCalls()
+    internal val dmLimits = EndpointLimits()
+
+    internal suspend fun segmentRequest(clip: Clip, part: Long): Request {
+        require(clip.cid > 0 && part > 0)
+        val client = clientCookies()
+        val query = signedQuery(buildMap {
+            put("type","1")
+            put("oid",clip.cid.toString())
+            put("segment_index",part.toString())
+            if (clip.aid > 0) put("pid",clip.aid.toString())
+        })
+        val cookies = listOfNotNull(auth,client.takeIf { it.isNotBlank() })
+        val page = clip.bvid.takeIf { it.matches(Regex("BV[a-zA-Z0-9]+")) }?.let { "video/$it" }.orEmpty()
+        return Request.Builder().url("https://api.bilibili.com/x/v2/dm/web/seg.so?$query")
+            .header("User-Agent",Bili.WEB_UA).header("Referer","https://www.bilibili.com/$page")
+            .header("Origin","https://www.bilibili.com").header("Accept","application/octet-stream, */*")
+            .apply { if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; ")) }.build()
+    }
     private val writeHttp = http.newBuilder().retryOnConnectionFailure(false)
         .followRedirects(false).followSslRedirects(false).build()
     private val contextHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
@@ -169,11 +188,14 @@ internal class WebRequests(
                 .apply { if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; ")) }.build()
             checkSession()
             try {
-                (when {
+                calls.execute(when {
                     body != null -> writeHttp
                     stage == RequestStage.CONTEXT || stage == RequestStage.PLAYER -> contextHttp
                     else -> http
-                }).newCall(request).execute().use { response ->
+                },request,retry = stage != RequestStage.CHAT && stage != RequestStage.LIVE,fields = body) {
+                    checkSession()
+                    checkWait(stage)
+                }.use { response ->
                     checkSession()
                     val status = response.code
                     val root = if (response.isSuccessful) try {
@@ -195,6 +217,7 @@ internal class WebRequests(
                     val verification = (code == 0 || code == -101) && data?.str("v_voucher")?.isNotBlank() == true
                     stage.record(status,if (invalid || guestNav) 0 else code ?: 0,
                         invalid || code == 0 && data == null || invalidImages || verification)
+                    if (invalid && body != null) throw ServiceError("操作结果未知，请先确认状态再重试")
                     if (invalid) throw ServiceError("${stage.label}响应异常")
                     val failure = if (verification) -352 else code ?: status
                     val time = now()
@@ -207,8 +230,13 @@ internal class WebRequests(
                             checkSession()
                             if ((waits[stage]?.until ?: 0) < wait.until) waits[stage] = wait
                         }
+                        if (body != null && status >= 500)
+                            throw ServiceError("操作结果未知，请先确认状态，稍后再试",status)
                         throw wait.error(stage,time)
                     }
+                    if ((stage == RequestStage.CHAT || stage == RequestStage.LIVE) &&
+                        status in setOf(502,503,504) && retryAfter == null) throw IOException()
+                    if (body != null && status >= 500) throw ServiceError("操作结果未知，请先确认状态再重试",status)
                     if (!response.isSuccessful) throw ServiceError("${stage.label}失败 · HTTP $status",status)
                     if (code == -101 && !guestNav) throw SignedOut()
                     if (code != 0 && !guestNav) {

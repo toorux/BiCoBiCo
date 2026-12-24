@@ -107,6 +107,10 @@ internal fun profile(data: JSONObject): Profile {
 internal class Account(context: Context) {
     val dynamicPages = DynamicPages()
     private val preferences = context.applicationContext.getSharedPreferences("presentation",0)
+    val livePreference get() = preferences.getString("livePreference",null)
+    fun rememberLine(line: LiveLine) {
+        preferences.edit().putString("livePreference",line.preference).apply()
+    }
     var autoHideHome by mutableStateOf(preferences.getBoolean("autoHideHome",true))
         private set
     fun updateAutoHideHome(enabled: Boolean) {
@@ -209,6 +213,7 @@ internal class Account(context: Context) {
         }
     }
 
+    private val calls = ApiCalls()
     private val cooldowns = EndpointLimits()
 
     private suspend fun execute(url: String, auth: String?, fields: Map<String,String>?, clientCookies: String,
@@ -244,7 +249,13 @@ internal class Account(context: Context) {
                 }.build()
             val resume = "/season/user/status?" in url
             cooldowns.check(request.url)
-            (if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http).newCall(request).execute().use { response ->
+            val session = web
+            val client = if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http
+            calls.execute(client,request,session,retry = LIVE_INDEX !in url,fields = fields) {
+                session.checkSession()
+                if (auth != null && auth != cookie) throw CancellationException()
+                cooldowns.check(request.url)
+            }.use { response ->
                 val feed = url.startsWith("$API/x/polymer/web-dynamic/") && "/feed/" in url
                 val profileSource = when {
                     feed && request.url.encodedPath.endsWith("/space") -> "space"
@@ -265,12 +276,23 @@ internal class Account(context: Context) {
                 if (!response.isSuccessful) {
                     trace(null,null)
                     cooldowns.record(request.url,response.code,after,feed)
+                    if (request.url.encodedPath == LIVE_INDEX && response.code in setOf(502,503,504) && after == null)
+                        throw IOException()
+                    if (request.method == "POST" && response.code >= 500)
+                        throw ServiceError("操作结果未知，请先确认状态再重试",response.code)
                     throw ServiceError("请求失败 · HTTP ${response.code}",response.code)
                 }
-                val root = JSONObject(response.body?.string() ?: throw IOException())
+                val root = try { JSONObject(response.body?.string() ?: throw IOException()) }
+                catch (e: org.json.JSONException) {
+                    if (request.method == "POST") throw ServiceError("操作结果未知，请先确认状态再重试")
+                    throw e
+                }
+                if (request.method == "POST" && root.optInt("code",Int.MIN_VALUE) == Int.MIN_VALUE)
+                    throw ServiceError("操作结果未知，请先确认状态再重试")
                 val code = root.optInt("code",-1)
                 trace(code,root.optJSONObject("data"))
-                cooldowns.record(request.url,code,after,feed)
+                val challenged = root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true
+                cooldowns.record(request.url,if (challenged) -352 else code,after,feed)
                 when (code) {
                     0 -> Unit
                     -101 -> throw SignedOut()

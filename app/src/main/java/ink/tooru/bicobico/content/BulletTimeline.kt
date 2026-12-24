@@ -93,28 +93,46 @@ internal fun BulletTimeline(player: Playback?, archive: BulletArchive, count: Lo
             else if (distance > 0 || list.firstVisibleItemScrollOffset != 0) list.animateScrollToItem(first)
         }
     }
-    LaunchedEffect(archive, count) {
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.index } }
-            .conflate().collect { visible ->
-                if (visible.isEmpty() || bullets.isEmpty()) return@collect
-                val first = visible.first()
-                val last = visible.last()
-                if (first <= 2) bullets.getOrNull(first)?.let { archive.request((bulletSegment(it.ms) - 1L).coerceAtLeast(1L)) }
-                if (last >= bullets.lastIndex - 4) bullets.lastOrNull()?.let { archive.request((bulletSegment(it.ms) + 1L).coerceAtMost(count)) }
+    LaunchedEffect(archive,count) {
+        snapshotFlow {
+            val rows = archive.items
+            val info = list.layoutInfo
+            val visible = info.visibleItemsInfo
+            // Wait for the measured layout that corresponds to these exact rows.
+            if (rows.isNotEmpty() && (visible.isEmpty() || info.totalItemsCount != rows.size ||
+                    visible.any { rows.getOrNull(it.index)?.rowKey != it.key })) null
+            else {
+                val top = visible.firstOrNull()
+                val bottom = visible.lastOrNull()
+                val height = info.viewportEndOffset - info.viewportStartOffset
+                val full = top != null && bottom != null &&
+                    fillsViewport(height,top.offset,bottom.offset + bottom.size,
+                        top.index > 0 || bottom.index < rows.lastIndex)
+                fun part(index: Int?) = index?.let { bulletSegment(rows[it].ms) }
+                archive.next(count,Viewport(full,part(top?.index),part(bottom?.index),
+                    top?.index == 0 && top.offset >= info.viewportStartOffset - height / 3,
+                    bottom?.index == rows.lastIndex && bottom.offset + bottom.size <= info.viewportEndOffset + height / 3))
             }
+        }.collect { archive.page = it ?: 0 }
     }
-    LaunchedEffect(archive, count, archive.items.size, archive.loaded) {
-        if (archive.items.size < 10 && archive.loaded < count) archive.request((archive.current + 1L).coerceAtMost(count))
-    }
-    Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
-        if (archive.failed) RefreshButton("重试加载弹幕",onClick = archive::retryMissing)
-        else Text(timeLabel((player?.position ?: 0L)/1000),color = secondary,fontSize = 15.sp)
+    Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val problem = archive.failure
+        when {
+            problem != null -> {
+                Text(problem,color = secondary,fontSize = 14.sp)
+                if (problem != "UP 主已关闭弹幕") RefreshButton("重试",onClick = archive::retryMissing)
+            }
+            archive.canCheck -> RefreshButton("用 Web 核对此段",onClick = archive::checkEmpty)
+            archive.verifiedEmpty -> Text("已核实当前段为空",color = secondary,fontSize = 14.sp)
+            archive.loaded.toLong() == count && !list.canScrollForward -> Text("已到底",color = secondary,fontSize = 14.sp)
+            else -> Text(timeLabel((player?.position ?: 0L)/1000),color = secondary,fontSize = 15.sp)
+        }
     }
     if (bullets.isEmpty()) {
-        Notice(when {
-            archive.failed -> "弹幕加载失败"
-            !archive.ready -> "正在加载弹幕…"
-            archive.loaded < count -> "当前分段暂无弹幕"
+        Notice(archive.failure ?: when {
+            archive.loaded < count -> "正在加载弹幕…"
+            archive.filtered -> "没有符合显示条件的弹幕"
             else -> "此视频暂无弹幕"
         })
         return
@@ -131,7 +149,7 @@ internal fun BulletTimeline(player: Playback?, archive: BulletArchive, count: Lo
                     .padding(10.dp,11.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(timeLabel(b.ms/1000),color = if (seekable) accent else secondary,fontSize = 14.sp)
-                    EmoteText(b.text,b.emotes,16,22,player = player,textColor = if (active) pink else primary)
+                    EmoteText(b.text,b.emotes,16,22,player = player,textColor = if (active) pink else primary,ink = b.ink)
                 }
             }
         }

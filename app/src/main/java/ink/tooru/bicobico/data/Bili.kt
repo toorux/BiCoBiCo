@@ -16,17 +16,20 @@ object Bili {
     const val UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     // DASH playback uses the desktop web endpoint and matching media request profile.
     const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    val client = OkHttpClient.Builder().addInterceptor(RequestMetrics).callTimeout(16, TimeUnit.SECONDS).build()
+    val client = OkHttpClient.Builder().singleAttempt().addInterceptor(RequestMetrics).callTimeout(16, TimeUnit.SECONDS).build()
 
     private fun request(url: String) = Request.Builder().url(url).header("User-Agent", if (url.startsWith(LIVE)) WEB_UA else UA)
         .header("Referer", if (url.startsWith(LIVE)) "https://live.bilibili.com/" + url.substringAfter("gethistory?roomid=","") else "https://www.bilibili.com/").build()
 
     private val publicLimits = EndpointLimits()
 
-    private fun get(path: String): JSONObject {
+    internal val assets = client.newBuilder().addInterceptor(AssetRetry).build()
+    private val calls = ApiCalls()
+
+    private suspend fun get(path: String): JSONObject {
         val request = request(if (path.startsWith("/")) API + path else path)
         publicLimits.check(request.url)
-        return client.newCall(request).execute().use { response ->
+        return calls.execute(client,request,retry = "/webMain/getList" !in path) { publicLimits.check(request.url) }.use { response ->
             val after = response.header("Retry-After")
             if (!response.isSuccessful) {
                 publicLimits.record(request.url,response.code,after)
@@ -34,14 +37,14 @@ object Bili {
             }
             val json = JSONObject(response.body?.string() ?: throw IOException())
             val code = json.optInt("code",-1)
-            publicLimits.record(request.url,code,after)
+            publicLimits.record(request.url,if (json.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true) -352 else code,after)
             if (code == -101) throw SignedOut()
             if (code != 0) throw ServiceError("请求失败（$code）",code)
             json
         }
     }
 
-    private fun liveRooms() = rooms(get("$LIVE/xlive/web-interface/v1/webMain/getList?platform=web")
+    private suspend fun liveRooms() = rooms(get("$LIVE/xlive/web-interface/v1/webMain/getList?platform=web")
         .getJSONObject("data").optJSONArray("recommend_room_list"))
 
     internal suspend fun schedule() = withContext(Dispatchers.IO) {
@@ -147,11 +150,7 @@ object Bili {
             }
         }
         if (!progressive) {
-            val first = formats(quality) ?: if (reason == QualityReason.NETWORK) {
-                kotlinx.coroutines.delay(350)
-                reason = null
-                formats(quality)
-            } else null
+            val first = formats(quality)
             if (first == null && reason == QualityReason.NETWORK) throw firstNetworkFailure ?: IOException("播放地址请求失败")
             if (first != null && !first.usableFormats())
                 throw ServiceError("当前内容需要会员权限或受版权保护")
@@ -198,19 +197,20 @@ object Bili {
         val urls = streamCandidates(body)
         if (c.episode == 0L && result.length > 0) return result.copy(videoBackup = urls.drop(1))
         val check = client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build()
-        for (url in urls) {
+        for (url in urls.take(4)) {
             val probe = request(url).newBuilder().header("Range", "bytes=0-0")
                 .tag(RequestStage::class.java,RequestStage.VIDEO).build()
             try {
-                check.newCall(probe).execute().use { response ->
-                    if (response.code in setOf(401,403,412,429) || !response.isSuccessful && response.header("Retry-After") != null)
+                val size = check.newCall(probe).consume { response ->
+                    if (response.code in setOf(401,403,412,429,451) || !response.isSuccessful && response.header("Retry-After") != null)
                         throw ServiceError("媒体访问受限 · HTTP ${response.code}",response.code)
                     if (response.isSuccessful) {
                         val length = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                        return result.copy(url = url, videoBackup = if (c.episode == 0L) urls - url else emptyList(), length = if (response.code == 206)
-                            length ?: result.length else 0L)
-                    }
+                        if (response.code == 206) length ?: result.length else 0L
+                    } else null
                 }
+                if (size != null) return result.copy(url = url,
+                    videoBackup = if (c.episode == 0L) urls - url else emptyList(),length = size)
             } catch (_: IOException) { }
         }
         if (c.episode > 0) throw ServiceError("暂时无法连接片源，请换一集或重试")

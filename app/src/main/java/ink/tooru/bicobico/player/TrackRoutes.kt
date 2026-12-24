@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.player
 
+import androidx.media3.datasource.HttpDataSource
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.LinkedBlockingQueue
@@ -7,6 +8,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.EmptyCoroutineContext
+
+internal fun IOException.mediaDenied(): Boolean {
+    val response = this as? HttpDataSource.InvalidResponseCodeException ?: return false
+    return response.responseCode in setOf(401,403,412,429,451) ||
+        response.headerFields.keys.any { it.equals("Retry-After",true) }
+}
 
 // Owned by one stream. Audio and video backup lists need not have matching hosts.
 internal class StreamRoutes {
@@ -61,7 +68,7 @@ internal class TrackRoutes {
                     return winner.second
                 }
                 val error = requireNotNull(reply.exceptionOrNull())
-                if (error !is IOException || (pending == 0 && launched == count)) throw error
+                if (error !is IOException || error.mediaDenied() || (pending == 0 && launched == count)) throw error
                 if (launched < count) launch()
             }
         } catch (e: InterruptedException) {

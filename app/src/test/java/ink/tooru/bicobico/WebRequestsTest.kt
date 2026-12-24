@@ -36,9 +36,25 @@ class WebRequestsTest {
         return WebRequests(http,login,expired = expired) { time }
     }
 
+    @Test fun segmentUsesSignedWebSessionOnlyAndRejectsStaleOwner() = runBlocking {
+        val owner = session("fake")
+        val clip = Clip("","","","BVexample",cid = 7,aid = 9)
+        val request = owner.segmentRequest(clip,2)
+        assertEquals("api.bilibili.com",request.url.host)
+        assertEquals("/x/v2/dm/web/seg.so",request.url.encodedPath)
+        assertEquals("7",request.url.queryParameter("oid"))
+        assertEquals("2",request.url.queryParameter("segment_index"))
+        assertEquals("9",request.url.queryParameter("pid"))
+        assertNotNull(request.url.queryParameter("w_rid"))
+        assertTrue(request.header("Cookie")!!.startsWith("fake;"))
+        assertNull(request.header("authorization"))
+        owner.invalidate()
+        assertTrue(runCatching { owner.segmentRequest(clip,1) }.exceptionOrNull() is CancellationException)
+    }
+
     @Test fun guestInitializesOnceAndSignsConcurrentRequests() = runBlocking {
         val web = session()
-        List(8) { async { web.read(RequestStage.DETAIL,mapOf("bvid" to "BVtest")) } }.awaitAll()
+        List(8) { part -> async { web.read(RequestStage.DETAIL,mapOf("bvid" to "BVtest","p" to "$part")) } }.awaitAll()
         assertEquals(10,calls.size)
         assertNull(calls.first().header("Cookie"))
         calls.drop(1).forEach {

@@ -75,6 +75,12 @@ internal fun mediaFailure(error: IOException): Long {
     }
 }
 
+private class MediaRetry(attempts: Int) :
+    androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(attempts) {
+    override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if (info.exception.mediaDenied()) androidx.media3.common.C.TIME_UNSET else super.getRetryDelayMsFor(info)
+}
+
 /** Keep retries on the same track and preserve byte offsets on seeks. */
 private class TrackSource(private val factory: HttpDataSource.Factory, private val session: Long,
                           private val track: CdnTrack) : androidx.media3.datasource.BaseDataSource(true) {
@@ -312,6 +318,8 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     var recovering by mutableStateOf(false)
         private set
     var ended by mutableStateOf(false)
+    var changeLiveFormat = false
+        private set
     var mediaRestricted = false
         private set
     var rendered by mutableStateOf(false)
@@ -538,7 +546,9 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         if (stream.audio != null) http.setReadTimeoutMs(3500)
         val builder = ExoPlayer.Builder(context)
             .setAudioAttributes(audioMode.audioAttributes, false)
-        if (!live) builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        if (live) builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15000,30000,900,2000).build())
+        else builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(50000,50000,900,2500).build())
         val factory = if (audioMode != AudioMode.OFF) {
             PanelAudio(context,requireNotNull(entity),audioMode) { fail("空间音频不可用") }
@@ -546,7 +556,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         } else androidx.media3.exoplayer.DefaultRenderersFactory(context)
         builder.setRenderersFactory(if (live || format.render) factory else detailRenderers(factory) { renderer })
         val sources = DefaultMediaSourceFactory(http)
-        if (live) sources.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
+        sources.setLoadErrorHandlingPolicy(MediaRetry(if (live) 0 else 1))
         val p = builder.setMediaSourceFactory(sources).build()
         exo = p
         p.addAnalyticsListener(object : AnalyticsListener {
@@ -629,7 +639,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             cdn = lines
             fun track(line: CdnTrack) = ProgressiveMediaSource.Factory {
                 TrackSource(http,metrics.start,line)
-            }.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(2))
+            }.setLoadErrorHandlingPolicy(MediaRetry(if (line.urls.size > 1) 0 else 1))
                 .createMediaSource(MediaItem.fromUri(line.urls.first()))
             val video = track(lines.video)
             p.setMediaSource(lines.audio?.let { MergingMediaSource(true,video,track(it)) } ?: video)
@@ -753,12 +763,12 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         sampleFrames()
         metrics.finish(true,code)
         Diagnostics.record(AppEvent.PLAYER_ERROR)
-        Log.w("BiCoBiCo",message)
+        Log.w("BiCoBiCo","Playback failure stage=$stage code=$code")
         errorCode = code
         val denied = http as? HttpDataSource.InvalidResponseCodeException
-        val status = denied?.responseCode
-        mediaRestricted = status in setOf(401,403,412,429) ||
-            denied?.headerFields?.keys?.any { it.equals("Retry-After",true) } == true
+        val status = denied?.responseCode ?: source?.denied
+        mediaRestricted = denied?.mediaDenied() == true || source?.denied != null
+        changeLiveFormat = live && (stage in setOf("decoderInit","decode","parse") || !rendered && stage == "timeout")
         error = if (live) {
             when {
                 status != null -> {
@@ -894,7 +904,7 @@ internal fun VideoPanel(session: Playback, stream: Stream, start: Long, fit: Pic
     }
     LaunchedEffect(session,session.playing,session.rendered) {
         if (session.live && session.playing && !session.rendered) {
-            delay(12000)
+            delay(if (stream.liveLines.size > 1) 7500 else 12000)
             if (!session.rendered && session.playing) session.fail("首帧超时",PlaybackException.ERROR_CODE_TIMEOUT)
         }
     }

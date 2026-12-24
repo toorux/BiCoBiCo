@@ -24,6 +24,8 @@ internal class RangeSource(private val url: String, private val length: Long) :
     private val blockSize = 1024 * 1024
     private var offset = -1L
     private var block = ByteArray(0)
+    @Volatile var denied: Int? = null
+        private set
     @Volatile private var closed = false
     @Volatile private var pending: Call? = null
 
@@ -49,6 +51,7 @@ internal class RangeSource(private val url: String, private val length: Long) :
     }
 
     private fun readBlock(position: Long, size: Int, data: ByteArray, dest: Int): Int {
+        if (denied != null) throw ErrnoException("read",OsConstants.EACCES)
         if (position >= length || size == 0) return 0
         try {
             if (position < offset || position >= offset + block.size) {
@@ -60,6 +63,8 @@ internal class RangeSource(private val url: String, private val length: Long) :
                 pending = call
                 if (closed) throw IOException()
                 call.execute().use { response ->
+                    if (response.code in setOf(401,403,412,429,451) || response.header("Retry-After") != null)
+                        denied = response.code
                     val range = response.header("Content-Range").orEmpty()
                     if (response.code != 206 || !range.startsWith("bytes $start-")) throw IOException()
                     block = response.body!!.source().readByteArray(end-start+1)

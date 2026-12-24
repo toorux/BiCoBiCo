@@ -118,7 +118,7 @@ internal fun communityMarks(groups: JSONArray, bvid: String, cid: Long): List<Vi
 internal object CommunityLookup {
     private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
     private val client by lazy {
-        OkHttpClient.Builder().followRedirects(false).callTimeout(5,TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().singleAttempt().followRedirects(false).callTimeout(5,TimeUnit.SECONDS).build()
     }
 
     fun request(bvid: String, endpoint: HttpUrl = CommunitySource.default.endpoint): Request {
@@ -141,7 +141,12 @@ internal object CommunityLookup {
         return emptyList()
     }
 
+    private val reads = Flights<Triple<String,Long,HttpUrl>,List<VideoMark>?>()
+
     suspend fun query(clip: Clip, endpoint: HttpUrl): List<VideoMark>? =
+        reads.run(Triple(clip.bvid,clip.cid,endpoint)) { lookup(clip,endpoint) }
+
+    private suspend fun lookup(clip: Clip, endpoint: HttpUrl): List<VideoMark>? =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request(clip.bvid,endpoint))
             continuation.invokeOnCancellation { call.cancel() }
@@ -152,7 +157,8 @@ internal object CommunityLookup {
                     val result = try {
                         response.use {
                             val body = it.body
-                            if (!it.isSuccessful || body == null || body.source().request(MAX_RESPONSE_BYTES + 1)) null
+                            if (it.code in setOf(401,403,412,429,451) || it.header("Retry-After") != null) emptyList()
+                            else if (!it.isSuccessful || body == null || body.source().request(MAX_RESPONSE_BYTES + 1)) null
                             else communityMarks(JSONArray(body.string()),clip.bvid,clip.cid)
                         }
                     } catch (_: Exception) { null }

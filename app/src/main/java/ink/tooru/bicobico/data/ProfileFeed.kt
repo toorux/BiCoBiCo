@@ -87,7 +87,11 @@ private suspend fun attemptProfile(action: suspend () -> Page): Result<Page> = t
 } catch (e: CancellationException) { throw e }
 catch (e: SignedOut) { throw e }
 catch (e: FeedLimited) {
-    if (e.serverDelay || e.code == 429) throw e
+    // The first-page coordinator may serve cached rows during cooldown. Never
+    // issue another request to a different API after a refusal.
+    throw e
+} catch (e: ServiceError) {
+    if (e.status != 0) throw e
     Result.failure(e)
 } catch (e: Exception) { Result.failure(e) }
 
@@ -107,7 +111,11 @@ internal suspend fun loadProfilePage(
             else -> throw ServiceError("请刷新动态列表")
         }
     }
-    val result = attemptProfile { space("") }
+    val result = try { attemptProfile { space("") } }
+    catch (e: FeedLimited) {
+        if (previous?.notice == null || previous.entries.isEmpty()) throw e
+        throw FeedLimited(e.waitMs,e.code,previous,serverDelay = e.serverDelay)
+    }
     val posts = result.getOrNull()
     if (posts != null && (posts.entries.isNotEmpty() || posts.next != null)) return posts.fromSource("space")
     val failure = result.exceptionOrNull()
@@ -128,8 +136,6 @@ internal suspend fun loadProfilePage(
         }
         videos.fromSource("uploads",if (failure == null) null else uploadHint)
     }
-    if (failure is FeedLimited)
-        throw FeedLimited(failure.waitMs,failure.code,fallback,serverDelay = failure.serverDelay)
     return fallback
 }
 

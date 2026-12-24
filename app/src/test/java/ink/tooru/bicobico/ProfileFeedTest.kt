@@ -119,12 +119,14 @@ class ProfileFeedTest {
         var time = 50L
         val pages = DynamicPages { time }
         val first = pages.load(target,null,false) {
-            loadProfilePage(null,true,null,{ throw FeedLimited(10000) },{ real },{ error("uploads") })
+            loadProfilePage(null,true,null,{ throw java.io.IOException() },{ real },{ error("uploads") })
         }
         assertNotNull(first.notice)
         assertEquals("author:first:offset",first.next)
         time += 2200
-        assertSame(first,pages.load(target,null,true) { error("cooldown") })
+        assertSame(first,pages.load(target,null,true) {
+            loadProfilePage(null,true,first,{ throw FeedLimited(10000) },{ error("following") },{ error("uploads") })
+        })
         val next = pages.load(target,first.next,false) {
             loadProfilePage(first.next,true,first,{ error("space") },
                 { assertEquals("first:offset",it); real.copy(next=null) },{ error("uploads") })
@@ -146,7 +148,7 @@ class ProfileFeedTest {
             { throw cause },{ error("following") },{ error("uploads") }) }.exceptionOrNull()
         assertSame(cause,failure)
         val fallback = pages.load(target,null,false) {
-            loadProfilePage(null,false,null,{ throw cause },{ error("guest") },{ uploads })
+            loadProfilePage(null,false,null,{ throw java.io.IOException() },{ error("guest") },{ uploads })
         }
         assertEquals("uploads:2",fallback.next)
         assertNotNull(fallback.notice)
@@ -154,7 +156,8 @@ class ProfileFeedTest {
     }
 
     @Test fun respectServerWaitAuthenticationAndCancellationBeforeAnyFallback() = runBlocking {
-        for (e in listOf(FeedLimited(30000,429),FeedLimited(9000,412,serverDelay=true),SignedOut(),CancellationException())) {
+        for (e in listOf(FeedLimited(10000,412),FeedLimited(30000,-352),ServiceError("拒绝",403),
+            FeedLimited(30000,429),FeedLimited(9000,412,serverDelay=true),SignedOut(),CancellationException())) {
             val error = runCatching {
                 loadProfilePage(null,true,null,{ throw e },{ error("following") },{ error("uploads") })
             }.exceptionOrNull()

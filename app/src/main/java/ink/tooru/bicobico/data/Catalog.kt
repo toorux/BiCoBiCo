@@ -69,7 +69,7 @@ data class Comment(
     val mentions: Map<String,Long> = emptyMap(), val liked: Boolean = false,
     val chatKey: String = "", val arrival: Long = 0, val chatSequence: Long = 0,
     val pinned: Boolean = false, val pictures: List<Picture> = emptyList(),
-    val linkTitles: Map<String,String> = emptyMap()
+    val linkTitles: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk()
 )
 
 data class CommentPage(val items: List<Comment>, val total: Int?, val more: Boolean, val offset: String? = null)
@@ -191,7 +191,7 @@ internal fun danmakuFields(clip: Clip, message: String, progress: Long, now: Lon
 }
 
 data class Bullet(val ms: Long, val text: String, val rowKey: Long = 0L,
-                  val emotes: Map<String,String> = emptyMap())
+                  val emotes: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk())
 data class Detail(val clip: Clip, val parts: List<Clip> = emptyList(), val info: VideoInfo = VideoInfo(),
     val playlist: CreatorPlaylist? = null, val episodeMarks: Map<Long,List<VideoMark>> = emptyMap())
 data class Stream(val url: String, val quality: Int, val options: List<Int>, val length: Long,

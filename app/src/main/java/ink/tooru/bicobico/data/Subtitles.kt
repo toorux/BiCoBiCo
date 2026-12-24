@@ -73,10 +73,12 @@ internal class SubtitleTimeline(private val cues: List<SubtitleCue>) {
     }
 }
 
+private val subtitleCalls = ApiCalls()
+
 internal suspend fun SubtitleTrack.download() = withContext(Dispatchers.IO) {
     val request = Request.Builder().url(url).header("User-Agent",Bili.WEB_UA)
         .header("Referer","https://www.bilibili.com/").build()
-    Bili.client.newCall(request).execute().use { response ->
+    subtitleCalls.execute(Bili.client,request).use { response ->
         check(response.isSuccessful)
         val cues = subtitleCues(JSONObject(checkNotNull(response.body).string()))
         check(cues.isNotEmpty())

@@ -10,6 +10,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import ink.tooru.bicobico.data.Bili
 import kotlinx.coroutines.*
+import ink.tooru.bicobico.data.consume
 import okhttp3.Request
 import java.io.File
 
@@ -87,7 +88,7 @@ internal fun PhotoExport.original(context: Context, url: String, number: Int, sh
 internal suspend fun fetchPhoto(url: String,temp: File) = coroutineScope {
     val request = Request.Builder().url(url).header("Referer", "https://www.bilibili.com/")
         .header("User-Agent", Bili.UA).build()
-    Bili.client.newCall(request).execute().use { response ->
+    Bili.assets.newCall(request).consume { response ->
         check(response.isSuccessful)
         val input = requireNotNull(response.body).byteStream()
         temp.outputStream().use { output ->

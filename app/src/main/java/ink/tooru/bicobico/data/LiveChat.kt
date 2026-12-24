@@ -19,7 +19,7 @@ import org.json.JSONObject
 
 internal const val LIVE_CHAT_INFO = "/xlive/web-room/v1/index/getDanmuInfo"
 private const val MAX_PACKET = 2 * 1024 * 1024
-private val socketClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+private val socketClient = OkHttpClient.Builder().singleAttempt().followRedirects(false).followSslRedirects(false)
     .build()
 
 internal fun historicalChat(row: JSONObject): Comment? {
@@ -30,6 +30,7 @@ internal fun historicalChat(row: JSONObject): Comment? {
     val mid = user?.optLong("uid") ?: row.optLong("uid")
     val key = row.str("id_str").ifBlank { "${row.str("timeline")}:$mid:$name:$text" }
     return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = key,
+        ink = bulletInk(row.opt("color"),row.opt("colorful")),
         emotes = liveEmotes(text,row.optJSONObject("emoticon"),row) + messageEmotes(row))
 }
 
@@ -56,7 +57,10 @@ internal fun liveMessage(json: JSONObject): Comment? {
     val extra = details?.str("extra")?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
     val id = extra?.str("id_str").orEmpty().ifBlank { "${meta?.optLong(4)}:$mid:$name:$text" }
     val emotes = liveEmotes(text,meta?.optJSONObject(13),extra)
-    return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = id,emotes = emotes)
+    return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = id,emotes = emotes,
+        ink = bulletInk(extra?.opt("color"),extra?.opt("colorful")).let {
+            it.copy(rgb = it.rgb ?: bulletInk(meta?.opt(3),null).rgb)
+        })
 }
 
 internal fun mergeChat(old: List<Comment>, incoming: List<Comment>, now: Long): List<Comment> {
@@ -111,7 +115,7 @@ internal fun readChatPackets(bytes: ByteArray, nested: Boolean = false, emit: (I
 }
 
 internal fun chatRetry(attempt: Int, failure: Throwable): Long? =
-    if (failure is IOException && attempt in 0..2) 3000L shl attempt else null
+    if (failure is IOException && failure.transient() && attempt in 0..2) 3000L shl attempt else null
 
 internal data class ChatEvent(val messages: List<Comment> = emptyList())
 
@@ -158,10 +162,13 @@ internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
         }
         override fun onFailure(webSocket: WebSocket,t: Throwable,response: Response?) {
             val status = response?.code
-            close(if (status != null && status >= 400) ServiceError("直播弹幕连接失败 · HTTP $status",status) else IOException())
+            val refused = status != null &&
+                (status !in setOf(502,503,504) || response.header("Retry-After") != null)
+            close(if (refused) ServiceError("直播弹幕连接失败 · HTTP $status",requireNotNull(status))
+                else t as? IOException ?: IOException())
         }
         override fun onClosing(webSocket: WebSocket,code: Int,reason: String) {
-            close(IOException())
+            close(if (code == 1008 || code in 4000..4999) ServiceError("直播弹幕连接被拒绝") else IOException())
         }
     })
     val heartbeat = launch {

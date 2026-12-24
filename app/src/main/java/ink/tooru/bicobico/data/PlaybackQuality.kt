@@ -57,7 +57,7 @@ private val decoders by lazy {
 }
 
 internal fun liveDecoder(codec: String): Boolean = try {
-    val mime = if (codec == "hevc") "video/hevc" else "video/avc"
+    val mime = when (codec) { "hevc" -> "video/hevc"; "av1" -> "video/av01"; else -> "video/avc" }
     decoders.any { decoder -> decoder.supportedTypes.any { it.equals(mime,true) } }
 } catch (_: RuntimeException) { codec == "avc" }
 

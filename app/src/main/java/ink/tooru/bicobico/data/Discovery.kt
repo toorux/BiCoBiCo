@@ -55,6 +55,8 @@ internal fun liveQualityLabel(q: Int) = when(q) {
 
 internal fun checkRoom(data: JSONObject) {
     fun flag(key: String) = data.optBoolean(key) || data.optInt(key) == 1
+    if (flag("is_drm") || flag("area_limit") || flag("need_login") || flag("need_pay"))
+        throw ServiceError("当前直播需要授权或受地区限制")
     if (flag("is_locked") || flag("encrypted") && !flag("pwd_verified"))
         throw ServiceError("直播间已锁定或需要验证")
     when (data.optInt("live_status",-1)) {
@@ -66,33 +68,65 @@ internal fun checkRoom(data: JSONObject) {
 }
 
 data class LiveLine(val url: String, val format: String, val codec: String) {
+    val protocol get() = if (format == "flv") "http_stream" else "http_hls"
+    val preference get() = "$protocol/$format/$codec"
     val label get() = "${format.uppercase()} · ${codec.uppercase()}"
 }
 
 internal fun Stream.liveLine(index: Int): Stream {
     val line = liveLines[index]
-    return copy(url = line.url,liveIndex = index,codecId = if (line.codec == "hevc") 12 else 7,
+    return copy(url = line.url,liveIndex = index,codecId = when (line.codec) { "hevc" -> 12; "av1" -> 13; else -> 7 },
         videoBackup = liveLines.filterIndexed { i,_ -> i != index }.map { it.url })
 }
 
-internal fun Stream.nextLiveLine(failed: Set<Int>) =
-    liveLines.indices.firstOrNull { it != liveIndex && it !in failed }
+internal fun Stream.nextLiveLine(failed: Set<Int>, changeFormat: Boolean = false): Int? {
+    val current = liveLines.getOrNull(liveIndex) ?: return null
+    return liveLines.indices.filter { it != liveIndex && it !in failed }.minByOrNull {
+        val line = liveLines[it]
+        when {
+            changeFormat && line.format != current.format -> 0
+            changeFormat && line.codec != current.codec -> 1
+            changeFormat -> 2
+            line.preference == current.preference -> 0
+            else -> 1
+        }
+    }
+}
 
 private fun liveAddress(host: String, base: String, extra: String): String? {
-    val origin = host.secureUrl().trimEnd('/')
+    val origin = host.trim().secureUrl().trimEnd('/')
+    if ('\\' in origin || origin.any { it.isWhitespace() }) return null
     val parsed = origin.toHttpUrlOrNull() ?: return null
     if (!parsed.isHttps || parsed.port != 443 || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
         parsed.encodedPath != "/" || parsed.query != null || parsed.fragment != null ||
         listOf(".bilivideo.com",".bilivideo.cn",".bilibili.com",".biliapi.net").none { parsed.host.endsWith(it) })
         return null
-    if (!base.startsWith('/') || base.startsWith("//") || (extra.isNotEmpty() && !extra.startsWith('?') && !extra.startsWith('&'))) return null
+    // The service may split a signed query inside a parameter. Preserve the bytes exactly,
+    // including an extra with no leading separator when the query already started.
+    if (!base.startsWith('/') || base.startsWith("//") || '\\' in base ||
+        ('?' !in base && extra.isNotEmpty() && !extra.startsWith('?'))) return null
+    if (base.any { it.isWhitespace() } || extra.any { it.isWhitespace() }) return null
     val raw = origin + base + extra
     val url = raw.toHttpUrlOrNull() ?: return null
     if (url.host != parsed.host || url.fragment != null) return null
     return raw
 }
 
-internal fun liveStream(data: JSONObject, requested: Int = 0, supports: (String) -> Boolean = { true }): Stream? {
+internal class LiveAudit {
+    var streams = 0
+    var formats = 0
+    var codecs = 0
+    var incompatible = 0
+    var qualities = 0
+    var protected = 0
+    var addresses = 0
+    var accepted = 0
+    override fun toString() = "streams=$streams badFormat=$formats badCodec=$codecs unsupported=$incompatible " +
+        "badQuality=$qualities protected=$protected badAddress=$addresses accepted=$accepted"
+}
+
+internal fun liveStream(data: JSONObject, requested: Int = 0, preference: String? = null,
+                        audit: LiveAudit = LiveAudit(), supports: (String) -> Boolean = { true }): Stream? {
     val play = data.optJSONObject("playurl_info")?.optJSONObject("playurl") ?: return null
     val labels = play.optJSONArray("g_qn_desc").objects().associate { it.optInt("qn") to it.str("desc") }
     val choices = mutableListOf<Pair<Int,LiveLine>>()
@@ -100,21 +134,35 @@ internal fun liveStream(data: JSONObject, requested: Int = 0, supports: (String)
     fun supported(q: Int) = q > 0 && q !in setOf(15000,30000) &&
         !labels[q].orEmpty().contains(Regex("杜比|HDR|全景",RegexOption.IGNORE_CASE))
     for (stream in play.optJSONArray("stream").objects()) {
+        audit.streams++
         for (format in stream.optJSONArray("format").objects()) {
-            val name = format.str("format_name")
-            when (stream.str("protocol_name")) {
-                "http_hls" -> if (name != "ts" && name != "fmp4") continue
-                "http_stream" -> if (name != "flv") continue
-                else -> continue
+            val name = format.str("format_name").trim().lowercase()
+            val compatible = when (stream.str("protocol_name").trim().lowercase()) {
+                "http_hls" -> name == "ts" || name == "fmp4"
+                "http_stream" -> name == "flv"
+                else -> false
             }
+            if (!compatible) { audit.formats++; continue }
             for (codec in format.optJSONArray("codec").objects()) {
-                val type = codec.str("codec_name")
-                // Media3 1.6.1's FLV video reader only accepts AVC.
-                if (type != "avc" && (name == "flv" || type != "hevc") || !supports(type)) continue
+                if (codec.optBoolean("is_drm") || codec.optInt("is_drm") != 0) { audit.protected++; continue }
+                val type = when (codec.str("codec_name").trim().lowercase()) {
+                    "h264","avc1" -> "avc"
+                    "h265","hvc1","hev1" -> "hevc"
+                    "av01" -> "av1"
+                    else -> codec.str("codec_name").trim().lowercase()
+                }
+                // Media3's FLV reader needs AVC. Only fragmented MP4 carries AV1 here.
+                if (type != "avc" && !(type == "hevc" && name != "flv" || type == "av1" && name == "fmp4")) {
+                    audit.codecs++
+                    continue
+                }
+                if (!supports(type)) { audit.incompatible++; continue }
                 val qn = codec.optInt("current_qn")
-                if (!supported(qn) || codec.optBoolean("is_drm")) continue
+                if (!supported(qn)) { audit.qualities++; continue }
                 val lines = codec.optJSONArray("url_info").objects().mapNotNull { info ->
-                    liveAddress(info.str("host"),codec.str("base_url"),info.str("extra"))?.let { LiveLine(it,name,type) }
+                    val url = liveAddress(info.str("host"),codec.str("base_url"),info.str("extra"))
+                    if (url == null) audit.addresses++
+                    url?.let { LiveLine(it,name,type) }
                 }
                 if (lines.isEmpty()) continue
                 lines.forEach { choices.add(qn to it) }
@@ -124,23 +172,51 @@ internal fun liveStream(data: JSONObject, requested: Int = 0, supports: (String)
             }
         }
     }
-    val ranked = choices.sortedWith(compareBy({ it.first != requested },{ it.second.codec != "avc" },
+    val ranked = choices.sortedWith(compareBy({ it.first != requested },{ it.second.preference != preference },
+        { listOf("avc","hevc","av1").indexOf(it.second.codec) },
         { listOf("ts","fmp4","flv").indexOf(it.second.format) }))
     val qn = ranked.firstOrNull()?.first ?: return null
     val lines = ranked.filter { it.first == qn }.map { it.second }.distinctBy { it.url }
+    audit.accepted = lines.size
     return Stream(lines.first().url,qn,options.sortedDescending(),0,liveLines = lines,
         labels = options.associateWith { labels[it].orEmpty().ifBlank { liveQualityLabel(it) } }).liveLine(0)
 }
 
-internal suspend fun Account.livePlayback(room: Long, quality: Int): Stream {
-    val fields = mapOf("room_id" to room.toString(),"protocol" to "0,1","format" to "0,1,2",
-        "codec" to "0,1","qn" to (if (quality in setOf(15000,30000)) 10000 else quality).toString(),"platform" to "web","ptype" to "8","web_location" to "444.8")
-    val data = web.read(RequestStage.LIVE,fields)
-    checkRoom(data)
-    return liveStream(data,quality,::liveDecoder) ?: run {
-        RequestStage.LIVE.record(200,invalid = true)
-        throw ServiceError("直播间没有设备支持的线路，请稍后重试")
+internal fun liveFields(room: Long, quality: Int, compatible: Boolean) = buildMap {
+    put("room_id",room.toString())
+    put("protocol","0,1")
+    put("format","0,1,2")
+    put("codec",if (compatible) "0" else "0,1,2")
+    if (quality > 0 && !compatible) put("qn",if (quality in setOf(15000,30000)) "10000" else quality.toString())
+    put("platform","web")
+    put("ptype","8")
+    put("web_location","444.8")
+    if (!compatible) {
+        put("dolby","5")
+        put("panorama","1")
     }
+}
+
+internal suspend fun Account.livePlayback(room: Long, quality: Int): Stream {
+    val owner = web
+    for (compatible in listOf(false,true)) {
+        val data = try { owner.read(RequestStage.LIVE,liveFields(room,quality,compatible)) }
+        catch (e: java.io.IOException) {
+            if (compatible || !e.transient()) throw e
+            kotlinx.coroutines.delay(350)
+            continue
+        }
+        checkRoom(data)
+        val audit = LiveAudit()
+        val result = liveStream(data,quality,livePreference,audit,::liveDecoder)
+        android.util.Log.i("BiCoBiCo","Live compatible=$compatible $audit")
+        if (result != null) return result
+        RequestStage.LIVE.record(200,invalid = true)
+        if (audit.protected > 0) throw ServiceError("直播内容受保护")
+        if (audit.streams == 0) throw ServiceError("直播间未返回媒体流，请稍后刷新")
+        if (!compatible) kotlinx.coroutines.delay(350)
+    }
+    throw ServiceError("直播间没有设备支持的线路，请稍后重试")
 }
 
 internal enum class CinemaCategory(val label: String,val index: Int) {

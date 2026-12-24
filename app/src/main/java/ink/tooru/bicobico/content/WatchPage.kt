@@ -339,6 +339,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             if (input == null || next == input.liveIndex || next !in input.liveLines.indices) return
             preservePlayback()
             failedLines = emptySet()
+            account.rememberLine(input.liveLines[next])
             stream = input.liveLine(next)
             return
         }
@@ -350,13 +351,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         prefs.saveLine(ordinary,next)
         lastRefresh = null
     }
-    val restricted = session?.mediaRestricted == true && (source.live || clip.episode > 0)
+    val restricted = session?.mediaRestricted == true
     val networkError = !restricted && session?.error != null && input?.audio != null && !source.live &&
         isNetworkFailure(session.errorCode,session.errorCause)
     var exhausted by remember(session) { mutableStateOf(false) }
     var manualRefresh by remember(session) { mutableIntStateOf(0) }
     val liveBackup = if (source.live && failedLines.size < 3 && !restricted)
-        input?.nextLiveLine(failedLines) else null
+        input?.nextLiveLine(failedLines,session?.changeLiveFormat == true) else null
     LaunchedEffect(session, session?.error, manualRefresh) {
         if (restricted) return@LaunchedEffect
         if (networkError) {
@@ -418,6 +419,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             return@LaunchedEffect
         }
         if (session?.error != null && input != null && liveBackup != null) {
+            delay(300)
             failedLines = failedLines + input.liveIndex
             qualityNotice = "直播线路失败，已切换到线路 ${liveBackup+1}"
             stream = input.liveLine(liveBackup)
@@ -710,7 +712,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                         input,ordinary,selectedLine,::selectLine,
                         feed,openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
-                        SettingHint(if (bulletError) "弹幕暂不可用" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
+                        SettingHint(archive.failure ?: if (archive.filtered) "没有符合显示条件的弹幕" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
                 }
             }
         }

@@ -13,6 +13,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import ink.tooru.bicobico.data.BulletInk
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,20 +31,25 @@ import ink.tooru.bicobico.player.Playback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
+internal val vipOutline = Brush.horizontalGradient(listOf(Color(0xFFF2509E),Color(0xFF308BCD)))
+internal fun BulletInk.foreground(default: Color): Color =
+    rgb?.takeIf { it in 0 until 0xffffff }?.let { Color(it or 0xff000000.toInt()) } ?: default
+
 @Composable
 internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line: Int, lines: Int = Int.MAX_VALUE,
                        author: String = "", authorId: Long = 0, mentions: Map<String,Long> = emptyMap(),
                        player: Playback? = null, textColor: Color = primary, linkTitles: Map<String,String>? = null,
-                       selectable: Boolean = false) {
+                       selectable: Boolean = false, ink: BulletInk = BulletInk()) {
+    val foreground = ink.foreground(textColor)
     val detectLinks = linkTitles != null
     val duration = if (player != null && !player.live && player.ready) player.duration else 0L
     val links = remember(body,detectLinks) { if (detectLinks) webLinks(body) else emptyList() }
     fun overlapsLink(range: IntRange) = links.any { it.range.first <= range.last && range.first <= it.range.last }
     val times = remember(body,duration,links) { videoTimes(body,duration).filterNot { overlapsLink(it.range) } }
-    if (icons.isEmpty() && author.isBlank() && mentions.isEmpty() && times.isEmpty() && links.isEmpty()) {
+    if (!ink.gradient && icons.isEmpty() && author.isBlank() && mentions.isEmpty() && times.isEmpty() && links.isEmpty()) {
         if (selectable) SelectableBody(AnnotatedString(body),
-            PicoTheme.typography.bodyMedium.copy(color = textColor,fontSize = font.sp,lineHeight = line.sp),lines)
-        else Text(body,fontSize = font.sp,lineHeight = line.sp,color = textColor,maxLines = lines,overflow = TextOverflow.Ellipsis)
+            PicoTheme.typography.bodyMedium.copy(color = foreground,fontSize = font.sp,lineHeight = line.sp),lines)
+        else Text(body,fontSize = font.sp,lineHeight = line.sp,color = foreground,maxLines = lines,overflow = TextOverflow.Ellipsis)
         return
     }
     val people = remember(author,authorId,mentions) {
@@ -137,9 +146,15 @@ internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line:
             }
         }
     }
-    val style = TextStyle(color = textColor,fontSize = font.sp,lineHeight = line.sp)
-    if (selectable) SelectableBody(annotated,style,lines,inline)
-    else BasicText(annotated,style = style,
+    val style = TextStyle(color = foreground,fontSize = font.sp,lineHeight = line.sp)
+    if (selectable) SelectableBody(annotated,style,lines,inline,ink.gradient)
+    else if (ink.gradient) {
+        var layout by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
+        BasicText(annotated,style = style,inlineContent = inline,maxLines = lines,overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout = it },modifier = Modifier.drawBehind {
+                layout?.let { drawText(it,brush = vipOutline,drawStyle = Stroke(2.dp.toPx())) }
+            })
+    } else BasicText(annotated,style = style,
         inlineContent = inline,maxLines = lines,overflow = TextOverflow.Ellipsis)
 }
 

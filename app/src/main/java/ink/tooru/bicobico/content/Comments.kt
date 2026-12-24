@@ -438,7 +438,7 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
             val meta = listOfNotNull(publishedAt(comment.timestamp, true),comment.location).filter { it.isNotBlank() }
             if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = secondary, fontSize = 14.sp)
             if (comment.message.isNotBlank()) EmoteText(comment.message,comment.emotes,16,23,mentions = comment.mentions,
-                player = player,linkTitles = comment.linkTitles,selectable = true)
+                player = player,linkTitles = comment.linkTitles,selectable = true,ink = comment.ink)
             if (comment.pictures.isNotEmpty()) Pictures(comment.pictures,detail = false,comment = true)
             if (comment.id > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (respond != null) Tool(R.drawable.ic_message, "回复评论", click = respond)
@@ -485,13 +485,15 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
 // translates the layer and does not measure or lay out a second copy.
 @Composable
 internal fun BulletText(text: String, font: Float, opacity: Float, style: DanmakuStyle,
-                        modifier: Modifier = Modifier, link: Boolean = false, fallback: Boolean = false) {
+                        modifier: Modifier = Modifier, link: Boolean = false, fallback: Boolean = false,
+                        ink: BulletInk = BulletInk()) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val color = if (link) Color(0xFF80CCFF) else Color(style.fill.argb)
+    val color = if (link) Color(0xFF80CCFF) else ink.foreground(Color(style.fill.argb))
     BasicText(text,modifier = modifier.drawBehind {
         if (style.strokeHalfDp > 0) layout?.let {
-            drawText(it,color = Color(style.outline.argb).copy(alpha = opacity),
-                drawStyle = Stroke(width = style.strokeDp.dp.toPx() * 2f,join = StrokeJoin.Round))
+            val stroke = Stroke(width = style.strokeDp.dp.toPx() * 2f,join = StrokeJoin.Round)
+            if (ink.gradient) drawText(it,brush = vipOutline,alpha = opacity,drawStyle = stroke)
+            else drawText(it,color = Color(style.outline.argb).copy(alpha = opacity),drawStyle = stroke)
         }
     },onTextLayout = { layout = it },maxLines = if (fallback) 2 else 1,softWrap = fallback,
         overflow = TextOverflow.Visible,
@@ -543,7 +545,7 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
                          opacity: Float, font: Float, lines: Int,travel: Int,windowFocused: Boolean,spatial: Boolean,
                          links: BulletLinks?, style: DanmakuStyle) {
     val liveBatch = remember(chat) {
-        chat.map { item -> Bullet(item.arrival,item.message.take(70),item.chatSequence,item.emotes) }
+        chat.map { item -> Bullet(item.arrival,item.message.take(70),item.chatSequence,item.emotes,item.ink) }
     }
     val data = if (player.live) liveBatch else bullets
     if (data.isEmpty() || opacity <= 0f) return
@@ -645,13 +647,13 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
                         val modifier = motion.background(Color.Black.copy(alpha = opacity*.34f),RoundedCornerShape(7.dp))
                             .padding(horizontal = 5.dp)
                         if (items.isEmpty()) {
-                            BulletText(overlay,font,opacity,style,modifier)
+                            BulletText(overlay,font,opacity,style,modifier,ink = b.ink)
                         } else {
                             Row(modifier,verticalAlignment = Alignment.CenterVertically) {
                                 @Composable fun segment(text: String, time: VideoTime? = null) {
                                     if (text.isEmpty()) return
                                     if (time == null) {
-                                        BulletText(text,font,opacity,style)
+                                        BulletText(text,font,opacity,style,ink = b.ink)
                                     } else BulletTimeLabel(text,time.millis,links,font,opacity,style) {
                                         if (!player.locked && time.millis <= player.duration)
                                             player.seek(time.millis)
@@ -664,7 +666,7 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
                                     if (item.image == null) segment(label,item.time)
                                     else {
                                         var failed by remember(item.image) { mutableStateOf(false) }
-                                        if (failed) BulletText(label,font*.44f,opacity,style,fallback = true)
+                                        if (failed) BulletText(label,font*.44f,opacity,style,fallback = true,ink = b.ink)
                                         else FocusImage(item.image,label,Modifier.size(emoteSize),
                                             alpha = opacity,onError = { failed = true })
                                     }

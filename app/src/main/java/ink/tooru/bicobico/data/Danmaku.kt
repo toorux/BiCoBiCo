@@ -19,12 +19,13 @@ internal fun bulletEmotes(text: String, catalog: Map<String,String>,
 }
 
 /** Wire types used by DmSegMobileReply and DanmakuElem. Unknown fields are skipped. */
-private class Wire(private val bytes: ByteArray, var offset: Int = 0, val limit: Int = bytes.size) {
+internal class Wire(private val bytes: ByteArray, var offset: Int = 0, val limit: Int = bytes.size) {
     fun number(): Long {
         var value = 0L
         for (shift in 0..63 step 7) {
             require(offset < limit)
             val next = bytes[offset++].toInt()
+            if (shift == 63) require(next in 0..1)
             value = value or ((next and 127).toLong() shl shift)
             if (next >= 0) return value
         }
@@ -41,6 +42,7 @@ private class Wire(private val bytes: ByteArray, var offset: Int = 0, val limit:
     }
     fun text() = bytes.decodeToString(offset,limit)
     fun skip(tag: Int) {
+        require(tag ushr 3 != 0)
         when (tag and 7) {
             0 -> number()
             1 -> advance(8)
@@ -51,13 +53,32 @@ private class Wire(private val bytes: ByteArray, var offset: Int = 0, val limit:
     }
 }
 
-internal fun decodeSegment(bytes: ByteArray): List<Bullet> {
+// VIP gradients decorate the outline. The foreground remains the message/user colour.
+data class BulletInk(val rgb: Int? = null, val gradient: Boolean = false)
+internal fun bulletInk(color: Any?, colorful: Any?) = BulletInk(
+    color?.toString()?.toIntOrNull()?.takeIf { it in 0..0xffffff },
+    colorful?.toString()?.toIntOrNull() == 60001
+)
+
+internal data class Segment(val rows: List<Bullet>, val raw: Int = rows.size, val state: Int = 0,
+                            val web: Boolean = false, val verified: Boolean = false)
+
+internal fun decodeSegment(bytes: ByteArray) = segmentReply(bytes).rows
+
+internal fun segmentReply(bytes: ByteArray): Segment {
+    var raw = 0
+    var state = 0
     val stream = Wire(bytes)
     val result = mutableListOf<Bullet>()
     while (stream.offset < stream.limit) {
         val tag = stream.number().toInt()
+        if (tag == 16) { state = stream.number().toInt(); continue }
+        require(tag ushr 3 !in 1..2 || tag == 10)
         if (tag != 10) { stream.skip(tag); continue }
+        raw++
         val elem = stream.message()
+        var color: Long? = null
+        var colorful = 0L
         var time = 0L
         var text = ""
         var mode = 1
@@ -65,13 +86,15 @@ internal fun decodeSegment(bytes: ByteArray): List<Bullet> {
             when (val field = elem.number().toInt()) {
                 16 -> time = elem.number()
                 24 -> mode = elem.number().toInt()
+                40 -> color = elem.number()
+                192 -> colorful = elem.number()
                 58 -> text = elem.message().text()
                 else -> elem.skip(field)
             }
         }
-        if (time >= 0 && text.isNotBlank() && mode in 1..6) result += Bullet(time,text)
+        if (time >= 0 && text.isNotBlank() && mode in 1..6) result += Bullet(time,text,ink = bulletInk(color,colorful))
     }
-    return result.sortedBy { it.ms }
+    return Segment(result.sortedBy { it.ms },raw,state)
 }
 
 internal const val BULLET_SEGMENT_MS = 360000L

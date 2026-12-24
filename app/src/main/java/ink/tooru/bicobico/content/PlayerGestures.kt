@@ -36,6 +36,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import ink.tooru.bicobico.data.consume
 import okhttp3.Request
 import org.json.JSONObject
 import kotlin.math.abs
@@ -268,7 +269,7 @@ private class Shots(info: JSONObject,private val referer: String) {
     private val grid = ShotGrid(info)
     private var cached = -1
     private var page: Bitmap? = null
-    @Synchronized fun frame(ms: Long): Bitmap? {
+    suspend fun frame(ms: Long): Bitmap? {
         val points = grid.times ?: return null
         if (points.length() == 0) return null
         val idx = previewIndex(points,ms)
@@ -276,10 +277,9 @@ private class Shots(info: JSONObject,private val referer: String) {
         if (sheet != cached) {
             val url = grid.url(sheet) ?: return null
             val request = Request.Builder().url(url).header("Referer",referer).header("User-Agent",Bili.WEB_UA).build()
-            page = Bili.client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                BitmapFactory.decodeStream(response.body?.byteStream()) ?: return null
-            }
+            page = Bili.assets.newCall(request).consume { response ->
+                if (!response.isSuccessful) null else BitmapFactory.decodeStream(response.body?.byteStream())
+            } ?: return null
             cached = sheet
         }
         val img = page ?: return null

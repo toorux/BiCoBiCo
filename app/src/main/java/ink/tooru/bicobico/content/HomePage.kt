@@ -174,8 +174,13 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     LaunchedEffect(account) { if (account.checking) account.restore() }
     LaunchedEffect(account.revision, account.showBadge, account.inboxVersion) {
         if (!account.showBadge || account.user == null) return@LaunchedEffect
+        var failures = 0
         while (true) {
-            try { account.unreadCount = account.unread() } catch (e: Exception) { e.readable() }
+            try { account.unreadCount = account.unread(); failures = 0 }
+            catch (e: Exception) {
+                e.readable()
+                if (e is SignedOut || e is ServiceError && e.cause !is java.io.IOException || ++failures >= 2) break
+            }
             kotlinx.coroutines.delay(90000)
         }
     }
@@ -385,7 +390,8 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 live -> {
                     val groups = try { account.liveDirectory() } catch (e: Exception) {
                         e.readable()
-                        if (feed.group != LIVE_HOME || e is SignedOut || e is ServiceError) throw e
+                        if (feed.group != LIVE_HOME || e !is java.io.IOException || !e.transient()) throw e
+                        kotlinx.coroutines.delay(350)
                         mapOf(LIVE_HOME to Bili.catalog(Channel.LIVE))
                     }
                     feed.groups = groups

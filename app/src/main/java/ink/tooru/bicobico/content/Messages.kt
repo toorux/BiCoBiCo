@@ -263,6 +263,7 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     LaunchedEffect(refresh,retry,lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var first = true
+            var failures = 0
             while (true) {
                 busy = first
                 try {
@@ -283,8 +284,12 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                         preview(rows.first())
                     }
                     error = ""
-                } catch (e: Exception) { error = e.readable() }
-                finally { busy = false }
+                } catch (e: Exception) {
+                    error = e.readable()
+                    if (e is SignedOut || e is ServiceError && e.cause !is java.io.IOException || ++failures >= 2)
+                        break
+                } finally { busy = false }
+                if (error.isEmpty()) failures = 0
                 first = false
                 delay(if (error.isEmpty()) 12000L else 30000L)
             }

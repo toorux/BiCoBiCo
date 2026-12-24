@@ -10,6 +10,7 @@ import ink.tooru.bicobico.data.Diagnostics
 
 class SpatialApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader() = ImageLoader.Builder(this)
+        .okHttpClient(ink.tooru.bicobico.data.Bili.assets)
         .memoryCache {
             val budget = minOf(Runtime.getRuntime().maxMemory() / 5, 48L * 1024 * 1024)
             MemoryCache.Builder(this).maxSizeBytes(budget.toInt()).build()

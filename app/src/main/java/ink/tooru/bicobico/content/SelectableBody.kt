@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Path
@@ -70,7 +72,7 @@ private fun TextLayoutResult.hit(position: Offset, limit: Int): Int {
 
 @Composable
 internal fun SelectableBody(text: AnnotatedString, style: TextStyle, lines: Int,
-                            inline: Map<String,InlineTextContent> = emptyMap()) {
+                            inline: Map<String,InlineTextContent> = emptyMap(), gradient: Boolean = false) {
     val context = LocalContext.current
     val highlight = accent.copy(alpha = .32f)
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -84,6 +86,7 @@ internal fun SelectableBody(text: AnnotatedString, style: TextStyle, lines: Int,
             onTextLayout = { layout = it },
             modifier = Modifier.drawBehind {
                 val result = layout ?: return@drawBehind
+                if (gradient) drawText(result,brush = vipOutline,drawStyle = Stroke(2.dp.toPx()))
                 val range = selection ?: return@drawBehind
                 drawPath(result.getPathForRange(range.first,range.last + 1),highlight)
             }.pointerInput(text) {
