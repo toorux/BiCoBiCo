@@ -214,11 +214,12 @@ internal class Account(
         preferences.edit().putBoolean("mobileFeed",enabled).apply()
     }
     fun enableMobileDm(enabled: Boolean) {
-        val app = mobile?.config?.mobiApp ?: return
+        val client = mobile?.config ?: return
         synchronized(vault) {
             mobileDm = enabled
             sessions.values.forEach { session ->
-                session.dmApp = app.takeIf { enabled && session.lease != null }
+                session.dmConfig = client
+                session.dmApp = client.mobiApp.takeIf { enabled && session.lease != null }
             }
         }
         preferences.edit().putBoolean("mobileDm",enabled).apply()
@@ -361,16 +362,16 @@ internal class Account(
         }
 
     @Volatile private var currentScan: Scan? = null
-    suspend fun begin(dual: Boolean = false): Scan {
+    suspend fun begin(): Scan {
         currentScan = null
         val owner = web
         val deadline = elapsed() + 180000
-        val scan = if (dual) requireNotNull(mobile).begin() else {
+        val scan = mobile?.begin() ?: run {
             val j = fetch(PASSPORT + "generate").first
             Scan(qrAddress(j.getString("url")),j.getString("qrcode_key").also { require(it.isNotBlank()) })
         }
         owner.checkSession()
-        return Scan(scan.url,scan.key,dual,owner,deadline).also { currentScan = it }
+        return Scan(scan.url,scan.key,scan.mobile,owner,deadline).also { currentScan = it }
     }
 
     suspend fun poll(scan: Scan): ScanStatus {
@@ -419,20 +420,33 @@ internal class Account(
 
     private suspend fun signIn(input: List<Cookie>, owner: WebRequests, token: MobileToken? = null,
                                scan: Scan? = null, sms: SmsTicket? = null) {
-        owner.checkSession()
-        val identity = verifiedLogin(owner,input,token)
-        loginLock.withLock {
-            withContext(Dispatchers.IO) {
-                val job = currentCoroutineContext()
-                synchronized(vault) {
-                    owner.checkSession()
-                    job.ensureActive()
-                    if (scan != null && (scan !== currentScan || elapsed() >= scan.deadline)) throw ServiceError("二维码已过期")
-                    if (sms != null && (sms !== activeSms || elapsed() >= sms.deadline)) throw ServiceError("短信验证码已过期，请重新获取")
-                    if (storageFailed) throw ServiceError("请先重试恢复或清除损坏的本机存储")
-                    commit(accounts.login(identity))
+        val identity = try {
+            owner.checkSession()
+            verifiedLogin(owner,input,token)
+        } catch (e: Exception) {
+            if (sms != null) throw AuthFailure.wrap(AuthStage.ACCOUNT_CHECK,e)
+            throw e
+        }
+        try {
+            loginLock.withLock {
+                withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    synchronized(vault) {
+                        owner.checkSession()
+                        job.ensureActive()
+                        if (scan != null && (scan !== currentScan || elapsed() >= scan.deadline)) throw ServiceError("二维码已过期")
+                        if (sms != null && (sms !== activeSms || elapsed() >= sms.deadline))
+                            throw AuthFailure.create(AuthStage.ACCOUNT_CHECK,AuthKind.STATE,
+                                "短信验证码已过期，请重新获取")
+                        if (storageFailed) throw AuthFailure.create(AuthStage.ACCOUNT_SAVE,AuthKind.STORAGE,
+                            "请先重试恢复或清除损坏的本机存储")
+                        commit(accounts.login(identity))
+                    }
                 }
             }
+        } catch (e: Exception) {
+            if (sms != null) throw AuthFailure.wrap(AuthStage.ACCOUNT_SAVE,e)
+            throw e
         }
     }
 
@@ -445,6 +459,7 @@ internal class Account(
             base.nextSession(identity?.cookies?.header(navUrl,now())).apply {
                 this.identity = identity
                 deviceInfo = device
+                dmConfig = mobile?.config
                 updateCookies = { sent,changes -> rotate(this,sent,changes) }
                 val token = identity?.mobile
                 if (token != null && mobile != null && token.audience == mobile.config.audience) {
@@ -520,18 +535,46 @@ internal class Account(
 
     suspend fun homeCards(index: Int, more: Boolean): List<Clip> {
         val owner = homeWeb
+        var fallbackOwner = owner
         val lease = owner.lease
         if (mobile != null && mobileFeed && lease != null) {
-            val token = lease.acquire()
-            owner.checkSession()
+            val ownerId = owner.identity?.id ?: 0L
+            val ownerAuth = owner.auth
+            var rejectedMobile = false
+            var token: MobileToken? = null
             try {
-                return mobile.feed(index,token,device.build,owner::checkSession).also {
-                    owner.checkSession()
-                    if (it.isEmpty() && !more) throw ServiceError("暂时没有推荐内容")
+                token = lease.acquire()
+                owner.checkSession()
+                val cards = mobile.feed(index,token,device,more,owner::checkSession)
+                owner.checkSession()
+                if (cards.isEmpty() && !more) throw ServiceError("暂时没有推荐内容")
+                return cards
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SignedOut) {
+                rejectedMobile = true
+                token?.let { lease.reject(it) }
+            } catch (e: ServiceError) {
+                if (e.status == 401) {
+                    rejectedMobile = true
+                    token?.let { lease.reject(it) }
                 }
-            } catch (e: SignedOut) { lease.reject(token); throw e }
+                if (!e.recoverable || e.status in setOf(400,403,412,429,451,-412,-403,-352))
+                    throw e
+            } catch (_: IOException) {
+            }
+            if (rejectedMobile) {
+                val next = homeWeb
+                if ((next.identity?.id ?: 0L) != ownerId || next.auth != ownerAuth)
+                    throw CancellationException()
+                fallbackOwner = next
+            }
         }
-        return recommendationCards(owner.read(RequestStage.HOME,recommendationFields(index,more)),more)
+        fallbackOwner.checkSession()
+        if (fallbackOwner.identity != null && fallbackOwner.auth == null) throw SignedOut()
+        return recommendationCards(
+            fallbackOwner.read(RequestStage.HOME,recommendationFields(index,more)),more
+        )
     }
 
     private val smsLock = Mutex()
@@ -546,13 +589,20 @@ internal class Account(
     }
 
     suspend fun requestSms(number: SmsNumber, verify: suspend (Challenge) -> Proof): SmsTicket {
-        if (!smsLock.tryLock()) throw ServiceError("正在处理短信验证，请稍候")
+        if (!smsLock.tryLock()) throw AuthFailure.create(
+            AuthStage.SEND_SMS,AuthKind.RESTRICTED,"正在处理短信验证，请稍候"
+        )
         try {
-            if (smsWaitSeconds() > 0) throw ServiceError("请等待倒计时结束后再试")
+            if (smsWaitSeconds() > 0) throw AuthFailure.create(
+                AuthStage.SEND_SMS,AuthKind.RESTRICTED,"请等待倒计时结束后再试"
+            )
             val ticket = SmsTicket(number,web,elapsed()+300_000)
             activeSms = ticket
             try {
-                val key = if (mobile == null) webSms(ticket,verify) else mobileSms(ticket,mobile,verify)
+                val key = if (mobile == null) webSms(ticket,verify) else {
+                    ticket.signingKey = mobile.prepareSmsKey(device) { checkSms(ticket) }
+                    mobileSms(ticket,mobile,verify)
+                }
                 currentCoroutineContext().ensureActive()
                 checkSms(ticket)
                 ticket.key = key
@@ -561,7 +611,8 @@ internal class Account(
                 return ticket
             } catch (e: Exception) {
                 synchronized(vault) { if (activeSms === ticket) activeSms = null }
-                throw e
+                if (e is CancellationException || e is AuthFailure) throw e
+                throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
             }
         } finally { smsLock.unlock() }
     }
@@ -575,57 +626,99 @@ internal class Account(
             checkSms(ticket)
             // Keep a cooldown even if the network fails after the server received the request.
             smsRetryAt = elapsed()+60_000
-            val reply = api.sendSms(ticket.number,sessionId,proof,device) { checkSms(ticket) }
+            val reply = try {
+                api.sendSms(ticket.number,sessionId,proof,device) { checkSms(ticket) }
+            } catch (e: Exception) {
+                throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
+            }
             reply.key?.let { return it }
             val challenge = requireNotNull(reply.challenge)
             smsRetryAt = 0L // A definite challenge is not an accepted SMS.
             if (seen.size >= 3 || !seen.add(challenge.challenge))
-                throw ServiceError("安全验证重复，请稍后重新获取")
+                throw AuthFailure.create(AuthStage.HUMAN_VERIFY,AuthKind.STATE,
+                    "安全验证重复，请稍后重新获取")
             checkSms(ticket)
-            proof = verify(challenge)
+            proof = try {
+                verify(challenge)
+            } catch (e: Exception) {
+                throw AuthFailure.wrap(AuthStage.HUMAN_VERIFY,e)
+            }
             if (proof.token != challenge.token || proof.validate.isBlank() || proof.seccode.isBlank() ||
-                proof.challenge.isBlank()) throw ServiceError("安全验证未完成")
+                proof.challenge.isBlank()) throw AuthFailure.create(
+                AuthStage.HUMAN_VERIFY,AuthKind.INCOMPLETE,"安全验证未完成"
+            )
         }
     }
 
     private suspend fun webSms(ticket: SmsTicket, verify: suspend (Challenge) -> Proof): String {
-        val data = fetch("https://passport.bilibili.com/x/passport-login/captcha?source=main_web",owner = ticket.owner).first
-        val gt = data.getJSONObject("geetest")
-        checkSms(ticket)
-        val proof = verify(Challenge(data.getString("token"),gt.getString("gt"),gt.getString("challenge")))
+        val proof = try {
+            val data = fetch("https://passport.bilibili.com/x/passport-login/captcha?source=main_web",
+                owner = ticket.owner).first
+            val gt = data.getJSONObject("geetest")
+            checkSms(ticket)
+            verify(Challenge(data.getString("token"),gt.getString("gt"),gt.getString("challenge")))
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.HUMAN_VERIFY,e)
+        }
         currentCoroutineContext().ensureActive()
         checkSms(ticket)
         smsRetryAt = elapsed()+60_000
-        val result = fetch("https://passport.bilibili.com/x/passport-login/web/sms/send",owner = ticket.owner,
-            fields = mapOf("cid" to ticket.number.cid,"tel" to ticket.number.phone,
-                "source" to "main_web","token" to proof.token,"challenge" to proof.challenge,
-                "validate" to proof.validate,"seccode" to proof.seccode)).first
-        return result.str("captcha_key").ifBlank { throw ServiceError("未取得短信凭证，请先查看手机") }
+        val result = try {
+            fetch("https://passport.bilibili.com/x/passport-login/web/sms/send",owner = ticket.owner,
+                fields = mapOf("cid" to ticket.number.cid,"tel" to ticket.number.phone,
+                    "source" to "main_web","token" to proof.token,"challenge" to proof.challenge,
+                    "validate" to proof.validate,"seccode" to proof.seccode)).first
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
+        }
+        return result.str("captcha_key").ifBlank {
+            throw AuthFailure.create(AuthStage.SEND_SMS,AuthKind.RESPONSE,
+                "未取得短信凭证，请先查看手机")
+        }
     }
 
     suspend fun login(ticket: SmsTicket, code: String) {
-        if (!code.matches(Regex("[0-9]{4,8}"))) throw ServiceError("请检查短信验证码")
-        if (!smsLock.tryLock()) throw ServiceError("正在验证，请稍候")
+        if (!code.matches(Regex("[0-9]{4,8}"))) throw AuthFailure.create(
+            AuthStage.LOGIN_REQUEST,AuthKind.INVALID_CODE,"请检查短信验证码"
+        )
+        if (!smsLock.tryLock()) throw AuthFailure.create(
+            AuthStage.LOGIN_RESPONSE,AuthKind.RESTRICTED,"正在验证，请稍候"
+        )
         try {
             checkSms(ticket)
-            if (ticket.submitted) throw ServiceError("本次验证码已提交，请重新获取")
+            if (ticket.submitted) throw AuthFailure.create(
+                AuthStage.LOGIN_RESPONSE,AuthKind.STATE,"本次验证码已提交，请重新获取"
+            )
             if (mobile != null) {
-                val issued = mobile.loginSms(ticket,code,device) { checkSms(ticket) }
+                val issued = try {
+                    mobile.loginSms(ticket,code,device) { checkSms(ticket) }
+                } catch (e: Exception) {
+                    throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
+                }
                 signIn(issued.cookies,ticket.owner,issued.token,sms = ticket)
             } else loginWebSms(ticket,code)
-        } catch (e: ServiceError) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            val failure = if (e is AuthFailure) e else AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
             // Only a definite wrong-code response allows a corrected code with this ticket.
-            if (e.status == 1006) ticket.submitted = false
-            throw e
+            if (failure.status == 1006) ticket.submitted = false
+            throw failure
         } finally { smsLock.unlock() }
     }
 
     private suspend fun loginWebSms(ticket: SmsTicket, code: String) {
         ticket.submitted = true
-        val (data, cookies) = fetch("https://passport.bilibili.com/x/passport-login/web/login/sms",
-            fields = mapOf("cid" to ticket.number.cid, "tel" to ticket.number.phone, "code" to code, "captcha_key" to ticket.key,
-                "source" to "main_web", "keep" to "true"),owner = ticket.owner)
-        if (data.optInt("status") != 0) throw ServiceError("账号需要进一步验证，请使用扫码登录")
+        val (data, cookies) = try {
+            fetch("https://passport.bilibili.com/x/passport-login/web/login/sms",
+                fields = mapOf("cid" to ticket.number.cid, "tel" to ticket.number.phone, "code" to code, "captcha_key" to ticket.key,
+                    "source" to "main_web", "keep" to "true"),owner = ticket.owner)
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
+        }
+        if (data.optInt("status") != 0) throw AuthFailure.create(
+            AuthStage.LOGIN_RESPONSE,AuthKind.VERIFICATION_REQUIRED,
+            "账号需要进一步验证，请使用扫码登录"
+        )
         signIn(cookies,ticket.owner,sms = ticket)
     }
 

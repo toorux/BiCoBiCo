@@ -1,19 +1,19 @@
 # 账号与鉴权对照
 
-本次在 `7466748` 上继续完善短信和移动续期，保留 `2b8976b` 的账号分流和问卷 9 的 `6a40c3b`。对照版本为 [PiliPlus 固定提交](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/c9e6c2f78fb11f5ecad8533881e39d192595a312/lib)。下表中的 Dart 文件均相对此版本的 `lib/`，Kotlin 文件相对本项目主代码目录。只读查阅源码，未执行上游代码。
+本次以 `8150e15` 为基线，保留其中 `af2e67a`、`8dc2f82` 等问卷 9 修复，并继续对齐 PiliPlus 固定提交 `c9e6c2f78fb11f5ecad8533881e39d192595a312`。对照链接如下。下表中的 Dart 文件均相对此版本的 `lib/`，Kotlin 文件相对本项目主代码目录。只读查阅源码，未执行上游代码。
 
-**默认构建提供 Web 扫码、短信、多账号和匿名用途。** 仓库没有与本应用匹配的移动客户端授权。移动扫码、移动短信、移动推荐、带用户身份的移动弹幕和移动续期、撤销只在本地合成测试中验证过。没有据此推断日本网络下的弹幕条数或直播首帧有改善。
+移动能力由本应用获准填写的 `APP_KEY` 和 `APP_SECRET` 决定。两项有效时，扫码登录自动获取同一 UID 的网页与移动授权。手机验证码在发码前先检查同一接口的公钥兼容性。当前官方接口返回的是 1024 位 RSA 公钥，而应用保留至少 2048 位的安全下限，因此移动短信双授权登录会被明确阻止并引导使用扫码，不能宣称已修复。配置缺失或不完整时只在内部兼容 Web 登录，不新增用户选择项。签发方要求保密的配置值不进入测试、日志、文档或提交，交付时应保留在本地配置文件中。尚未据此推断海外网络下的弹幕条数、直播首帧或任意真实账号的签发结果。
 
 ## 调用链与证据
 
 | PiliPlus 文件与行为 | BiCoBiCo 实际路径 | 差异及依赖 | 本地测试 |
 |---|---|---|---|
-| `pages/login/controller.dart:504–665`、`http/login.dart:95–150,267–326,369–381` 发送短信、获取公钥、提交验证码，读取 token_info 和 cookie_info | `content/SmsLogin.kt`、`data/Session.kt`、`MobileAuth.kt` 按客户端配置选择一种短信方式。移动短信与扫码共用身份验证与写入事务 | 移动短信按响应触发安全验证，用户完成后接续。网页短信沿用前置验证。只使用本应用的参数和真实设备信息 | AccountIntegrationTest 的短信单次发送、双凭据恢复、拒绝、过期、切换账号和 Web 回归 |
-| `http/login.dart:34–69`、`http/api.dart:623–628`、`utils/app_sign.dart:7–53` 使用签名的 TV 二维码生成及轮询 | `MobileAuth.kt` 用固定 HTTPS 路由、签名查询、一次性 POST。支持顶层与 token_info，检查有效期、移动 UID、DedeUserID 与 Web nav。扫码绑定原会话和单调时钟，刷新或取消会作废旧票据 | 需本应用可用的签名与 TV 授权。身份一致性依赖可信签发响应及独立 Web 验证，未证明服务端接受移动令牌 | qrThroughNavAndEncryptedRestart、incompleteStaleExpiredOrMismatchedNeverReplacesOwner |
+| `pages/login/controller.dart:504–665`、`http/login.dart:95–150,267–326,369–381` 发送短信、获取公钥、提交验证码，读取 token_info 和 cookie_info | `content/SmsLogin.kt`、`data/MobileAuth.kt`、`data/Session.kt` 在发码前取得并校验官方公钥，提交后校验同 UID 的 Web nav、Cookie 与移动令牌再一次性保存。无配置时内部兼容 Web 短信 | 当前官方公钥为 RSA 1024，低于应用保留的 2048 位下限，所以在发码前明确停止并引导扫码，不降低安全要求。合成 2048 位响应继续验证完整移动短信链路 | AccountIntegrationTest 的默认扫码、无配置、不完整配置、短信单次发送、真实 1024 位格式预检、拒绝、过期、刷新切换、切换账号和 Web 回归 |
+| `http/login.dart:34–69`、`http/api.dart:623–628`、`utils/app_sign.dart:7–53` 使用签名的 TV 二维码生成及轮询 | `MobileAuth.kt` 用固定 HTTPS 路由、签名查询和 POST。扫码申请与轮询使用 `LOCAL_ID` 或默认 `0`，短信仍使用既有的 BUVID、LOCAL_ID 或安装标识。支持顶层与 token_info，检查有效期、移动 UID、DedeUserID 与 Web nav。扫码绑定原会话和单调时钟，刷新或取消会作废旧票据 | 需本应用可用的签名与 TV 授权。身份一致性依赖可信签发响应及独立 Web 验证，未证明服务端接受移动令牌 | qrThroughNavAndEncryptedRestart、incompleteStaleExpiredOrMismatchedNeverReplacesOwner、扫码本地标识与自动双凭据回归 |
 | `utils/accounts/account.dart:49–143,253–297`、`utils/accounts.dart:29–49,73–89` 用 Hive 保存账号和用途。refresh 恢复映射、激活设备 | `Accounts.kt`、`Session.kt` 沿用 noBackupFilesDir、Android Keystore 和 AES-GCM。版本 2 整体加密，AtomicFile 替换，原格式先验证。解密或迁移失败保留原文件，显式清除需要确认 | 上游恢复映射本身不续期。本应用在恢复后检查已分配账号的移动凭据。JVM 用临时测试密钥和内存盘，Android Keystore、断电恢复需设备验证 | webSmsAndMigrationOnlyPublishAfterSuccessfulWrite、routesPersistAndOneSidedLogoutKeepsOtherUsers |
 | `utils/accounts/account_manager/account_mgr.dart:43–100,182–240` 选择账号、区分 Web 和 App、回写 Cookie | `WebRequests.kt`、`Session.kt`、`Accounts.kt` 分账号维护 WBI、用户 Cookie 和 CSRF，按固定域、端口和路径发出。云端轮换会话时重查 UID，旧响应失效 | 仅保存站点根作用域的白名单登录 Cookie。忽略更窄作用域，不扩大到其他主机。客户端上下文独立获取。禁止携带身份跟随重定向 | WebRequestsTest、cookieRotationIgnoresLateResponseAfterReauthorization、webKeepaliveAndSessionReplacementCannotChangeUid |
-| `http/video.dart:137–202,239–303`、`utils/accounts/api_type.dart:66–109` 移动推荐带应用签名，视频按类型取流 | `Community.kt`、`MobileAuth.kt` 移动 REST 只开放签名的推荐读请求。普通、HTML5、影视、预览及 DASH 自检使用视频用途的 Web 会话 | 支持移动推荐的客户端才使用此入口。仅 Web 和游客保留网页推荐。移动卡片仅接收可识别的普通视频，不移植固定设备身份或伪造反馈轨迹 | qrThroughNavAndEncryptedRestart、routesPersistAndOneSidedLogoutKeepsOtherUsers、WebRequestsTest |
-| `grpc/dm.dart:9–24`、`grpc/url.dart:18`、`grpc/grpc_req.dart:15–102`、`utils/accounts/grpc_headers.dart:52–85` 及 `grpc/bilibili/metadata*.dart` 与 metadata 子目录定义消息字段 | `DeviceInfo.kt`、`MobileDanmaku.kt` 使用实际包版本、系统、品牌、型号、网络、语言和时区。匹配授权才带用户元数据。大于 64 字节压缩，验证响应大小、状态头、尾部和业务详情 | 不复制上游 appId、设备标识、渠道或固定网络。移动游客不带 Web Cookie。错误不会重放为另一个账号，Web 分段备用遵守原有预算 | MobileLeaseTest、MobileDanmakuTest、sameCidRealRequestBuildersAndFakeWireResponses、RecoveryTest |
+| `http/video.dart:137–202,239–303`、`lib/models/home/rcmd/result.dart:14–68` 移动推荐带应用签名并独立解析移动卡片，视频按类型取流 | `Community.kt`、`MobileAuth.kt`、`MobileRecommendations.kt` 移动 REST 只开放签名的推荐读 GET。解析 `card_goto`、`player_args`、`param`、作者、封面、播放量、弹幕量、`can_play`、广告与 `ad_info:null`，缺失 BV 时由有效 aid 生成，并保留普通 Web 卡片兼容。普通、HTML5、影视、预览及 DASH 自检仍使用视频用途的 Web 会话 | 移动卡片坏项隔离并去重，不移植固定设备身份或伪造反馈轨迹。推荐读请求仅对瞬断及 502/503/504 有限退避，限制响应不绕过，回退限定为同一推荐账号的 Web 会话 | MobileRecommendationsTest、AccountIntegrationTest 的请求元数据、重试、回退、分页缓存与账户隔离、qrThroughNavAndEncryptedRestart、routesPersistAndOneSidedLogoutKeepsOtherUsers、WebRequestsTest |
+| `grpc/dm.dart:9–24`、`grpc/url.dart:18`、`grpc/grpc_req.dart:15–102`、`utils/accounts/grpc_headers.dart:52–85` 及 `grpc/bilibili/metadata*.dart` 与 metadata 子目录定义消息字段 | `DeviceInfo.kt`、`MobileDanmaku.kt` 使用本机包版本、系统、品牌、型号、网络、语言、时区和已配置的可选应用标识。补齐 Device、Metadata、Fawkes、trace、locale 与授权头。匹配授权才带用户元数据。大于 64 字节压缩，验证响应大小、状态头、尾部和业务详情 | 不复制上游固定 appId、设备标识、渠道或网络。游客、移动账号与 Web 分段备用相互隔离。错误不会重放为另一个账号，Web 分段备用遵守原有预算 | MobileLeaseTest、MobileDanmakuTest、sameCidRealRequestBuildersAndFakeWireResponses、RecoveryTest |
 | `http/live.dart:84–107,158–170`、`pages/live_room/controller_mixin/dm_stream.dart:40–56` 先 WBI 取流，独立取房间 token 再连接 | `Discovery.kt`、`LiveChat.kt` 使用主账号查询房间、取流和弹幕凭据。仅向校验后的聊天主机发送房间握手。直播推荐列表走推荐用途，关注列表走主账号 | 上游房间弹幕使用 heartbeat 身份。本项目固定主账号，确保房间 UID、握手与发送一致。媒体连接不附用户授权 | routesPersistAndOneSidedLogoutKeepsOtherUsers、RecoveryTest 的签名地址、线路、渐变及重试回归 |
 | `pages/login/controller.dart:695` 起、`utils/accounts/api_type.dart:6–126`、`utils/accounts.dart:73–89` 有主账号、心跳、推荐、视频及匿名 | `AccountSettings.kt`、`ViewingProgress.kt`、`Library.kt`、`HomePage.kt`、`AppWindows.kt` 绑定用途。切换时失效旧请求所有者、清理动态和私信投影、重建订阅、结束旧播放。进度、本机历史按历史账号，搜索和推荐缓存按推荐账号 | 主账号负责互动和弹幕发送。普通弹幕读取跟随视频，字幕和进度共用历史账号的 player 数据。取流与历史不同账号时忽略取流携带的进度。公共无身份资源继续公共读取 | AccountIntegrationTest、ViewingHistoryTest、ProgressAndSpaceTest、WebRequestsTest |
 | `pages/setting/view.dart:209–275`、`http/login.dart:513–527` 可选本机删除或带 CSRF 服务端退出 | `Session.kt`、`AccountSettings.kt` 分开本机移除、网页退出、移动撤销。Web 退出只在返回成功时移除网页凭据。失效不改派到其他账号 | 移动续期另见下文。生产配置没有获批的远端撤销协议，需在官方账号设置中管理 | matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate、MobileLeaseTest 的并发、失败退避、错 UID 及迟到拒绝 |
@@ -34,7 +34,7 @@
 | `BUVID` | 可选。只有签发方提供了本应用可用的标识时才填写。短信优先用它作本地标识和登录会话输入。未提供时不伪造 BUVID，使用 LOCAL_ID 或安装 UUID |
 | `CHANNEL`、`APP_ID` | 可选。按签发方要求填写渠道和数字应用标识。未提供时省略对应渠道和统计字段 |
 
-只需填写 `APP_KEY` 和 `APP_SECRET` 并重新构建即可开启移动登录入口，无需另改代码。可选择“网页与移动授权”扫码，也可直接使用“手机验证码”。任一凭据缺失或空白时仍可网页登录。默认标识不授予任何权限。请确认密钥对获准使用该标识，否则按签发方要求覆盖。真实登录还需相应的 TV 扫码或移动短信权限及服务端签发双凭据。配置不会自动转换已有 Web 账号。
+只需填写 `APP_KEY` 和 `APP_SECRET` 并重新构建即可启用移动能力，无需另改代码。登录页只保留默认选中的“扫码登录”和“手机验证码”两个入口。两项配置有效时，扫码初始化、刷新、超时重试、从验证码切回、添加账号与重新登录都自动申请并校验同一 UID 的网页和移动凭据。任何一步失败都返回明确状态，不静默当作两套授权成功，也不重复发码或重复登录。短信入口先验证公钥再发码，当前公钥强度不兼容时不会发送验证码，并提示使用可用扫码入口。配置缺失或不完整时内部兼容 Web，不增加授权类型选择或提示。请确认密钥对获准使用当前标识，否则按签发方要求覆盖。真实登录还需相应的 TV 扫码或移动短信权限及服务端签发双凭据。配置不会自动转换已有 Web 账号。
 
 ### 客户端标识逐路径复核
 
@@ -50,7 +50,7 @@
 | `utils/accounts/grpc_headers.dart:16,60–81`、`grpc/dm.dart:9–24` | 带身份的移动弹幕在 Device 和 Metadata 中使用同一标识，平台仍为 Android。保留本机设备信息，游客不携带登录标识或令牌 |
 | `utils/accounts.dart:38–48`、`utils/accounts/account.dart:61,116–142` | 上游恢复用途并保存刷新令牌，未找到对应换发调用。本应用启动恢复和按需续期均检查所属客户端，续期表单使用同一标识。协议依据及限制见下文 |
 
-手机验证码没有额外开关。配置缺失时走网页短信流程。移动端首次发码不预先请求挑战，只有明确返回验证要求且无发码凭证，才由用户在验证窗口完成后接续原会话。重复挑战、取消、票据过期或第三次验证后仍要求验证时停止。无需验证时一次请求即可，遇到挑战时可能多次调用同一接口。已取得发码凭证或发送结果不明时不会自动重发，也不会转交网页接口。60 秒倒计时由账号会话持有。换号、换区、退出界面、切换账号会使旧票据失效，发码成功后五分钟过期。验证码提交结果不明时不重复提交。明确返回验证码错误（1006）允许用户更正后重试。
+手机验证码没有额外开关。配置缺失时走内部 Web 短信流程。配置完整时先取官方公钥并做格式、标准库 RSA/X.509 和强度检查，通过后才会发码。当前实际响应是 1024 位，因而会在发码前停止并提示扫码，不会降级校验，也不会悄悄改走 Web。合成 2048 位响应验证移动短信完整链路。移动端首次发码不预先请求挑战，只有明确返回验证要求且无发码凭证，才由用户在验证窗口完成后接续原会话。重复挑战、取消、票据过期或第三次验证后仍要求验证时停止。已取得发码凭证或发送结果不明时不会自动重发，也不会转交网页接口。60 秒倒计时由账号会话持有。换号、换区、退出界面、切换账号会使旧票据失效，发码成功后五分钟过期。验证码提交结果不明时不重复提交。明确返回验证码错误（1006）允许用户更正后重试。
 
 ### 移动推荐的签名与覆盖
 
@@ -58,12 +58,20 @@
 
 留空可使用上游的默认组合。显式填写 `MOBI_APP=android_hd` 时，推荐查询也使用 `android_hd`，原客户端令牌仍匹配。使用其他获批标识时，推荐查询和请求头同时跟随覆盖值，原客户端令牌继续隔离。仅用合成凭据和本地拦截器验证过请求，服务端是否接受取决于实际授权。
 
+### 本轮五项收口与保留差异
+
+1. 移动推荐拥有独立解析器。移动端 `card_goto`、`player_args.aid/cid/duration`、`param`、作者、封面、播放量与弹幕量、`can_play`、广告和 `ad_info:null` 不再按 Web 卡片结构猜测。卡片缺少 BV 时只从有效 aid 生成，坏卡隔离并去重。保留既有 Web 卡片兼容，分页、缓存、详情跳转和连续播放继续使用完整 `Clip` 元数据。保留差异是设备、语言、网络和版本取本机与既有配置，不复制上游写死的移动客户端环境或推荐反馈轨迹。
+2. 移动推荐只读 GET 在瞬时网络错误或 502/503/504 时最多请求三次，退避为 350 毫秒和 900 毫秒，每次重新生成时间戳和签名。`Retry-After`、429、412、400、403、451 及 `-412`、`-403`、`-352` 等限制不重试，不转换成绕过请求。移动路径仍失败时只回退到同一推荐账号的 Web 推荐。Web 会话不可用则停止。取消与切号会使迟到结果失效。空首屏或异常结构不会缓存成成功页，分页的真实空尾可以结束。公钥 GET 的瞬态重试也沿用有限次数。保留差异是本应用不共用上游全局拦截器、不伪造设备或用户轨迹，也不绕过服务端限制或重放写入、发码与换令牌请求。
+3. 移动推荐请求补齐 `idx`、查询与客户端 `mobi_app`、版本、网络、语言、设备、列与过滤参数、播放质量、登录标识、渠道和可选统计。请求头补齐设备、Fawkes、trace、环境与区域元数据，签名覆盖实际发送的查询字段。查询默认 `android_i`，客户端头与令牌归属默认 `android_hd`。显式合法的 `MOBI_APP` 同时覆盖两者，原客户端令牌仍按归属隔离。保留差异是不抄上游固定指纹、区域、渠道、网络或 `appId`，只使用本机值和已获准填写的前缀配置。
+4. 弹幕 gRPC 补齐 Device、Metadata、Fawkes、trace、locale、压缩接受与授权头，并携带可用的应用标识、渠道、BUUID 和环境值。游客、移动账号与 Web 分段备用分别构造请求，不混用 Cookie 或访问令牌。渐变、首屏填满、未播放段落滚动续载、临时缓存和直播线路保持原有调度。保留差异是不复制上游固定 `appId`、设备标识、渠道或固定网络，也不把移动游客写成登录用户。
+5. 扫码申请与轮询共用 `LOCAL_ID`，默认值为 `0`，显式配置时两处一致。短信会话继续按既有 BUVID、LOCAL_ID 或安装标识生成独立输入，不误用扫码默认 `0`，也不改写续期和推荐的身份归属。短信登录按发码、人机验证、公钥检查、生成请求、登录返回、账号校验和保存账号分阶段提示，只把固定阶段、类别和数字业务码写入诊断。当前上游与现有官方接口都只使用 `/web/key` 的 1024 位 RSA 公钥完成 app 短信登录，没有找到同时返回两套凭据且满足 2048 位下限的替代协议。保留安全下限后，发码前会停止并提示扫码。保留差异是生产环境没有获批的远端撤销入口，续期和真实双凭据签发仍由实际服务端验证，本应用不提取第三方密钥、用户令牌或伪造身份。
+
 ### 短信协议核对
 
 - 对照 `common/dial_prefix.dart` 和 `pages/login/view.dart:391–497`，将上游引用的公开区号表按区号和地区名整理为 [215 项本地清单](app/src/main/assets/dial-prefixes.txt)。无需联网读取。保留相同区号下的不同地区，支持中文名和数字搜索。文件不可用时保留大陆、日本、港澳台和美国。网页和移动的发送与登录均用所选区号。日本可输入国内格式，国际提交时移除一位前导 0。除大陆、日本和 +1 外只做数字与长度检查，最终由服务端验证。
 - 对照 `pages/login/controller.dart:123–195,504–665`，处理 -105 及成功响应中的验证地址。只解析受信 HTTPS 地址里的注册参数，不加载返回地址。参数缺失时用固定的安全中心接口取得注册信息。人机验证由 `VerifyActivity` 交给用户完成。手机号、验证码与验证证明只进入表单。
 - 对照 `http/login.dart:21–31,85–150,267–326`。使用本应用版本、真实型号、系统语言和当前地区、Android 平台、配置的应用标识和可选渠道。短信和公钥请求使用本应用 UA、语言和每次新建的跟踪标识。不会套用其他客户端的环境、实验组、分区、网络引擎、页面来源或固定设备身份。上游的第三方固定参数未照搬。若签发方要求注册设备标识、指定渠道或固定本地标识，须取得对应授权，随机安装 UUID 并不证明设备已注册。
-- 对照 `utils/login_utils.dart:113–134` 和 `utils/utils.dart:18–27`，应用进程内生成随机设备标识。按本地标识与毫秒时间生成会话摘要，挑战接续时保持不变。公钥 GET 仅在瞬时网络故障或 502/503/504 时额外尝试一次，要求 X.509 RSA 公钥至少 2048 位。用 SecureRandom 生成 16 位小写字母数字串，经标准 RSA/PKCS1 加密、Base64 和组件编码后作为 dt。签名排序及编码沿用 `utils/app_sign.dart` 的规则。对短信 POST、验证码提交和令牌轮换禁用传输重试。
+- 对照 `utils/login_utils.dart:113–134` 和 `utils/utils.dart:18–27`，应用进程内生成随机设备标识。按本地标识与毫秒时间生成会话摘要，挑战接续时保持不变。公钥 GET 仅在瞬时网络故障或 502/503/504 时额外尝试一次。公钥兼容 PEM 包装和裸 Base64 的 X.509 SubjectPublicKeyInfo，但都交给标准库解析，并保留至少 2048 位 RSA 下限。合成回归与当前官方响应都确认 `/web/key` 返回 1024 位，因此短信登录被发码前预检阻止。用 SecureRandom 生成 16 位小写字母数字串，经标准 RSA/PKCS1 加密、Base64 和组件编码后作为 dt。签名排序及编码沿用 `utils/app_sign.dart` 的规则。对短信 POST、验证码提交和令牌轮换禁用传输重试。
 
 在“我的 → 设置 → 账号与用途”中按已获授权分别打开“移动端推荐”和“移动端弹幕身份”。两项默认关闭，按本机记住选择，从下次请求起生效，无需重新构建。缺少移动客户端配置时两个开关不可用。关闭推荐开关时使用网页推荐，关闭弹幕身份时移动弹幕按游客请求，保留网页备用路径。切换不会删除移动授权或更改账号用途。
 
@@ -81,8 +89,8 @@ Android 将文件作为 asset 打包。`SpatialApplication` 实现 `MobileProvid
 
 ## 验证范围
 
-`AccountIntegrationTest` 以合成输入流代替 Android AssetManager 文件读取，沿用生产配置解析、签名、账号和请求代码。覆盖缺文件、空白、单项、仅密钥对、默认和显式标识、非法覆盖、跨客户端恢复隔离、自动本地标识、国际区号、追加挑战、迟到回调、结果不明、过期和完整授权。生产续期使用本地拦截器验证并发、重启、限流、原子写入失败、错 UID、切换账号和拒绝。固定时钟下分别核对申请、轮询、推荐的签名向量，检查客户端密钥不会进入请求和对象文本，磁盘不保存明文令牌。测试不读取开发者填写的配置。
+`AccountIntegrationTest` 以合成输入流代替 Android AssetManager 文件读取，沿用生产配置解析、签名、账号和请求代码。覆盖缺文件、空白、单项、仅密钥对、默认和显式标识、非法覆盖、跨客户端恢复隔离、自动本地标识、国际区号、追加挑战、迟到回调、结果不明、过期和完整授权。新建回归覆盖默认扫码、无配置兼容、不完整配置、短信、真实 PEM 1024 格式的发码前阻断、登录请求未发送、刷新切换、显式配置失败不降级、推荐参数和头部、瞬断与限制状态、有限退避、同账号 Web 回退、取消和切号。`MobileRecommendationsTest` 使用上游形态与本项目兼容形态的本地合成响应，覆盖缺 BV、作者与计数、`can_play`、广告、`ad_info:null`、坏卡隔离、去重、空首屏和真实分页尾。安全诊断只保存固定阶段、类别和数字业务码，不保存错误原文、登录字段、地址或响应。生产续期使用本地拦截器验证并发、重启、限流、原子写入失败、错 UID、切换账号和拒绝。固定时钟下分别核对申请、轮询、推荐的签名向量，检查客户端密钥不会进入请求和对象文本，磁盘不保存明文令牌。测试不读取开发者填写的配置。
 
 本地服务由 OkHttp 拦截器返回合成数据，时钟和存储由测试注入。固定 CID 300、第 5 段，游客 gRPC、授权 gRPC、Web 分别注入 0、1、2 条，解析得到的原始和可显示条数分别为 0/0、1/1、2/2。此差异由夹具设定。另注入 gRPC 16，验证拒绝后没有补发请求，移动凭据单独失效且 Web 保留。
 
-运行 `.\dev.ps1` 构建并跑 Debug 单测。如需覆盖所有 JVM 测试变体，可在同一工作树的 Gradle 环境运行 `.\gradlew.bat --offline test`。未安装到设备，未调用真实登录、短信、退出、撤销或写接口。实际签发、真机扫码与眼手交互、Keystore 重启恢复、日本网络下原四个视频同段对比、直播首帧和持续播放均待具备授权和设备后验证。
+运行 `.\dev.ps1` 构建并跑 Debug 单测。如需覆盖所有 JVM 测试变体，可在同一工作树的 Gradle 环境运行 `.\gradlew.bat --offline test`。本轮 `testDebugUnitTest` 共 53 个套件、472 项，0 失败、0 错误、0 跳过。共存测试包使用隔离工作树临时 Gradle 配置把 debug 的 applicationId 后缀设为 `.apitest9`，保留 Kotlin namespace、组件类和 provider authorities，测试包与正式包并存。临时覆盖文件不进入提交，生产包名也不因测试构建改变。实际签发、真机扫码与眼手交互、Keystore 重启恢复、海外网络下原四个视频同段对比、直播首帧和持续播放仍需在获批设备与授权范围内验证。

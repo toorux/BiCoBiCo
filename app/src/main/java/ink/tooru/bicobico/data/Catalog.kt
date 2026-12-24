@@ -227,7 +227,8 @@ internal fun JSONObject.backups(): List<String> {
 
 internal fun dashStream(data: JSONObject, requested: Int) = dashChoices(data,requested).firstOrNull()
 
-class ServiceError(message: String, val status: Int = 0, cause: Throwable? = null) : Exception(message,cause)
+open class ServiceError(message: String, val status: Int = 0, cause: Throwable? = null,
+                        val recoverable: Boolean = true) : Exception(message,cause)
 
 fun timeLabel(seconds: Long): String {
     val n = seconds.coerceAtLeast(0)

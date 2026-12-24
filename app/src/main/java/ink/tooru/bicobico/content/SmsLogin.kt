@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import ink.tooru.bicobico.data.Account
+import ink.tooru.bicobico.data.AuthFailure
+import ink.tooru.bicobico.data.AuthStage
 import ink.tooru.bicobico.data.SmsTicket
 import ink.tooru.bicobico.data.DialPrefix
 import ink.tooru.bicobico.data.dialPrefixes
@@ -31,8 +33,8 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     var ticket by remember { mutableStateOf<SmsTicket?>(null) }
     var remaining by remember { mutableIntStateOf(account.smsWaitSeconds()) }
     var busy by remember { mutableStateOf(false) }
-    val hint = if (account.supportsMobile) "登录时同时申请网页和移动授权" else "验证通过后，哔哩哔哩会向此号码发送短信"
-    var message by remember { mutableStateOf(hint) }
+    val idleHint = if (account.supportsMobile) "" else "验证通过后，哔哩哔哩会向此号码发送短信"
+    var message by remember { mutableStateOf(idleHint) }
     val scope = rememberCoroutineScope()
     DisposableEffect(account) { onDispose { account.cancelSms() } }
     LaunchedEffect(remaining) { if (remaining > 0) { delay(1000); remaining = account.smsWaitSeconds() } }
@@ -40,13 +42,19 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         account.cancelSms()
         ticket = null
         code = ""
-        message = hint
+        message = idleHint
     }
-    fun submit(block: suspend () -> Unit) {
+    fun submit(stage: AuthStage, block: suspend () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
-            try { block() } catch (e: Exception) { message = e.readable() }
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = AuthFailure.wrap(stage,e).message.orEmpty()
+            }
             finally { remaining = account.smsWaitSeconds(); busy = false }
         }
     }
@@ -74,7 +82,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
             Action(if (remaining > 0) "${remaining} 秒后重发" else "获取验证码",
                 enabled = !busy && remaining == 0 && number != null) {
-                submit {
+                submit(AuthStage.SEND_SMS) {
                     reset()
                     message = "正在申请验证码…"
                     ticket = account.requestSms(requireNotNull(number)) { challenge ->
@@ -85,12 +93,13 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
                 }
             }
         }
-        Text(if (phone.isNotEmpty() && number == null) "请填写${prefix.name}的有效手机号，无需输入区号" else message,
-            color = secondary, fontSize = 17.sp)
+        val status = if (phone.isNotEmpty() && number == null)
+            "请填写${prefix.name}的有效手机号，无需输入区号" else message
+        if (status.isNotBlank()) Text(status, color = secondary, fontSize = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Action("取消", onClick = cancel)
             Action("登录", true, !busy && ticket != null && code.length in 4..8) {
-                ticket?.let { current -> submit {
+                ticket?.let { current -> submit(AuthStage.LOGIN_RESPONSE) {
                     try { account.login(current,code) }
                     finally { if (current.submitted) { ticket = null; code = "" } }
                 } }

@@ -1,6 +1,8 @@
 package ink.tooru.bicobico.platform
 
 import ink.tooru.bicobico.data.AppEvent
+import ink.tooru.bicobico.data.AuthKind
+import ink.tooru.bicobico.data.AuthStage
 import ink.tooru.bicobico.data.DiagnosticRow
 import ink.tooru.bicobico.data.Metric
 import ink.tooru.bicobico.data.requestSummary
@@ -140,6 +142,9 @@ internal class DiagnosticReport(val time: Long, checks: List<CheckResult>, priva
                 appendLine("DEPTH：0 CPU / 1 NPU 均衡 / 2 NPU 爆发 / 3 NPU 持续高性能。每组最多 300 次，耗时从读帧至深度上传，不含显示。")
                 appendLine("REQUEST 阶段 " + RequestStage.entries.joinToString { "${it.id} ${it.label}" })
                 appendLine("outcome 0 成功 / 1 网络失败 / 2 HTTP 错误 / 3 业务错误 / 4 响应数据异常。")
+                appendLine("AUTH 阶段 " + AuthStage.entries.joinToString { "${it.code} ${it.label}" })
+                appendLine("AUTH 类别 " + AuthKind.entries.joinToString { "${it.code} ${it.label}" } +
+                    "。businessCode -1 表示无业务码；只记录固定数字，不含登录字段、地址或响应。")
                 appendLine("HTTP：共享客户端的请求，0 其他 / 1 站点接口 / 2 分段请求。状态码 0 为传输失败。响应头耗时不含正文下载。")
                 appendLine("DEVICE：启动时及有运行记录期间每隔至少 5 分钟采样，联网验证 1 通过 / 0 未通过。无操作期间可能没有样本。")
                 appendLine("QUALITY 记录画质切换及请求异常。画质或编码为 0 表示无对应分轨，status 为接口或播放器错误码，vipActive 为 1 有效 / 0 无效 / -1 未知。")

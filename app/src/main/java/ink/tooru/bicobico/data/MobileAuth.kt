@@ -7,6 +7,7 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.security.KeyFactory
 import java.security.interfaces.RSAPublicKey
@@ -27,7 +28,8 @@ internal class MobileClient(
     val revoke: (suspend (MobileToken) -> Unit)? = null,
     val buvid: String? = null, val channel: String? = null, val appId: Int? = null,
     // Only the signed feed query uses this value. Headers and token ownership use mobiApp.
-    val feedMobiApp: String = mobiApp
+    val feedMobiApp: String = mobiApp,
+    val qrLocalId: String = "0"
 ) {
     init { require(appKey.isNotBlank() && mobiApp.isNotBlank() && localId.isNotBlank()) }
     val audience = "$appKey/$mobiApp"
@@ -74,7 +76,10 @@ internal class MobileLease(private val config: MobileClient, initial: MobileToke
         val time = now()
         if (old.expiresAt - time > 60_000) return old
         val renew = config.renew ?: api?.let { it::refresh }
-        if (time < retryAt) denied?.let { throw ServiceError("移动续期受限，请稍后重试",it) }
+        if (time < retryAt) denied?.let {
+            throw ServiceError("移动续期受限，请稍后重试",it,
+                recoverable = it !in setOf(400,403,412,429,451,-412,-403,-352))
+        }
         if (renew == null || time < retryAt) {
             if (time < old.expiresAt) return old
             if (renew == null) clear()
@@ -111,7 +116,9 @@ internal class MobileLease(private val config: MobileClient, initial: MobileToke
             retryAt = now() + (5000L shl failures.coerceAtMost(6))
             failures++
             denied = (e as? ServiceError)?.status
-            if (e is ServiceError) throw ServiceError("移动续期受限，请稍后重试",e.status)
+            if (e is ServiceError) throw ServiceError(
+                "移动续期受限，请稍后重试",e.status,recoverable = e.recoverable
+            )
             if (old.expiresAt > now()) old else throw ServiceError("移动续期失败，请稍后重试",-101)
         }
     }
@@ -167,18 +174,25 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     private val client = http.newBuilder().singleAttempt().mobileTransport().callTimeout(10,TimeUnit.SECONDS).build()
     private val limits = EndpointLimits()
     private val calls = ApiCalls()
+    internal var retryWait: suspend (Long) -> Unit = { delay(it) }
     private val qr = "https://passport.bilibili.com/x/passport-tv-login/qrcode/"
     private val passport = "https://passport.bilibili.com/x/passport-login/"
+    private val feedBackoff = longArrayOf(350,900)
 
     private enum class Transport { FEED_GET, QR_POST, FORM_POST }
+    private fun Throwable.transientRead() =
+        (this as? IOException)?.transient() == true ||
+            (cause as? IOException)?.transient() == true
 
     private suspend fun exchange(endpoint: String, fields: Map<String,String>, transport: Transport,
-                                 check: () -> Unit = {}, device: DeviceInfo? = null): JSONObject {
+                                 check: () -> Unit = {}, device: DeviceInfo? = null,
+                                 configure: Request.Builder.() -> Unit = {}): JSONObject {
         val params = fields + mapOf("appkey" to config.appKey,"ts" to (now()/1000).toString())
         val query = params.toSortedMap().entries.joinToString("&") { encodePart(it.key)+"="+encodePart(it.value) }
         val signature = config.sign(query)
         require(signature.matches(Regex("[a-fA-F0-9]{32}")))
         val builder = device?.let { loginRequest(it,config) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
+        builder.configure()
         when (transport) {
             // Phone, verification proof and SMS code must stay out of the URL.
             Transport.FORM_POST -> builder.url(endpoint).post(formBody(params + ("sign" to signature)))
@@ -195,9 +209,15 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         return calls.execute(client,request.protectMobile(),owner = request,retry = false,check = check).use { response ->
             check()
             val after = response.header("Retry-After")
-            if (!response.isSuccessful || after != null) {
+            if (after != null) {
                 limits.record(base,response.code,after)
-                throw ServiceError("移动请求失败（HTTP ${response.code}）",response.code)
+                throw ServiceError("移动请求失败（HTTP ${response.code}）",response.code,recoverable = false)
+            }
+            if (!response.isSuccessful) {
+                limits.record(base,response.code,null)
+                val restricted = response.code in setOf(400,403,412,429,451)
+                throw ServiceError("移动请求失败（HTTP ${response.code}）",response.code,
+                    recoverable = !restricted)
             }
             val root = try { JSONObject(response.body!!.string()) }
                 catch (_: Exception) { throw ServiceError("移动响应无效") }
@@ -207,20 +227,21 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             if (code == -101) throw SignedOut()
             if (code == -105 && base.toString() == passport+"sms/send") return@use root
             if (code != 0 && !(base.toString() == qr+"poll" && code in setOf(86038,86039,86090)))
-                throw ServiceError("移动请求未获批准（$code）",code)
+                throw ServiceError("移动请求未获批准（$code）",code,
+                    recoverable = code !in setOf(-412,-403,-352,403,412,429))
             root
         }
     }
 
     suspend fun begin(): Scan {
-        val data = exchange(qr+"auth_code",mapOf("local_id" to config.localId,"platform" to "android",
+        val data = exchange(qr+"auth_code",mapOf("local_id" to config.qrLocalId,"platform" to "android",
             "mobi_app" to config.mobiApp),Transport.QR_POST).getJSONObject("data")
         return Scan(qrAddress(data.getString("url")),data.getString("auth_code").credential(),true)
     }
 
     suspend fun poll(scan: Scan): Poll {
         require(scan.mobile)
-        val root = exchange(qr+"poll",mapOf("auth_code" to scan.key,"local_id" to config.localId),Transport.QR_POST)
+        val root = exchange(qr+"poll",mapOf("auth_code" to scan.key,"local_id" to config.qrLocalId),Transport.QR_POST)
         return when (root.getInt("code")) {
             86038 -> Poll(ScanStatus.Expired)
             86039 -> Poll(ScanStatus.Waiting)
@@ -282,40 +303,97 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         if (key.isNotBlank() && code == 0 && url.isBlank()) return SmsReply(key = key.credential())
         if (key.isNotBlank() || (code != -105 && url.isBlank()))
             throw ServiceError("短信发送结果不明，请先查看手机，稍后再试")
-        return SmsReply(challenge = smsChallenge(url,device,check))
+        val challenge = try {
+            smsChallenge(url,device,check)
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.HUMAN_VERIFY,e)
+        }
+        return SmsReply(challenge = challenge)
     }
 
     suspend fun loginSms(ticket: SmsTicket, code: String, device: DeviceInfo, check: () -> Unit): Issued {
-        val pem = publicKey(device,check)
-        val dt = withContext(Dispatchers.Default) {
-            require(pem.startsWith("-----BEGIN PUBLIC KEY-----") && pem.endsWith("-----END PUBLIC KEY-----"))
-            val der = Base64.getDecoder().decode(pem.removePrefix("-----BEGIN PUBLIC KEY-----")
-                .trimEnd().removeSuffix("-----END PUBLIC KEY-----").filterNot { it.isWhitespace() })
-            val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
-            require((publicKey as RSAPublicKey).modulus.bitLength() >= 2048)
-            val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
-            cipher.init(Cipher.ENCRYPT_MODE,publicKey)
-            val nonce = smsNonce()
-            encodePart(Base64.getEncoder().encodeToString(cipher.doFinal(nonce)))
+        val publicKey = ticket.signingKey ?: throw AuthFailure.create(
+            AuthStage.PUBLIC_KEY,AuthKind.KEY_FORMAT,
+            "短信登录公钥检查未完成，验证码未提交。请使用扫码登录"
+        )
+        val dt = try {
+            withContext(Dispatchers.Default) {
+                val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+                cipher.init(Cipher.ENCRYPT_MODE,publicKey)
+                val nonce = smsNonce()
+                encodePart(Base64.getEncoder().encodeToString(cipher.doFinal(nonce)))
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            throw AuthFailure.create(AuthStage.LOGIN_REQUEST,AuthKind.REQUEST,
+                "生成短信登录请求失败，验证码未提交。请使用扫码登录",cause = e)
         }
         val fields = smsFields(ticket.number,device,config,true) +
             mapOf("code" to code,"captcha_key" to ticket.key,"dt" to dt)
-        check()
+        try {
+            check()
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
+        }
         ticket.submitted = true
-        val data = exchange(passport+"login/sms",fields,Transport.FORM_POST,check,device).getJSONObject("data")
+        val root = try {
+            exchange(passport+"login/sms",fields,Transport.FORM_POST,check,device)
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
+        }
+        val data = root.optJSONObject("data") ?: throw AuthFailure.create(
+            AuthStage.LOGIN_RESPONSE,AuthKind.RESPONSE,
+            "短信登录返回不完整，请使用扫码登录"
+        )
         if (data.optInt("status",0) != 0 || data.str("recaptcha_url").isNotBlank())
-            throw ServiceError("账号需要进一步验证，请使用扫码登录")
-        return issued(data)
+            throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.VERIFICATION_REQUIRED,
+                "账号需要进一步验证，请使用扫码登录")
+        return try {
+            issued(data)
+        } catch (e: Exception) {
+            throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.INCOMPLETE,
+                "短信登录返回的账号授权不完整，请使用扫码登录",cause = e)
+        }
     }
 
-    private suspend fun publicKey(device: DeviceInfo, check: () -> Unit): String {
-        suspend fun load() = execute(loginRequest(device,config).url(passport+"web/key"),check)
-            .getJSONObject("data").str("key").trim()
-        return try { load() } catch (e: ServiceError) {
-            if (e.status !in setOf(502,503,504) && (e.cause as? java.io.IOException)?.transient() != true) throw e
-            delay(350)
+    suspend fun prepareSmsKey(device: DeviceInfo, check: () -> Unit): RSAPublicKey {
+        val raw = try {
+            loadPublicKey(device,check)
+        } catch (e: Exception) {
+            throw AuthFailure.wrap(AuthStage.PUBLIC_KEY,e)
+        }
+        return try {
+            parseSmsPublicKey(raw)
+        } catch (e: SmsKeyException) {
+            val message = when {
+                e.kind == AuthKind.KEY_STRENGTH && e.actualBits != null ->
+                    "当前短信登录公钥为 RSA ${e.actualBits} 位，低于应用的 2048 位安全要求；" +
+                        "未发送验证码。请使用扫码登录"
+                e.kind == AuthKind.KEY_STRENGTH ->
+                    "当前短信登录公钥低于应用安全要求，未发送验证码。请使用扫码登录"
+                e.kind == AuthKind.KEY_FORMAT ->
+                    "短信登录公钥格式无效，未发送验证码。请使用扫码登录"
+                else -> "获取短信登录公钥失败，未发送验证码。请稍后重试或使用扫码登录"
+            }
+            throw AuthFailure.create(AuthStage.PUBLIC_KEY,e.kind,message,cause = e)
+        }
+    }
+
+    private suspend fun loadPublicKey(device: DeviceInfo, check: () -> Unit): String {
+        var attempt = 0
+        while (true) {
             check()
-            load()
+            try {
+                return execute(loginRequest(device,config).url(passport+"web/key"),check)
+                    .getJSONObject("data").str("key").trim()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val retry = e.transientRead() ||
+                    e is ServiceError && e.recoverable && e.status in setOf(502,503,504)
+                if (!retry || attempt++ >= 1) throw e
+                retryWait(feedBackoff[0])
+            }
         }
     }
 
@@ -336,23 +414,106 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         }
     }
 
-    suspend fun feed(index: Int, token: MobileToken, build: Int, check: () -> Unit = {}): List<Clip> {
+    private fun networkName(network: Int) = when (network) {
+        1 -> "wifi"
+        2 -> "cellular"
+        3 -> "none"
+        5 -> "ethernet"
+        else -> "other"
+    }
+
+    suspend fun feed(index: Int, token: MobileToken, device: DeviceInfo, more: Boolean,
+                     check: () -> Unit = {}): List<Clip> {
         require(token.audience == config.audience && token.expiresAt > now())
+        val locale = java.util.Locale.getDefault().toLanguageTag().replace('-','_')
         val fields = buildMap {
             put("idx",index.toString())
             put("mobi_app",config.feedMobiApp)
-            put("build",build.toString())
+            put("build",device.build.toString())
+            put("c_locale",locale)
+            config.channel?.let { put("channel",it) }
+            put("column","2")
+            put("device","phone")
+            put("device_name","android")
+            put("device_type","0")
+            put("disable_rcmd","0")
+            put("flush","8")
+            put("fnval","976")
+            put("fnver","0")
+            put("force_host","2")
+            put("fourk","1")
+            put("guidance","1")
             put("platform","android")
+            put("network",networkName(device.network()))
+            put("player_net","1")
             put("https_url_req","1")
             put("pull",(index == 0).toString())
+            put("qn","32")
+            put("recsys_mode","0")
+            put("s_locale",locale)
+            put("splash_id","")
+            put("voice_balance","0")
             put("access_key",token.access)
+            config.appId?.let { appId ->
+                put("statistics",JSONObject().put("appId",appId).put("platform",3)
+                    .put("version",device.version).put("abtest","").toString())
+            }
         }
-        val items = exchange("https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check)
-            .getJSONObject("data").getJSONArray("items")
-        return items.objects().filter { it.str("goto") == "av" && !it.has("ad_info") }.mapNotNull {
-            val args = it.optJSONObject("args")
-            video(it)?.copy(cover = it.str("cover").secureUrl(),aid = it.optLong("param"),
-                author = args?.str("up_name").orEmpty(),mid = args?.optLong("up_id") ?: 0)
-        }.distinctBy { it.key }
+        var attempt = 0
+        while (true) {
+            check()
+            try {
+                val data = exchange(
+                    "https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check,device
+                ) {
+                    header("env","prod")
+                    header("x-bili-aurora-eid","")
+                    header("x-bili-aurora-zone","")
+                }.optJSONObject("data") ?: throw ServiceError("移动推荐数据缺失")
+                val cards = mobileRecommendationCards(data,more)
+                check()
+                return cards
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val retry = e.transientRead() ||
+                    e is ServiceError && e.recoverable && e.status in setOf(502,503,504)
+                if (!retry || attempt >= feedBackoff.size) throw e
+                retryWait(feedBackoff[attempt++])
+            }
+        }
     }
+}
+
+// The endpoint has returned both PEM-wrapped and bare Base64 SubjectPublicKeyInfo. Both
+// forms still pass through the standard DER/X.509 RSA parser and the 2048-bit floor.
+internal fun parseSmsPublicKey(raw: String): RSAPublicKey {
+    val text = raw.trim()
+    if (text.length !in 64..8192) throw SmsKeyException(AuthKind.KEY_FORMAT)
+    val body = if (text.startsWith("-----BEGIN PUBLIC KEY-----")) {
+        if (!text.endsWith("-----END PUBLIC KEY-----"))
+            throw SmsKeyException(AuthKind.KEY_FORMAT)
+        text.removePrefix("-----BEGIN PUBLIC KEY-----")
+            .removeSuffix("-----END PUBLIC KEY-----")
+    } else {
+        if ("-----BEGIN" in text || "-----END" in text)
+            throw SmsKeyException(AuthKind.KEY_FORMAT)
+        text
+    }
+    val encoded = body.filterNot { it.isWhitespace() }
+    if (encoded.isEmpty()) throw SmsKeyException(AuthKind.KEY_FORMAT)
+    val der = try {
+        Base64.getDecoder().decode(encoded)
+    } catch (e: IllegalArgumentException) {
+        throw SmsKeyException(AuthKind.KEY_FORMAT,cause = e)
+    }
+    val key = try {
+        KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
+    } catch (e: Exception) {
+        throw SmsKeyException(AuthKind.KEY_FORMAT,cause = e)
+    }
+    if (key !is RSAPublicKey) throw SmsKeyException(AuthKind.KEY_FORMAT)
+    val bits = key.modulus.bitLength()
+    if (bits < 2048) throw SmsKeyException(AuthKind.KEY_STRENGTH,bits)
+    return key
 }

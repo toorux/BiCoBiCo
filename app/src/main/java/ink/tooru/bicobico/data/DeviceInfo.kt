@@ -51,15 +51,31 @@ private fun Buffer.field(index: Int, value: String?) {
 
 private fun metadata(block: Buffer.() -> Unit) = Buffer().apply(block).readByteString().base64()
 
-internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token: MobileToken?) {
+internal fun biliTraceId() =
+    java.util.UUID.randomUUID().toString().replace("-","").let { "$it:${it.take(16)}:0:0" }
+
+internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token: MobileToken?,
+                                           buvid: String? = null, channel: String? = null,
+                                           appId: Int? = null) {
     if (token != null) {
         require(app != null && token.audience.endsWith("/$app"))
         header("authorization","identify_v1 ${token.access}")
     }
+    header("x-bili-trace-id",biliTraceId())
+    if (!buvid.isNullOrBlank()) header("buvid",buvid)
+    header("x-bili-fawkes-req-bin",metadata {
+        field(1,app)
+        field(2,"prod")
+        field(3,java.util.UUID.randomUUID().toString().replace("-","").take(16))
+    })
     header("x-bili-device-bin",metadata {
+        appId?.takeIf { it > 0 }?.let { uint(8); uint(it) }
         uint(16); uint(info.build)
+        field(3,buvid)
         field(4,app)
         field(5,"android")
+        field(6,"android")
+        field(7,channel)
         field(8,info.brand)
         field(9,info.model)
         field(10,info.os)
@@ -71,6 +87,8 @@ internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token
         field(2,app)
         field(3,"android")
         uint(32); uint(info.build)
+        field(5,channel)
+        field(6,buvid)
         field(7,"android")
     })
 }

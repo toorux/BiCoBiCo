@@ -33,7 +33,8 @@ internal class AssetMobileProvider(private val installationId: () -> String = { 
         val localId = field("LOCAL_ID") ?: field("BUVID") ?: installationId()
         MobileClient(key,app,localId,buvid = field("BUVID"),channel = field("CHANNEL"),
             feedMobiApp = overrideApp ?: DEFAULT_FEED_MOBI_APP,
-            appId = field("APP_ID")?.toIntOrNull()?.takeIf { it > 0 },sign = { query ->
+            appId = field("APP_ID")?.toIntOrNull()?.takeIf { it > 0 },
+            qrLocalId = field("LOCAL_ID") ?: "0",sign = { query ->
             val digest = MessageDigest.getInstance("MD5")
             digest.update(query.encodeToByteArray())
             digest.digest(secret.encodeToByteArray()).joinToString("") { "%02x".format(it) }

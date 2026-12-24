@@ -88,7 +88,8 @@ internal class EndpointLimits {
         val key = url.host + url.encodedPath
         val wait = waits[key] ?: return
         if (wait.until <= now) { waits.remove(key); return }
-        throw ServiceError("请求受限（${wait.code}），请 ${(wait.until-now-1)/1000+1} 秒后重试",wait.code)
+        throw ServiceError("请求受限（${wait.code}），请 ${(wait.until-now-1)/1000+1} 秒后重试",wait.code,
+            recoverable = false)
     }
 
     @Synchronized fun record(url: okhttp3.HttpUrl, status: Int, after: String?, feed: Boolean = false) {
@@ -101,7 +102,7 @@ internal class EndpointLimits {
         val key = url.host + url.encodedPath
         if ((waits[key]?.until ?: 0) < until) waits[key] = WebWait(until,status)
         val reason = if (status == -352) "需要验证" else "请求受限"
-        throw ServiceError("$reason（$status），请稍后重试",status)
+        throw ServiceError("$reason（$status），请稍后重试",status,recoverable = false)
     }
 }
 
@@ -122,6 +123,7 @@ internal class WebRequests(
         }
     @Volatile var lease: MobileLease? = null
     @Volatile var dmApp: String? = null
+    @Volatile var dmConfig: MobileClient? = null
     var deviceInfo: DeviceInfo? = null
     var updateCookies: (suspend (String,List<okhttp3.Cookie>) -> Unit)? = null
 

@@ -88,17 +88,23 @@ internal fun grpcBody(plain: ByteArray): ByteArray {
 }
 
 internal fun mobileRequest(cid: Long, part: Long, info: DeviceInfo? = null, app: String? = null,
-                           token: MobileToken? = null): Request {
+                           token: MobileToken? = null, buvid: String? = null, channel: String? = null,
+                           appId: Int? = null): Request {
     val body = grpcBody(mobileSegmentRequest(cid,part))
+    val userAgent = info?.let { "BiCoBiCo/${it.version} (Android ${it.os}) grpc-okhttp" }
+        ?: "BiCoBiCo/Android grpc-okhttp"
     return Request.Builder().url(DM_URL)
         .apply {
             require(info != null || token == null)
-            if (info != null) deviceHeaders(info,app,token)
+            if (info != null) deviceHeaders(info,app,token,buvid,channel,appId)
             if (body[0].toInt() == 1) header("grpc-encoding","gzip")
         }
-        .header("User-Agent","BiCoBiCo/Android grpc-okhttp")
+        .header("User-Agent",userAgent)
         .header("te","trailers").header("grpc-accept-encoding","gzip,identity")
+        .header("gzip-accept-encoding","gzip,identity")
         .header("grpc-timeout","8S").header("x-bili-locale-bin",localeMetadata())
+        .header("x-bili-gaia-vtoken","").header("x-bili-aurora-zone","")
+        .header("x-bili-exps-bin","")
         .post(oneShot(body.toRequestBody("application/grpc".toMediaType())))
         .build().protectMobile()
 }
@@ -151,12 +157,13 @@ internal suspend fun WebRequests.segment(clip: Clip, part: Long, web: Boolean): 
 internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolean, client: OkHttpClient,
                                              readTrailers: (Response) -> Headers = Response::trailers): Segment {
     checkSession()
-    val app = if (web) null else dmApp
-    val token = if (app == null) null else lease?.acquire()?.takeIf { app == dmApp }
+    val config = if (web) null else dmConfig
+    val app = config?.mobiApp
+    val token = if (web || dmApp == null) null else lease?.acquire()?.takeIf { app == dmApp }
     checkSession()
     val sent = auth
     val request = if (web) segmentRequest(clip,part) else
-        mobileRequest(clip.cid,part,deviceInfo,app.takeIf { token != null },token)
+        mobileRequest(clip.cid,part,deviceInfo,app,token,config?.buvid,config?.channel,config?.appId)
     dmLimits.check(request.url)
     var received: Response? = null
     return try {

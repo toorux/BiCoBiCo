@@ -1,0 +1,269 @@
+package ink.tooru.bicobico.data
+
+import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+
+class MobileRecommendationsTest {
+    private val device = DeviceInfo(23,"1.3.2","PICO","B3110","15") { 1 }
+
+    private fun sign(query: String): String {
+        val digest = MessageDigest.getInstance("MD5")
+        digest.update(query.encodeToByteArray())
+        return digest.digest("fixture-secret".encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    private fun response(request: Request, code: Int, body: String, retryAfter: String? = null) =
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+            .header("Content-Type","application/json")
+            .apply { retryAfter?.let { header("Retry-After",it) } }
+            .body(body.toResponseBody()).build()
+
+    private fun api(http: OkHttpClient, clock: () -> Long = { 1700000000000L }) =
+        MobileApi(MobileClient(
+            appKey = "fixture-key",
+            mobiApp = "android_hd",
+            localId = "fixture-local",
+            sign = { query -> sign(query) },
+            feedMobiApp = "android_i"
+        ),http,clock)
+
+    private fun token(clock: Long = 1700000000000L) =
+        MobileToken(7,"fixture-key/android_hd","fixture-access","fixture-refresh",clock + 3_600_000)
+
+    @Test fun parsesUpstreamMobileCardsWithFullMetadataAndIsolatesBadCards() {
+        val data = JSONObject("""
+        {
+          "track_id":"home-track",
+          "items":[
+            {
+              "card_goto":"av","title":"upstream","cover":"http://i0.hdslb.com/cover.jpg",
+              "param":"2","player_args":{"aid":2,"cid":300,"duration":125},
+              "cover_left_text_1":"1.2万播放","cover_left_text_2":"345弹幕",
+              "args":{"up_name":"fixture-up","up_id":77,"tname":"fixture-tag"},
+              "can_play":1,"ad_info":null,"track_id":"card-track",
+              "dimension":{"width":1920,"height":1080,"rotate":0}
+            },
+            {
+              "card_goto":"av","title":"duplicate","param":"2",
+              "player_args":{"aid":2,"cid":301,"duration":1},"can_play":1
+            },
+            {"card_goto":"ad_av","title":"ad","bvid":"BV1ad0000000","can_play":1},
+            {"card_goto":"ad_web_s","title":"ad","bvid":"BV1ad0000001","can_play":1},
+            {
+              "card_goto":"av","title":"ad-info","bvid":"BV1ad0000002",
+              "can_play":1,"ad_info":{"creative_id":9}
+            },
+            {"card_goto":"av","title":"blocked","bvid":"BV1blocked00","can_play":0},
+            {"card_goto":"bangumi","title":"pgc","bvid":"BV1pgc000000","can_play":1},
+            {"card_goto":"av","title":"broken","player_args":"bad","param":"not-a-number"},
+            {
+              "goto":"av","bvid":"BVlegacy","title":"legacy",
+              "pic":"//i0.hdslb.com/legacy.jpg","param":"88","cid":9,"duration":22,
+              "args":{"up_name":"legacy-up","up_id":88,"tname":"legacy-tag"},
+              "stat":{"view":9,"danmaku":4},"can_play":1
+            }
+          ]
+        }
+        """)
+        val cards = mobileRecommendationCards(data,false)
+        assertEquals(2,cards.size)
+        val first = cards.first()
+        assertEquals("BV1xx411c7mD",first.bvid)
+        assertEquals(2L,first.aid)
+        assertEquals(300L,first.cid)
+        assertEquals(125L,first.duration)
+        assertEquals("upstream",first.title)
+        assertEquals("fixture-up",first.author)
+        assertEquals("https://i0.hdslb.com/cover.jpg",first.cover)
+        assertEquals(12_000L,first.views)
+        assertEquals(345L,first.danmaku)
+        assertEquals(77L,first.mid)
+        assertEquals("fixture-tag",first.tag)
+        assertEquals("card-track",first.recommendationTrack)
+        assertEquals(1920f / 1080f,first.videoAspect!!,0.0001f)
+        val legacy = cards.last()
+        assertEquals("BVlegacy",legacy.bvid)
+        assertEquals(88L,legacy.aid)
+        assertEquals(9L,legacy.cid)
+        assertEquals(22L,legacy.duration)
+        assertEquals("legacy-up",legacy.author)
+        assertEquals("https://i0.hdslb.com/legacy.jpg",legacy.cover)
+        assertEquals(9L,legacy.views)
+        assertEquals(4L,legacy.danmaku)
+        assertEquals("home-track",legacy.recommendationTrack)
+    }
+
+    @Test fun emptyFirstPageRequiresFallbackButEmptyLaterPageIsRealPaginationEnd() {
+        assertThrows(ServiceError::class.java) {
+            mobileRecommendationCards(JSONObject("""{"items":[]}"""),false)
+        }
+        assertThrows(ServiceError::class.java) {
+            mobileRecommendationCards(JSONObject("""{"items":{}}"""),false)
+        }
+        assertThrows(ServiceError::class.java) {
+            mobileRecommendationCards(JSONObject("{}"),false)
+        }
+        assertTrue(mobileRecommendationCards(JSONObject("""{"items":[]}"""),true).isEmpty())
+        assertThrows(ServiceError::class.java) {
+            mobileRecommendationCards(JSONObject("""{"items":{}}"""),true)
+        }
+    }
+
+    @Test fun cacheDetailAndContinuousQueueRetainPlaybackIdentity() {
+        val bvid = requireNotNull(aidToBvid(2))
+        val data = JSONObject("""
+        {"track_id":"page-track","items":[{
+          "card_goto":"av","title":"cached","cover":"https://i0.hdslb.com/c.jpg",
+          "player_args":{"aid":2,"cid":300,"duration":125},"param":"2",
+          "args":{"up_name":"up","up_id":7},"cover_left_text_1":"12","cover_left_text_2":"3",
+          "can_play":1,"ad_info":null
+        }]}
+        """)
+        val card = mobileRecommendationCards(data,false).single()
+        assertEquals("page-track",card.recommendationTrack)
+        val decoded = requireNotNull(HomeRecommendations.decode(
+            HomeRecommendations(listOf(card),2).encode()
+        ))
+        val cached = decoded.cards.single()
+        assertEquals(bvid,cached.bvid)
+        assertEquals(2L,cached.aid)
+        assertEquals(300L,cached.cid)
+        assertEquals(125L,cached.duration)
+        assertEquals(12L,cached.views)
+        assertEquals(3L,cached.danmaku)
+        assertEquals("page-track",cached.recommendationTrack)
+        assertEquals(2,decoded.nextIndex)
+
+        val detail = ordinaryDetail(cached,JSONObject("""
+        {
+          "bvid":"$bvid","aid":2,"cid":999,"title":"base","pic":"https://i0.hdslb.com/c.jpg",
+          "owner":{"name":"up","mid":7},
+          "pages":[
+            {"cid":300,"page":1,"part":"wanted part","duration":125},
+            {"cid":301,"page":2,"part":"other part","duration":90}
+          ]
+        }
+        """))
+        assertEquals(300L,detail.clip.cid)
+        assertEquals("wanted part",detail.clip.title)
+        assertEquals(125L,detail.clip.duration)
+
+        val queue = WatchQueue(WatchFilter()).append(listOf(card)).append(listOf(card)).start().next()
+        assertEquals(bvid,queue.history.single().bvid)
+        assertTrue(queue.upcoming.isEmpty())
+        assertEquals(300L,queue.current!!.cid)
+    }
+
+    @Test fun transientAndGatewayFailuresRetryWithFreshTimestampAndSignature() = runBlocking {
+        val requests = CopyOnWriteArrayList<Request>()
+        val signed = CopyOnWriteArrayList<String>()
+        var clock = 1700000000000L
+        var attempt = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            attempt++
+            when (attempt) {
+                1 -> throw IOException("fixture disconnect")
+                2 -> response(request,503,"")
+                else -> response(request,200,ok("""{"items":[{
+                    "card_goto":"av","title":"retried","cover":"https://i0.hdslb.com/r.jpg",
+                    "player_args":{"aid":2,"cid":300,"duration":60},"param":"2",
+                    "args":{"up_name":"up","up_id":7},"can_play":1,"ad_info":null
+                }]}"""))
+            }
+        }.build()
+        val api = MobileApi(MobileClient(
+            "fixture-key","android_hd","fixture-local",
+            sign = { query -> signed += query; sign(query) },
+            feedMobiApp = "android_i"
+        ),http) { clock }
+        val waits = mutableListOf<Long>()
+        api.retryWait = {
+            waits += it
+            clock += 1000
+        }
+        val cards = api.feed(0,token(clock),device,false)
+        assertEquals("retried",cards.single().title)
+        assertEquals(listOf(350L,900L),waits)
+        assertEquals(3,requests.size)
+        assertEquals(3,signed.size)
+        assertEquals(3,requests.map { it.url.queryParameter("ts") }.toSet().size)
+        requests.forEachIndexed { index, request ->
+            val query = request.url.encodedQuery!!.substringBefore("&sign=")
+            assertEquals(signed[index],query)
+            assertEquals(sign(query),request.url.queryParameter("sign"))
+            assertEquals((1700000000L + index).toString(),request.url.queryParameter("ts"))
+        }
+    }
+
+    @Test fun gatewayRetriesAreFiniteAndRestrictionsAreNotRetried() = runBlocking {
+        for (status in listOf(502,503,504,400,403,429)) {
+            val requests = CopyOnWriteArrayList<Request>()
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                requests += chain.request()
+                response(chain.request(),status,"")
+            }.build()
+            val api = api(http)
+            val waits = mutableListOf<Long>()
+            api.retryWait = { waits += it }
+            val failure = runCatching { api.feed(0,token(),device,false) }.exceptionOrNull()
+            assertTrue(failure is ServiceError && failure.status == status)
+            if (status in setOf(502,503,504)) {
+                assertEquals(3,requests.size)
+                assertEquals(listOf(350L,900L),waits)
+            } else {
+                assertEquals(1,requests.size)
+                assertTrue(waits.isEmpty())
+                assertFalse((failure as ServiceError).recoverable)
+            }
+        }
+    }
+
+    @Test fun retryAfterStopsWithoutFallingBackOrReplaying() = runBlocking {
+        val requests = CopyOnWriteArrayList<Request>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request()
+            response(chain.request(),503,"",retryAfter = "7")
+        }.build()
+        val api = api(http)
+        val waits = mutableListOf<Long>()
+        api.retryWait = { waits += it }
+        val failure = runCatching { api.feed(0,token(),device,false) }.exceptionOrNull()
+        assertTrue(failure is ServiceError && !failure.recoverable && failure.status == 503)
+        assertEquals(1,requests.size)
+        assertTrue(waits.isEmpty())
+    }
+
+    @Test fun cancellationWhileWaitingStopsTheRetryLoop() = runBlocking {
+        val requests = CopyOnWriteArrayList<Request>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request()
+            throw IOException("fixture disconnect")
+        }.build()
+        val api = api(http)
+        val waiting = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+        api.retryWait = {
+            waiting.complete(Unit)
+            never.await()
+        }
+        val job = async { api.feed(0,token(),device,false) }
+        waiting.await()
+        job.cancelAndJoin()
+        assertEquals(1,requests.size)
+    }
+
+    private fun ok(data: String) = """{"code":0,"data":$data}"""
+}

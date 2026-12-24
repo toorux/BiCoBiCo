@@ -27,6 +27,19 @@ class DiagnosticsTest {
         assertTrue(stored.all { it.matches(Regex("""[0-9]+ [A-Z_]+""")) })
     }
 
+    @Test fun authorizationDiagnosticsUseOnlyFixedNumbersAndSafeMessages() {
+        val now = 1735689601000L
+        val row = DiagnosticRow.parse("$now AUTH 2 10 200")
+        assertNotNull(row)
+        assertEquals(listOf(2L,10L,200L),row!!.values)
+        assertNull(DiagnosticRow.parse("$now AUTH 2 10 token=secret"))
+        val sensitive = "tel=private&code=654321&response=secret"
+        val failure = AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,IllegalStateException(sensitive))
+        assertFalse(failure.message.orEmpty().contains("private") ||
+            failure.message.orEmpty().contains("654321") || failure.message.orEmpty().contains("secret"))
+        assertTrue(failure.message.orEmpty().contains("扫码登录"))
+    }
+
     @Test fun exportRebuildsOnlyKnownRecordsAcrossRestarts() {
         File(directory.root, "events.log").writeText(
             "1735689600 START\n1735689601 START token=secret\n1735689602 https://example.com\n" +
@@ -78,7 +91,8 @@ class DiagnosticsTest {
                 files[entry.name] = zip.readBytes().decodeToString()
             }
         }
-        assertEquals(13,files.size)
+        assertEquals(14,files.size)
+        assertTrue(files.getValue("auth.csv").startsWith("utc,stage,category,businessCode"))
         assertTrue(files.getValue("request.csv").contains("3,412,0,2"))
         assertTrue(files.getValue("01-summary.txt").contains("首页推荐 · HTTP 412"))
         assertTrue(files.getValue("01-summary.txt").contains("播放地址 · 业务码 -352"))

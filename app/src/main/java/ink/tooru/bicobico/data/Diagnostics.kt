@@ -46,6 +46,7 @@ internal enum class Metric(val columns: String) {
     TRACK("sessionStartMs,audio,routeIndex,reading,status"),
     CDN("sessionStartMs,audio,reason,fromRoute,toRoute,bitsPerSecond,bufferedMs"),
     REQUEST("stage,httpCode,businessCode,outcome"),
+    AUTH("stage,category,businessCode"),
     HTTP("scope,httpCode,headersMs"),
     PLAY("sessionStartMs,engine,live,quality,width,height,readyMs,bufferCount,bufferMs,phase,errorCode,speedPercent,firstFrameMs,renderedFrames,droppedFrames,playingMs"),
     DEPTH("sessionStartMs,backend,width,height,sourceFps,samples,minMs,meanMs,p95Ms,maxMs,thermal"),

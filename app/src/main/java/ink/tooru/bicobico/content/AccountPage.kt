@@ -28,24 +28,24 @@ import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.*
 
 @Composable
-private fun QrLogin(account: Account, dual: Boolean, cancel: () -> Unit) {
+private fun QrLogin(account: Account, cancel: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var status by remember { mutableStateOf("正在获取二维码…") }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt,dual) {
+    LaunchedEffect(attempt) {
         failed = false
         qr = null
         status = "正在获取二维码…"
         var active: Scan? = null
         try {
-            val scan = account.begin(dual)
+            val scan = account.begin()
             active = scan
             qr = withContext(Dispatchers.Default) { qrBitmap(scan.url) }
             status = "请用哔哩哔哩手机客户端扫码"
             val deadline = scan.deadline
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                delay(if (dual) 1000 else 2500)
+                delay(if (scan.mobile) 1000 else 2500)
                 when (account.poll(scan)) {
                     ScanStatus.Waiting -> Unit
                     ScanStatus.Confirm -> { qr = null; status = "已扫码，请在手机上确认登录" }
@@ -242,14 +242,15 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
 
 @Composable
 private fun Login(account: Account, cancel: () -> Unit) {
-    var mode by remember { mutableIntStateOf(0) }
+    var sms by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("网页扫码", mode == 0) { mode = 0 }
-            if (account.supportsMobile) Action("网页与移动授权",mode == 2) { mode = 2 }
-            Action("手机验证码", mode == 1) { mode = 1 }
+            Action("扫码登录", !sms) { sms = false }
+            Action("手机验证码", sms) { sms = true }
         }
-        if (mode == 1) SmsLogin(account, cancel) else key(mode) { QrLogin(account,mode == 2,cancel) }
+        key(sms) {
+            if (sms) SmsLogin(account, cancel) else QrLogin(account,cancel)
+        }
     }
 }
 

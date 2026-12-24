@@ -4,9 +4,9 @@ import java.io.InputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.interfaces.RSAPublicKey
 import java.util.Calendar
 import java.util.Locale
-import java.util.UUID
 
 internal data class DialPrefix(val cid: String, val name: String) {
     fun number(input: String): SmsNumber? {
@@ -44,6 +44,7 @@ internal fun dialPrefixes(open: () -> InputStream): List<DialPrefix> {
 
 internal class SmsTicket(val number: SmsNumber, val owner: WebRequests, var deadline: Long) {
     var key = ""
+    var signingKey: RSAPublicKey? = null
     var submitted = false
 }
 
@@ -99,5 +100,5 @@ internal fun loginRequest(device: DeviceInfo, config: MobileClient) = okhttp3.Re
     .apply { config.buvid?.let { header("buvid",it) } }
     .header("app-key",config.mobiApp)
     .header("User-Agent","BiCoBiCo/${device.version} (Android ${device.os})")
-    .header("x-bili-trace-id",UUID.randomUUID().toString().replace("-",""))
+    .header("x-bili-trace-id",biliTraceId())
     .header("Accept-Language",Locale.getDefault().toLanguageTag())
