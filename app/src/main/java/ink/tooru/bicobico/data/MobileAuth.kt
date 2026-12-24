@@ -9,8 +9,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-// Implement on the application's own Application only after the corresponding grants are issued.
-// The signing implementation owns key custody. No app secret, third-party client or OAuth fallback.
+// The provider owns signing. Only the approved public identity and callback reach the API.
 internal interface MobileProvider {
     val mobileClient: MobileClient?
 }

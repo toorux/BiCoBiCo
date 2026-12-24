@@ -45,7 +45,7 @@ private fun QrLogin(account: Account, dual: Boolean, cancel: () -> Unit) {
             status = "请用哔哩哔哩手机客户端扫码"
             val deadline = scan.deadline
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                delay(2500)
+                delay(if (dual) 1000 else 2500)
                 when (account.poll(scan)) {
                     ScanStatus.Waiting -> Unit
                     ScanStatus.Confirm -> { qr = null; status = "已扫码，请在手机上确认登录" }

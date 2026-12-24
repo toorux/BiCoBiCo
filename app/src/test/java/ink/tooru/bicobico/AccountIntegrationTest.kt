@@ -60,6 +60,7 @@ class AccountIntegrationTest {
             "/x/passport-login/web/login/sms" -> ok("""{"status":0}""")
             RequestStage.CONTEXT.path -> ok("""{"b_3":"test","b_4":"test"}""")
             RequestStage.NAV.path -> ok("""{"isLogin":true,"mid":$id,"uname":"user$id","wbi_img":$images}""")
+            RequestStage.HOME.path -> ok("""{"item":[{"bvid":"BVweb","title":"web"}]}""")
             "/login/exit/v2" -> """{"code":$logoutCode}"""
             "/x/v2/feed/index" -> ok("""{"items":[{"goto":"av","bvid":"BVtest","title":"test","param":"5"}]}""")
             "/x/test" -> { block?.invoke(); ok("{}") }
@@ -72,18 +73,68 @@ class AccountIntegrationTest {
                 if (path == "/x/test") responseCookie?.let { addHeader("Set-Cookie",it) }
             }.build()
     }.build()
-    private val config = MobileClient("local","test-app","test-id",true,true,sign = {
-        val keys = it.split('&').map { field -> field.substringBefore('=') }
-        assertEquals(keys.sorted(),keys)
-        assertTrue("appkey=local" in it.split('&'))
-        "a".repeat(32)
-    })
+    private val credentials = "APP_KEY=local\nAPP_SECRET=synthetic-only\n"
+    private val identity = "MOBI_APP=test-app\nLOCAL_ID=test-id\n"
+    private fun provider(contents: String?): MobileProvider = AssetMobileProvider { path ->
+        assertEquals("mobile-auth.properties",path)
+        contents?.byteInputStream() ?: throw IOException()
+    }
+    private val authorized = provider(credentials + identity + "ENABLE_DM=true\nENABLE_FEED=true")
+    private val config = requireNotNull(authorized.mobileClient)
     private fun account(client: MobileClient? = config) =
         Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
     private suspend fun Account.loginDual() = assertEquals(ScanStatus.Done,poll(begin(true)))
 
+    @Test fun incompleteAssetKeepsWebLoginAndNeverRequestsMobileAuth() = runBlocking {
+        for (contents in listOf(null,"","APP_KEY=\nAPP_SECRET=\n",identity + "APP_KEY=local",
+            identity + "APP_SECRET=synthetic-only",identity + "APP_KEY=local\nAPP_SECRET= \t",
+            credentials,credentials + "LOCAL_ID=test-id",credentials + "MOBI_APP=test-app",
+            credentials + identity + "bad=\\uxxxx")) {
+            val a = account(provider(contents).mobileClient)
+            assertFalse(a.supportsMobile)
+            assertTrue(runCatching { a.begin(true) }.isFailure)
+            assertTrue(requests.isEmpty())
+        }
+        val web = account(provider("").mobileClient)
+        assertEquals(ScanStatus.Done,web.poll(web.begin()))
+        assertNotNull(web.web.auth)
+        assertNull(web.videoWeb.lease)
+        assertTrue(requests.none { it.url.encodedPath.contains("passport-tv-login") })
+    }
+
+    @Test fun qrGrantAloneDoesNotEnableFeedOrIdentifiedDm() = runBlocking {
+        val qr = requireNotNull(provider(credentials + identity).mobileClient)
+        val a = account(qr)
+        a.loginDual()
+        assertFalse(qr.feed)
+        assertEquals("BVweb",a.recommendations(0,false).single().bvid)
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        assertNull(requests.last().url.queryParameter("access_key"))
+        assertNull(a.videoWeb.dmApp)
+        assertNull(qr.renew)
+        assertFalse(a.canRevoke(11))
+    }
+
+    @Test fun feedUsesAssignedAccountAndAnonymousNeverBorrowsToken() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.HOME,11)
+        assertEquals("BVtest",a.recommendations(0,false).single().bvid)
+        assertTrue(requests.last().url.queryParameter("access_key") == "test-access-11")
+        assertNull(requests.last().header("Cookie"))
+        assertEquals(22L,a.videoWeb.lease!!.acquire().mid)
+        a.assign(Purpose.HOME,0)
+        assertEquals("BVweb",a.recommendations(0,false).single().bvid)
+        assertNull(requests.last().url.queryParameter("access_key"))
+        assertFalse(requests.last().header("Cookie").orEmpty().contains("SESSDATA"))
+    }
+
     @Test fun qrThroughNavAndEncryptedRestart() = runBlocking {
         val a = account()
+        assertTrue(a.supportsMobile)
+        assertSame(config,authorized.mobileClient)
         val scan = a.begin(true)
         code = 86039
         assertEquals(ScanStatus.Waiting,a.poll(scan))
@@ -93,6 +144,9 @@ class AccountIntegrationTest {
         assertEquals(ScanStatus.Done,a.poll(scan))
         assertEquals(11L,a.user!!.id)
         assertTrue(requests.take(4).all { it.header("Cookie") == null && it.body!!.isOneShot() && it.url.queryParameter("sign") != null })
+        // Independent vectors for the fixture's timestamp, sorted fields and synthetic key pair.
+        assertTrue(requests.first().url.queryParameter("sign") == "5110a18489c967de78f83cfd26a4faaa")
+        assertTrue(requests[1].url.queryParameter("sign") == "c70a71bb1ec14193dc8cb036b3acaaea")
         assertFalse(disk!!.decodeToString().contains("test-access"))
         val restored = account()
         restored.restore()
@@ -100,6 +154,9 @@ class AccountIntegrationTest {
         assertEquals(11L,restored.historyId)
         assertEquals("BVtest",restored.recommendations(0,false).single().bvid)
         val rest = requests.last()
+        assertTrue(rest.url.queryParameter("sign") == "244690a6e1fb17db1e3c0eca5ccd1516")
+        assertFalse(listOf(authorized,config,config.sign,requests,store.load()).joinToString().contains("synthetic-only"))
+        assertTrue(requests.none { "synthetic-only" in it.url.toString() || "synthetic-only" in it.headers.toString() })
         assertNull(rest.header("Cookie"))
         assertNull(rest.header("authorization"))
         assertEquals("test-access-11",rest.url.queryParameter("access_key"))
@@ -283,7 +340,10 @@ class AccountIntegrationTest {
         assertEquals(listOf(0,1,2),values.map { it.raw })
         assertEquals(listOf(0,1,2),values.map { it.rows.size })
         assertNull(seen[0].header("authorization"))
-        assertNotNull(seen[1].header("authorization"))
+        assertTrue(seen[1].header("authorization") == "identify_v1 test-access-11")
+        val metadata = java.util.Base64.getDecoder().decode(seen[1].header("x-bili-metadata-bin")).decodeToString()
+        assertTrue("test-access-11" in metadata && "test-app" in metadata)
+        assertFalse("synthetic-only" in metadata)
         seen.take(2).forEach {
             assertNull(it.header("Cookie"))
             assertArrayEquals(mobileSegmentRequest(300,5),it.segmentPayload())

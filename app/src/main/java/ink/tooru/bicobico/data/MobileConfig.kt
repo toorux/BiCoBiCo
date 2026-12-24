@@ -1,0 +1,33 @@
+package ink.tooru.bicobico.data
+
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.Properties
+
+// Packaged credentials are extractable. Only use a grant that permits client-side signing.
+internal class AssetMobileProvider(private val open: (String) -> InputStream) : MobileProvider {
+    override val mobileClient: MobileClient? by lazy {
+        val fields = Properties()
+        try {
+            open("mobile-auth.properties").bufferedReader(Charsets.UTF_8).use { fields.load(it) }
+        } catch (_: IOException) {
+            return@lazy null
+        } catch (_: IllegalArgumentException) {
+            return@lazy null // Invalid properties escape. Never log the input.
+        }
+        fun field(name: String) = fields.getProperty(name)?.trim()?.takeIf {
+            it.isNotBlank() && it.all { c -> c.code in 33..126 }
+        }
+        val key = field("APP_KEY")?.takeUnless { '/' in it } ?: return@lazy null
+        val secret = field("APP_SECRET") ?: return@lazy null
+        val app = field("MOBI_APP")?.takeUnless { '/' in it } ?: return@lazy null
+        val localId = field("LOCAL_ID") ?: return@lazy null
+        MobileClient(key,app,localId,dm = field("ENABLE_DM") == "true",
+            feed = field("ENABLE_FEED") == "true",sign = { query ->
+                val digest = MessageDigest.getInstance("MD5")
+                digest.update(query.encodeToByteArray())
+                digest.digest(secret.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+            })
+    }
+}
