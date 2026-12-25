@@ -1,6 +1,16 @@
 package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -73,15 +83,57 @@ internal fun SeasonPage(account: Account, source: Clip, open: (Clip) -> Unit, ba
     }
 }
 
+// Touch and hand drags go to VerticalPager. Compose scroll containers skip mouse drags.
+@Composable
+private fun Modifier.seasonCoverInput(open: () -> Unit): Modifier {
+    val onOpen by rememberUpdatedState(open)
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                event.changes.forEach { change ->
+                    val wheel = change.scrollDelta
+                    if (!change.isConsumed && wheel.y > kotlin.math.abs(wheel.x)) {
+                        change.consume()
+                        onOpen()
+                    }
+                }
+            }
+        }
+    }.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Mouse) return@awaitEachGesture
+            var dragging = false
+            while (true) {
+                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed) break
+                val delta = change.position - down.position
+                if (!dragging) {
+                    if (!change.pressed) break
+                    if (delta.getDistance() <= viewConfiguration.touchSlop) continue
+                    if (-delta.y <= kotlin.math.abs(delta.x)) break
+                    dragging = true
+                }
+                change.consume()
+                if (!change.pressed) {
+                    if (-delta.y >= 42.dp.toPx()) onOpen()
+                    break
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: () -> Unit,
-                       play: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+                       play: () -> Unit, onScrollDown: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     val first = data.groups.firstOrNull()?.second?.firstOrNull()
     val artwork = clip?.cover?.takeIf { clip != first && it.isNotBlank() } ?: data.backdrop
     // Sibling offsets are relative to the window. Keep the image and both gradients at zero.
-    val infoLayer = Modifier.zOffset { 20.dp.toPx() }
-    val titleLayer = Modifier.zOffset { 40.dp.toPx() }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF101115))) {
+    val foreground = Modifier.zOffset { 40.dp.toPx() }
+    BoxWithConstraints(Modifier.fillMaxSize().seasonCoverInput(onScrollDown).background(Color(0xFF101115))) {
         val inset = maxWidth * .052f
         val titleSize = (maxHeight.value * .072f).coerceIn(42f,72f)
         if (artwork.isNotBlank()) {
@@ -95,18 +147,18 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
             .12f to Color.Transparent,.53f to Color.Black.copy(.14f),
             .83f to Color.Black.copy(.72f),1f to Color.Black.copy(.91f)
         )))
-        Box(Modifier.padding(38.dp).then(infoLayer).clip(CircleShape).background(if (primary.red < .5f) Color.White.copy(.86f)
+        Box(Modifier.padding(52.dp).then(foreground).clip(CircleShape).background(if (primary.red < .5f) Color.White.copy(.86f)
             else Color.Black.copy(.52f),CircleShape)) { BackButton(back) }
         Column(Modifier.align(Alignment.BottomStart).padding(start = inset,end = inset,bottom = maxHeight * .055f)) {
             val season = data.seasons.firstOrNull { it.first == data.id }?.second
             if (data.seasons.size > 1 && !season.isNullOrBlank() && !data.title.contains(season)) {
-                Text(season,infoLayer,color = Color.White.copy(.9f),fontWeight = FontWeight.Medium,fontSize = 20.sp)
+                Text(season,foreground,color = Color.White.copy(.9f),fontWeight = FontWeight.Medium,fontSize = 20.sp)
                 Spacer(Modifier.height(6.dp))
             }
-            Text(data.title,Modifier.padding(start = inset * .17f).then(titleLayer).fillMaxWidth(.78f),color = Color.White,fontSize = titleSize.sp,
+            Text(data.title,foreground.fillMaxWidth(.78f),color = Color.White,fontSize = titleSize.sp,
                 fontWeight = FontWeight.Bold,lineHeight = (titleSize * 1.16f).sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(14.dp))
-            Row(infoLayer,verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(foreground,verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 data.rating?.let { rating ->
                     Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RatingStars(rating.stars,onDark = true)
@@ -119,11 +171,11 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
             if (data.summary.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
                 Text(remember(data.summary) { data.summary.replace(Regex("\\s+")," ") },
-                    infoLayer.fillMaxWidth(.56f),color = Color.White.copy(.93f),fontSize = 20.sp,
+                    foreground.fillMaxWidth(.56f),color = Color.White.copy(.93f),fontSize = 20.sp,
                     lineHeight = 30.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(28.dp))
-            Row(infoLayer.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically,
+            Row(foreground.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (clip != null) {
                     val enabled = clip.cid > 0 && opening == null
@@ -147,7 +199,15 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
 @Composable
 private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, showEpisodes: Boolean, open: (Clip) -> Unit,
                           back: () -> Unit, switch: (Long) -> Unit) {
-    var tab by remember { mutableStateOf<SeasonTab?>(if (showEpisodes) SeasonTab.Episodes else null) }
+    val pager = rememberPagerState(initialPage = if (showEpisodes) 1 else 0) { 2 }
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(SeasonTab.Episodes) }
+    fun returnToCover() {
+        scope.launch {
+            pager.animateScrollToPage(0)
+            tab = SeasonTab.Episodes
+        }
+    }
     var group by remember { mutableIntStateOf(data.groups.indexOfFirst { (_,clips) ->
         clips.any { it.episode == source.episode }
     }.coerceAtLeast(0)) }
@@ -174,6 +234,7 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
         interacted = true
         tab = item
         replies.thread = null
+        if (pager.settledPage == 0) scope.launch { pager.animateScrollToPage(1) }
     }
     val play = {
         if (clip != null && clip.cid > 0 && opening == null) {
@@ -181,80 +242,87 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
             open(clip.copy(title = data.title + " · " + clip.title))
         }
     }
-    if (tab == null) {
-        SeasonHero(data,clip,opening,back,play) {
-            tabs.forEach { item ->
-                Text(label(item),Modifier.target(CircleShape) { select(item) }.background(Color.White.copy(.14f))
-                    .padding(horizontal = 26.dp,vertical = 13.dp),color = Color.White,
-                    fontSize = 19.sp,fontWeight = FontWeight.Medium)
-            }
-        }
-        return
-    }
-    Row(Modifier.fillMaxSize()) {
-        SeasonPoster(data,clip,opening,play) {
-            if (thread != null) replies.thread = null else tab = null
-        }
-        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    VerticalPager(
+        state = pager, modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = pager.settledPage == 0,
+        flingBehavior = PagerDefaults.flingBehavior(state = pager,snapPositionalThreshold = .12f)
+    ) { page ->
+        if (page == 0) {
+            SeasonHero(data,clip,opening,back,play,onScrollDown = {
+                if (!pager.isScrollInProgress) select(SeasonTab.Episodes)
+            }) {
                 tabs.forEach { item ->
-                    PanelTab(label(item),item == tab,Modifier.width(if (movie && item == SeasonTab.Episodes) 128.dp else 88.dp)) { select(item) }
+                    Text(label(item),Modifier.target(CircleShape) { select(item) }.background(Color.White.copy(.14f))
+                        .padding(horizontal = 26.dp,vertical = 13.dp),color = Color.White,
+                        fontSize = 19.sp,fontWeight = FontWeight.Medium)
                 }
-                Spacer(Modifier.weight(1f))
-                if (tab == SeasonTab.Comments && thread != null) Action("返回评论") { replies.thread = null }
-                if (tab == SeasonTab.Episodes && clips.isNotEmpty())
-                    Text("${clips.size} 项",color = secondary,fontSize = 16.sp)
             }
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(.11f)))
-            Spacer(Modifier.height(16.dp))
-            if (tab == SeasonTab.Episodes) {
-                if (data.seasons.size > 1) {
-                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(
-                        initialFirstVisibleItemIndex = data.seasons.indexOfFirst { it.first == data.id }.coerceAtLeast(0)),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(data.seasons) { (id,name) ->
-                            Action(name,id == data.id) { if (id != data.id) switch(id) }
-                        }
+            return@VerticalPager
+        }
+        Row(Modifier.fillMaxSize()) {
+            SeasonPoster(data,clip,opening,play) {
+                if (thread != null) replies.thread = null else returnToCover()
+            }
+            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tabs.forEach { item ->
+                        PanelTab(label(item),item == tab,Modifier.width(if (movie && item == SeasonTab.Episodes) 128.dp else 88.dp)) { select(item) }
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.weight(1f))
+                    if (tab == SeasonTab.Comments && thread != null) Action("返回评论") { replies.thread = null }
+                    if (tab == SeasonTab.Episodes && clips.isNotEmpty())
+                        Text("${clips.size} 项",color = secondary,fontSize = 16.sp)
                 }
-                if (data.groups.size > 1) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        data.groups.forEachIndexed { index, pair ->
-                            val active = index == group
-                            Column(Modifier.target { interacted = true; group = index }.padding(horizontal = 6.dp,vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(pair.first,color = if (active) primary else secondary,fontSize = 17.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
-                                Spacer(Modifier.padding(top = 6.dp).size(24.dp,3.dp).background(if (active) pink else Color.Transparent,CircleShape))
+                Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(.11f)))
+                Spacer(Modifier.height(16.dp))
+                if (tab == SeasonTab.Episodes) {
+                    if (data.seasons.size > 1) {
+                        LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(
+                            initialFirstVisibleItemIndex = data.seasons.indexOfFirst { it.first == data.id }.coerceAtLeast(0)),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(data.seasons) { (id,name) ->
+                                Action(name,id == data.id) { if (id != data.id) switch(id) }
                             }
                         }
+                        Spacer(Modifier.height(16.dp))
                     }
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (tab) {
-                    null -> Unit
-                    SeasonTab.Episodes -> if (clips.isEmpty()) Notice("暂无可播放内容") else key(group) {
-                        LazyVerticalGrid(GridCells.Adaptive(232.dp),horizontalArrangement = Arrangement.spacedBy(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(22.dp),contentPadding = PaddingValues(bottom = 28.dp)) {
-                            items(clips,key = { it.episode }) { ep ->
-                                SeasonEpisode(ep,ep == clip) {
-                                    interacted = true
-                                    picked = ep
-                                    tab = null
+                    if (data.groups.size > 1) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                            data.groups.forEachIndexed { index, pair ->
+                                val active = index == group
+                                Column(Modifier.target { interacted = true; group = index }.padding(horizontal = 6.dp,vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(pair.first,color = if (active) primary else secondary,fontSize = 17.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                                    Spacer(Modifier.padding(top = 6.dp).size(24.dp,3.dp).background(if (active) pink else Color.Transparent,CircleShape))
                                 }
                             }
                         }
                     }
-                    SeasonTab.Info -> SeasonCredits(data)
-                    SeasonTab.Comments -> if (clip == null || clip.aid <= 0) Notice("该集暂无评论区")
-                        else key(clip.aid,thread?.id) {
-                            ReplyList(clip.aid,if (thread == null) replies else replies.repliesFor(thread),thread,clip = clip)
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
+                        SeasonTab.Episodes -> if (clips.isEmpty()) Notice("暂无可播放内容") else key(group) {
+                            LazyVerticalGrid(GridCells.Adaptive(232.dp),horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(22.dp),contentPadding = PaddingValues(bottom = 28.dp)) {
+                                items(clips,key = { it.episode }) { ep ->
+                                    SeasonEpisode(ep,ep == clip) {
+                                        interacted = true
+                                        picked = ep
+                                        returnToCover()
+                                    }
+                                }
+                            }
                         }
-                    SeasonTab.Short,SeasonTab.LongForm -> key(tab) { SeasonReviews(account,data.media,tab == SeasonTab.LongForm) }
+                        SeasonTab.Info -> SeasonCredits(data)
+                        SeasonTab.Comments -> if (clip == null || clip.aid <= 0) Notice("该集暂无评论区")
+                            else key(clip.aid,thread?.id) {
+                                ReplyList(clip.aid,if (thread == null) replies else replies.repliesFor(thread),thread,clip = clip)
+                            }
+                        SeasonTab.Short,SeasonTab.LongForm -> key(tab) { SeasonReviews(account,data.media,tab == SeasonTab.LongForm) }
+                    }
                 }
             }
         }

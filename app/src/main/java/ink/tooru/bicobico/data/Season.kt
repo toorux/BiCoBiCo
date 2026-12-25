@@ -43,6 +43,21 @@ internal data class SeasonInfo(
     val year: Int?, val type: Int
 )
 
+internal fun JSONObject.seasonEntries(): List<Clip> {
+    val current = optLong("season_id")
+    val entries = optJSONArray("seasons").objects().mapIndexedNotNull { index, item ->
+        val id = item.optLong("season_id")
+        if (id <= 0) return@mapIndexedNotNull null
+        val type = item.optInt("season_type",optInt("type"))
+        Clip(item.str("season_title").ifBlank { item.str("title").ifBlank { "第${index+1}部" } },
+            item.optJSONObject("new_ep")?.str("index_show").orEmpty(),item.str("cover").secureUrl(),
+            season = id,seasonType = type,cinema = type in setOf(2,3,5,7))
+    }.distinctBy { it.season }
+    if (current <= 0 || entries.any { it.season == current }) return entries
+    return listOf(Clip(str("season_title").ifBlank { str("title") },"",str("cover").secureUrl(),
+        season = current,seasonType = optInt("type"),cinema = optInt("type") in setOf(2,3,5,7))) + entries
+}
+
 internal fun parseSeason(j: JSONObject, source: Clip): SeasonInfo = with(j) {
     val id = optLong("season_id").takeIf { it > 0 } ?: source.season
     val title = str("title").ifBlank { source.title }
@@ -79,11 +94,8 @@ internal fun parseSeason(j: JSONObject, source: Clip): SeasonInfo = with(j) {
     }
     SeasonInfo(id,optLong("media_id"),title,cover,backdrop,str("evaluate"),
         meta.filter(String::isNotBlank).joinToString("    "),rating,str("actors"),str("staff"),
-        seasons.mapIndexedNotNull { index, item ->
-            item.optLong("season_id").takeIf { it > 0 }?.let {
-                it to item.str("season_title").ifBlank { item.str("title").ifBlank { "第${index+1}部" } }
-            }
-        }.distinctBy { it.first },groups,optJSONObject("publish")?.str("pub_time")?.take(4)?.toIntOrNull(),optInt("type"))
+        seasonEntries().map { it.season to it.title },groups,
+        optJSONObject("publish")?.str("pub_time")?.take(4)?.toIntOrNull(),optInt("type"))
 }
 
 internal data class Review(val id: Long,val name: String,val avatar: String,val title: String,

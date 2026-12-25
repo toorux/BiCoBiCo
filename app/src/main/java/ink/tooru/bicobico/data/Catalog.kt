@@ -202,7 +202,8 @@ internal fun danmakuFields(clip: Clip, message: String, progress: Long, now: Lon
 data class Bullet(val ms: Long, val text: String, val rowKey: Long = 0L,
                   val emotes: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk())
 data class Detail(val clip: Clip, val parts: List<Clip> = emptyList(), val info: VideoInfo = VideoInfo(),
-    val playlist: CreatorPlaylist? = null, val episodeMarks: Map<Long,List<VideoMark>> = emptyMap())
+    val playlist: CreatorPlaylist? = null, val episodeMarks: Map<Long,List<VideoMark>> = emptyMap(),
+    val seasons: List<Clip> = emptyList())
 data class Stream(val url: String, val quality: Int, val options: List<Int>, val length: Long,
     val audio: String? = null, val width: Int = 0, val height: Int = 0, val labels: Map<Int,String> = emptyMap(),
     val videoBackup: List<String> = emptyList(), val audioBackup: List<String> = emptyList(),

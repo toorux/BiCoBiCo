@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SeasonTest {
+    @Test fun playlistKeepsSeasonIdentitySeparateFromEpisodes() {
+        val entries = JSONObject("""{"season_id":1,"type":1,"season_title":"第一季",
+            "seasons":[{"season_id":2,"season_title":"第二季","new_ep":{"index_show":"全12话"}},
+                       {"season_id":2},{"season_id":3,"season_title":"OVA"},{"season_id":0}]}""").seasonEntries()
+        assertEquals(listOf("第一季","第二季","OVA"),entries.map { it.title })
+        assertEquals(listOf(1L,2L,3L),entries.map { it.season })
+        assertEquals("全12话",entries[1].author)
+        assertTrue(entries.all { it.episode == 0L && it.cid == 0L })
+    }
+
     @Test fun trailersDoNotInterruptMainEpisodes() {
         val groups = JSONObject("""{"episodes":[{"id":1},{"id":99,"badge":"预告"},{"id":2}]}""").episodeGroups()
         assertEquals(listOf(1,2),groups.first().second.map { it.getInt("id") })
