@@ -592,7 +592,27 @@ internal fun Choice(label: String, selected: Boolean, compact: Boolean = false, 
         .padding(if (compact) 10.dp else 14.dp,if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label,Modifier.weight(1f),fontSize = if (compact) 15.sp else 17.sp,color = if (selected) pink else primary)
-        if (selected) Text("开",color = pink,fontSize = if (compact) 15.sp else 18.sp)
+        if (selected) Text("✓",color = pink,fontSize = if (compact) 15.sp else 18.sp)
+    }
+}
+
+// Match PiliPlus VideoQuality.shortDesc for toolbar labels, keeping resolution prefixes for HDR and Dolby Vision.
+internal fun qualityButtonLabel(input: Stream?, live: Boolean): String {
+    if (input == null) return "画质"
+    val quality = input.quality
+    return when {
+        live -> input.labels[quality] ?: liveQualityLabel(quality)
+        quality == 125 || quality == 126 -> {
+            val pixels = maxOf(input.width,input.height)
+            (when { pixels >= 3800 -> "4K "; pixels >= 1900 -> "1080P "; else -> "" }) +
+                if (quality == 125) "HDR" else "杜比"
+        }
+        quality == 112 -> "1080P+"
+        quality == 116 -> "1080P60"
+        quality == 74 -> "720P60"
+        else -> qualityLabel(quality).takeIf { it != "默认" }
+            ?: input.labels[quality]?.takeIf { it.isNotBlank() }
+            ?: "默认"
     }
 }
 
@@ -602,19 +622,7 @@ internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stacked
     var expanded by remember(input) { mutableStateOf(false) }
     val quality = input?.quality ?: 0
     Box {
-        val resolution = when {
-            input == null -> "自动"
-            live -> input.labels[quality] ?: liveQualityLabel(quality)
-            quality == 125 || quality == 126 -> {
-                val pixels = maxOf(input.width,input.height)
-                (when { pixels >= 3800 -> "4K "; pixels >= 1900 -> "1080P "; else -> "" }) +
-                    if (quality == 125) "HDR" else "未知"
-            }
-            quality == 112 -> "1080P+"
-            quality == 116 -> "1080P60"
-            quality == 74 -> "720P60"
-            else -> qualityLabel(quality)
-        }
+        val resolution = qualityButtonLabel(input,live)
         Box(Modifier.height(48.dp).widthIn(min = 62.dp).tooltip(text = if (live) "画质" else "画质与音质",direction = LocalToolTipDirection.current)
             .then(if (active) Modifier.target(CircleShape) { expanded = true } else Modifier).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center) {

@@ -214,12 +214,14 @@ data class Stream(val url: String, val quality: Int, val options: List<Int>, val
     val unsupportedAudio: Set<AudioQuality> = emptySet())
 
 internal fun qualityLabel(q: Int) = when (q) {
+    129 -> "HDR Vivid"
     127 -> "8K"
     126 -> "杜比视界"
     125 -> "HDR"
     120 -> "4K"
     116 -> "1080P 60帧"
     112 -> "1080P 高码率"
+    100 -> "智能修复"
     80 -> "1080P"
     74 -> "720P 60帧"
     64 -> "720P"
