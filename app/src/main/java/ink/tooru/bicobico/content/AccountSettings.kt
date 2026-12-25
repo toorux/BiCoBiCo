@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
@@ -47,16 +48,24 @@ internal fun AccountSettings(account: Account, switch: () -> Unit) {
             finally { busy = false }
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("账号",Modifier.weight(1f),color = secondary,fontSize = 16.sp)
-        if (account.canClear) {
-            if (!confirming) Action("清除本机账号") { confirming = true }
-        } else if (!picking) {
-            Action("切换账号") { switch() }
-            if (accounts.users.isNotEmpty()) Action("退出登录") { picking = true; notice = null }
+    Text("账号",color = secondary,fontSize = 16.sp)
+    if (!picking && !confirming) {
+        Row(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp,10.dp),
+            verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val user = account.user
+            if (user != null) Avatar(user.face,user.name)
+            Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(user?.name ?: "未登录",color = primary,fontSize = 17.sp,
+                    maxLines = 1,overflow = TextOverflow.Ellipsis)
+                if (user != null) Text("UID ${user.id}",color = secondary,fontSize = 13.sp)
+            }
+            if (account.canClear) Action("清除本机账号") { confirming = true }
+            else {
+                Action("切换账号") { switch() }
+                if (accounts.users.isNotEmpty()) Action("退出登录") { picking = true; notice = null }
+            }
         }
-    }
-    if (picking || confirming) {
+    } else {
         Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val title = when {
