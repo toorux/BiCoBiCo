@@ -214,7 +214,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         val signature = config.sign(query)
         require(signature.matches(Regex("[a-fA-F0-9]{32}")))
         val context = device ?: loginDevice.takeIf { transport == Transport.QR_POST }
-        val builder = context?.let { loginRequest(it,config) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
+        val sms = endpoint == passport+"sms/send" || endpoint == passport+"login/sms"
+        val builder = context?.let { loginRequest(it,config,sms) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
         builder.configure()
         when (transport) {
             // Phone, verification proof and SMS code must stay out of the URL.

@@ -1020,6 +1020,28 @@ class AccountIntegrationTest {
         assertNotNull(requests.last().url.queryParameter("access_key"))
     }
 
+    @Test fun hdSmsUsesProtocolVersionAcrossSendAndLogin() = runBlocking {
+        val hd = provider(credentials + "LOCAL_ID=test-id\n").mobileClient!!
+        val a = account(hd)
+        a.login(a.sendTestSms(),"123456")
+        for (path in listOf("/sms/send","/login/sms")) {
+            val req = requests.single { it.url.encodedPath.endsWith(path) }
+            assertEquals("android_hd",req.header("app-key"))
+            assertEquals("cronet",req.header("bili-http-engine"))
+            val agent = req.header("User-Agent")!!
+            assertTrue(agent.contains("BiliDroid/2.0.1"))
+            assertTrue(agent.contains("build/2001100"))
+            val fields = req.fields()
+            assertEquals("2001100",fields["build"])
+            assertEquals("android_hd",fields["mobi_app"])
+            val stats = JSONObject(fields.getValue("statistics"))
+            assertEquals(5,stats.getInt("appId"))
+            assertEquals(3,stats.getInt("platform"))
+            assertEquals("2.0.1",stats.getString("version"))
+            assertEquals("",stats.getString("abtest"))
+        }
+    }
+
     @Test fun smsContextAndEncodedSignatureUseOwnedFields() = runBlocking {
         val provided = provider(credentials + identity + "BUVID=fixture-local\nCHANNEL=fixture-channel\nAPP_ID=42")
         val a = account(provided.mobileClient)
