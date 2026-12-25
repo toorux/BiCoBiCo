@@ -55,7 +55,7 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
         Setting("移动端弹幕身份",account.mobileDm,available = account.supportsMobile,
             hint = "读取移动端弹幕时使用视频账号的移动授权，关闭后以游客身份读取。",
             change = account::enableMobileDm)
-        if (!account.supportsMobile) SettingHint("移动客户端凭据缺失或配置无效，仍可使用网页登录。")
+        if (!account.supportsMobile) SettingHint(ink.tooru.bicobico.data.LOGIN_UNAVAILABLE)
     }
     if (accounts.users.isEmpty()) return
     Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),

@@ -61,10 +61,8 @@ private fun QrLogin(account: Account, cancel: () -> Unit) {
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
-        Text("扫码登录", color = primary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         qr?.let { Image(it.asImageBitmap(), "哔哩哔哩登录二维码", Modifier.size(280.dp)) }
         Text(status, color = primary, fontSize = 21.sp)
-        Text("仅在本机保存登录状态，请勿分享二维码", color = secondary, fontSize = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Action("取消", onClick = cancel)
             if (failed) RefreshButton("重新获取二维码") { attempt++ }
@@ -247,6 +245,11 @@ private fun Login(account: Account, cancel: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("扫码登录", !sms) { sms = false }
             Action("手机验证码", sms) { sms = true }
+        }
+        if (!account.supportsMobile) {
+            Text(ink.tooru.bicobico.data.LOGIN_UNAVAILABLE, color = primary)
+            Action("取消", onClick = cancel)
+            return@Column
         }
         key(sms) {
             if (sms) SmsLogin(account, cancel) else QrLogin(account,cancel)

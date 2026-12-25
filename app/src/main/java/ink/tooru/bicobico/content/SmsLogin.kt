@@ -33,8 +33,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     var ticket by remember { mutableStateOf<SmsTicket?>(null) }
     var remaining by remember { mutableIntStateOf(account.smsWaitSeconds()) }
     var busy by remember { mutableStateOf(false) }
-    val idleHint = if (account.supportsMobile) "" else "验证通过后，哔哩哔哩会向此号码发送短信"
-    var message by remember { mutableStateOf(idleHint) }
+    var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     DisposableEffect(account) { onDispose { account.cancelSms() } }
     LaunchedEffect(remaining) { if (remaining > 0) { delay(1000); remaining = account.smsWaitSeconds() } }
@@ -42,7 +41,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         account.cancelSms()
         ticket = null
         code = ""
-        message = idleHint
+        message = ""
     }
     fun submit(stage: AuthStage, block: suspend () -> Unit) {
         if (busy) return
@@ -66,7 +65,6 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
             }
             return@Column
         }
-        Text("手机验证码登录", fontSize = 26.sp, color = primary)
         val number = prefix.number(phone)
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("+${prefix.cid} ▾",enabled = !busy) { picking = true }

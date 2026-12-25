@@ -84,7 +84,7 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
     fun replace(identity: Identity) = copy(users = users + (identity.id to identity))
     fun login(identity: Identity): Accounts {
         val old = users[identity.id]
-        val updated = replace(identity.copy(mobile = identity.mobile ?: old?.mobile))
+        val updated = replace(identity)
         return if (old == null || id(Purpose.MAIN) == 0L) updated.assign(Purpose.MAIN,identity.id) else updated
     }
     fun remove(mid: Long) = Accounts(users - mid,choices.mapValues { if (it.value == mid) 0L else it.value })

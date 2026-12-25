@@ -70,6 +70,7 @@ internal class AuthFailure(
         }
 
         private fun kind(error: Throwable) = when (error) {
+            is SmsKeyException -> error.kind
             is SocketTimeoutException -> AuthKind.TIMEOUT
             is UnknownHostException -> AuthKind.DNS
             is SSLException -> AuthKind.TLS
@@ -99,10 +100,10 @@ internal class AuthFailure(
             AuthStage.HUMAN_VERIFY -> "安全验证未完成或已过期，请重新验证"
             AuthStage.PUBLIC_KEY -> when (kind) {
                 AuthKind.KEY_STRENGTH ->
-                    "当前短信登录公钥低于应用安全要求，未发送验证码。请使用扫码登录"
+                    "当前短信登录公钥低于应用安全要求，验证码未提交。请使用扫码登录"
                 AuthKind.KEY_FORMAT ->
-                    "短信登录公钥格式无效，未发送验证码。请使用扫码登录"
-                else -> "获取短信登录公钥失败，未发送验证码。请稍后重试或使用扫码登录"
+                    "短信登录公钥格式无效，验证码未提交。请使用扫码登录"
+                else -> "获取短信登录公钥失败，验证码未提交。请稍后重试或使用扫码登录"
             }
             AuthStage.LOGIN_REQUEST -> "生成短信登录请求失败，验证码未提交。请使用扫码登录"
             AuthStage.LOGIN_RESPONSE -> when (kind) {

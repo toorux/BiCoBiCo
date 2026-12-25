@@ -4,7 +4,6 @@ import java.io.InputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.security.interfaces.RSAPublicKey
 import java.util.Calendar
 import java.util.Locale
 
@@ -44,7 +43,6 @@ internal fun dialPrefixes(open: () -> InputStream): List<DialPrefix> {
 
 internal class SmsTicket(val number: SmsNumber, val owner: WebRequests, var deadline: Long) {
     var key = ""
-    var signingKey: RSAPublicKey? = null
     var submitted = false
 }
 
@@ -76,8 +74,8 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("cid",number.cid)
     put("tel",number.phone)
     put("local_id",config.buvid ?: config.localId)
-    config.buvid?.let { put("buvid",it) }
-    config.channel?.let { put("channel",it) }
+    put("buvid",config.buvid ?: config.localId)
+    put("channel",config.channel ?: "master")
     config.appId?.let {
         put("statistics",org.json.JSONObject().put("appId",it).put("platform","android")
             .put("version",device.version).put("abtest","").toString())
@@ -89,6 +87,9 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("s_locale",locale)
     put("disable_rcmd","0")
     if (login) {
+        put("device","phone")
+        put("from_pv","main.my-information.my-login.0.click")
+        put("from_url",encodePart("bilibili://user_center/mine"))
         put("device_id",deviceId)
         put("bili_local_id",deviceId)
         put("device_name",device.model)
@@ -97,7 +98,10 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
 }
 
 internal fun loginRequest(device: DeviceInfo, config: MobileClient) = okhttp3.Request.Builder()
-    .apply { config.buvid?.let { header("buvid",it) } }
+    .header("buvid",config.buvid ?: config.localId)
+    .header("env","prod")
+    .header("x-bili-aurora-eid","")
+    .header("x-bili-aurora-zone","")
     .header("app-key",config.mobiApp)
     .header("User-Agent","BiCoBiCo/${device.version} (Android ${device.os})")
     .header("x-bili-trace-id",biliTraceId())

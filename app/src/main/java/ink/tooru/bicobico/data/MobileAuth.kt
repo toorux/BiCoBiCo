@@ -140,7 +140,7 @@ internal fun qrAddress(raw: String): String {
     return url.toString()
 }
 
-private fun encodePart(s: String) = URLEncoder.encode(s,"UTF-8").replace("+","%20")
+internal fun encodePart(s: String) = URLEncoder.encode(s,"UTF-8").replace("+","%20")
     .replace("%21","!").replace("%27","'").replace("%28","(").replace("%29",")").replace("%7E","~")
 
 // OkHttp Request.toString includes headers and query strings. Keep these off the
@@ -252,23 +252,40 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     }
 
     private fun readToken(data: JSONObject): MobileToken {
-        val info = data.optJSONObject("token_info") ?: data
+        val info = if (data.has("token_info")) data.getJSONObject("token_info") else data
         val mid = info.getLong("mid")
-        require(data.optLong("mid",mid) == mid)
+        require(!data.has("mid") || data.getLong("mid") == mid)
         val lifetime = info.getLong("expires_in")
-        require(lifetime in 1..(Long.MAX_VALUE-now())/1000)
-        return MobileToken(mid,config.audience,info.getString("access_token"),
-            info.getString("refresh_token"),now()+lifetime*1000)
+        val receivedAt = now()
+        require(lifetime in 1..(Long.MAX_VALUE-receivedAt)/1000)
+        return MobileToken(mid,config.audience,info.get("access_token") as String,
+            info.get("refresh_token") as String,receivedAt+lifetime*1000)
     }
 
+    private fun requiresVerification(data: JSONObject) =
+        (data.has("status") && data.optInt("status",-1) != 0) ||
+            data.str("recaptcha_url").isNotBlank() || data.str("url").isNotBlank()
+
     private fun issued(data: JSONObject): Issued {
+        if (requiresVerification(data)) throw ServiceError("账号需要进一步验证，请完成验证后重新登录",-105)
         val token = readToken(data)
         val mid = token.mid
         val list = data.getJSONObject("cookie_info").getJSONArray("cookies")
-        val cookies = loginCookies(List(list.length()) {
+        val jar = List(list.length()) {
             val item = list.getJSONObject(it)
-            rootCookie(item.getString("name"),item.getString("value"))
-        },now())
+            val name = item.get("name") as String
+            val value = item.get("value") as String
+            if (name in setOf("DedeUserID","SESSDATA","bili_jct")) value.credential()
+            if (item.has("expires")) {
+                val seconds = item.getLong("expires")
+                require(seconds in 1..Long.MAX_VALUE/1000 && seconds*1000 > now())
+                Cookie.Builder().name(name).value(value).domain("bilibili.com")
+                    .path("/").secure().expiresAt(seconds*1000).build()
+            } else rootCookie(name,value)
+        }
+        require(jar.distinctBy { it.name }.size == jar.size)
+        val cookies = loginCookies(jar,now())
+        require(cookies.any { it.name == "bili_jct" })
         require(cookies.single { it.name == "DedeUserID" }.value == mid.toString())
         return Issued(cookies,token)
     }
@@ -312,10 +329,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     }
 
     suspend fun loginSms(ticket: SmsTicket, code: String, device: DeviceInfo, check: () -> Unit): Issued {
-        val publicKey = ticket.signingKey ?: throw AuthFailure.create(
-            AuthStage.PUBLIC_KEY,AuthKind.KEY_FORMAT,
-            "短信登录公钥检查未完成，验证码未提交。请使用扫码登录"
-        )
+        val publicKey = smsNonceKey(device,check)
         val dt = try {
             withContext(Dispatchers.Default) {
                 val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
@@ -345,38 +359,19 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             AuthStage.LOGIN_RESPONSE,AuthKind.RESPONSE,
             "短信登录返回不完整，请使用扫码登录"
         )
-        if (data.optInt("status",0) != 0 || data.str("recaptcha_url").isNotBlank())
-            throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.VERIFICATION_REQUIRED,
-                "账号需要进一步验证，请使用扫码登录")
         return try {
             issued(data)
         } catch (e: Exception) {
+            if (e is ServiceError && e.status == -105) throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
             throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.INCOMPLETE,
                 "短信登录返回的账号授权不完整，请使用扫码登录",cause = e)
         }
     }
 
-    suspend fun prepareSmsKey(device: DeviceInfo, check: () -> Unit): RSAPublicKey {
-        val raw = try {
-            loadPublicKey(device,check)
-        } catch (e: Exception) {
-            throw AuthFailure.wrap(AuthStage.PUBLIC_KEY,e)
-        }
-        return try {
-            parseSmsPublicKey(raw)
-        } catch (e: SmsKeyException) {
-            val message = when {
-                e.kind == AuthKind.KEY_STRENGTH && e.actualBits != null ->
-                    "当前短信登录公钥为 RSA ${e.actualBits} 位，低于应用的 2048 位安全要求；" +
-                        "未发送验证码。请使用扫码登录"
-                e.kind == AuthKind.KEY_STRENGTH ->
-                    "当前短信登录公钥低于应用安全要求，未发送验证码。请使用扫码登录"
-                e.kind == AuthKind.KEY_FORMAT ->
-                    "短信登录公钥格式无效，未发送验证码。请使用扫码登录"
-                else -> "获取短信登录公钥失败，未发送验证码。请稍后重试或使用扫码登录"
-            }
-            throw AuthFailure.create(AuthStage.PUBLIC_KEY,e.kind,message,cause = e)
-        }
+    private suspend fun smsNonceKey(device: DeviceInfo, check: () -> Unit): RSAPublicKey = try {
+        parseSmsPublicKey(loadPublicKey(device,check))
+    } catch (e: Exception) {
+        throw AuthFailure.wrap(AuthStage.PUBLIC_KEY,e)
     }
 
     private suspend fun loadPublicKey(device: DeviceInfo, check: () -> Unit): String {
@@ -403,7 +398,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             "refresh_token" to old.refresh,"mobi_app" to config.mobiApp,"platform" to "android")
         val root = exchange(passport+"oauth2/refresh_token",fields,Transport.FORM_POST)
         val data = root.getJSONObject("data")
-        require(data.optInt("status",0) == 0 && data.str("recaptcha_url").isBlank())
+        require(!requiresVerification(data))
         return readToken(data).also { next ->
             require(next.mid == old.mid)
             val cookies = data.optJSONObject("cookie_info")?.optJSONArray("cookies")
@@ -486,7 +481,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
 }
 
 // The endpoint has returned both PEM-wrapped and bare Base64 SubjectPublicKeyInfo. Both
-// forms still pass through the standard DER/X.509 RSA parser and the 2048-bit floor.
+// forms are used only for the disposable 16-byte dt nonce at the SMS endpoint.
 internal fun parseSmsPublicKey(raw: String): RSAPublicKey {
     val text = raw.trim()
     if (text.length !in 64..8192) throw SmsKeyException(AuthKind.KEY_FORMAT)
@@ -514,6 +509,6 @@ internal fun parseSmsPublicKey(raw: String): RSAPublicKey {
     }
     if (key !is RSAPublicKey) throw SmsKeyException(AuthKind.KEY_FORMAT)
     val bits = key.modulus.bitLength()
-    if (bits < 2048) throw SmsKeyException(AuthKind.KEY_STRENGTH,bits)
+    if (bits != 1024 && bits < 2048) throw SmsKeyException(AuthKind.KEY_STRENGTH,bits)
     return key
 }

@@ -50,14 +50,16 @@ class AccountIntegrationTest {
     private var code = 0
     private var missing = false
     private var logoutCode = 0
+    private var navCookie: String? = null
     private var responseCookie: String? = null
     private var onSend: (() -> String)? = null
     private var onRefresh: (() -> String)? = null
+    private var changeGrant: ((org.json.JSONObject) -> Unit)? = null
     private var beginReply: String? = null
     private var keyFailures = 0
     private var invalidKey = false
     private var bareSmsKey = false
-    private var weakSmsKey = false
+    private var serverSmsKey = false
     private var lostLogin = false
     private val refreshPath = "/x/passport-login/oauth2/refresh_token"
     private val sendPath = "/x/passport-login/sms/send"
@@ -70,11 +72,11 @@ class AccountIntegrationTest {
         java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     }
     private val smsPublicKey by lazy { java.util.Base64.getEncoder().encodeToString(smsKeys.public.encoded) }
-    private val weakSmsKeys by lazy {
+    private val serverSmsKeys by lazy {
         java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
     }
-    private val weakSmsPublicKey by lazy {
-        java.util.Base64.getEncoder().encodeToString(weakSmsKeys.public.encoded)
+    private val serverSmsPublicKey by lazy {
+        java.util.Base64.getEncoder().encodeToString(serverSmsKeys.public.encoded)
     }
     private var block: (() -> Unit)? = null
     private var beforeFeed: (() -> Unit)? = null
@@ -99,7 +101,7 @@ class AccountIntegrationTest {
                 if (invalidKey) ok("""{"key":"malformed"}""") else if (bareSmsKey)
                     ok("""{"key":"$smsPublicKey"}""") else
                 ok("""{"key":"-----BEGIN PUBLIC KEY-----\n${
-                    if (weakSmsKey) weakSmsPublicKey else smsPublicKey
+                    if (serverSmsKey) serverSmsPublicKey else smsPublicKey
                 }\n-----END PUBLIC KEY-----"}""")
             }
             "/x/passport-login/login/sms" -> if (lostLogin) throw IOException() else if (code != 0) """{"code":$code}""" else ok("""
@@ -135,10 +137,14 @@ class AccountIntegrationTest {
             "/x/test" -> { block?.invoke(); ok("{}") }
             else -> ok("{}")
         }
+        val reply = if (changeGrant != null && (path.endsWith("/login/sms") || path.endsWith("/qrcode/poll")))
+            org.json.JSONObject(body).apply { changeGrant!!(getJSONObject("data")) }.toString()
+        else body
         Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("local")
-            .body(body.toResponseBody()).apply {
+            .body(reply.toResponseBody()).apply {
                 if (path == "/x/passport-login/web/qrcode/poll" || path == "/x/passport-login/web/login/sms")
                     addHeader("Set-Cookie","SESSDATA=test$mid; Domain=bilibili.com; Path=/; Secure")
+                if (path == RequestStage.NAV.path) navCookie?.let { addHeader("Set-Cookie",it) }
                 if (path == "/x/test") responseCookie?.let { addHeader("Set-Cookie",it) }
             }.build()
     }.build()
@@ -154,7 +160,7 @@ class AccountIntegrationTest {
         Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
     private suspend fun Account.loginDual() = assertEquals(ScanStatus.Done,poll(begin()))
 
-    @Test fun incompleteAssetKeepsWebLoginAndNeverRequestsMobileAuth() = runBlocking {
+    @Test fun incompleteAssetBlocksBothNewLoginsWithoutNetwork() = runBlocking {
         for (contents in listOf(null,"","APP_KEY=\nAPP_SECRET=\n",identity + "APP_KEY=local",
             identity + "APP_SECRET=synthetic-only",identity + "APP_KEY=local\nAPP_SECRET= \t",
             "APP_KEY=  \nAPP_SECRET=fixture\nMOBI_APP=android_hd",
@@ -163,26 +169,10 @@ class AccountIntegrationTest {
             requests.clear()
             val a = account(provider(contents).mobileClient)
             assertFalse(a.supportsMobile)
-            val scan = a.begin()
-            assertFalse(scan.mobile)
-            assertEquals(ScanStatus.Done,a.poll(scan))
-            assertNotNull(a.web.auth)
-            assertNull(a.videoWeb.lease)
-            assertTrue(requests.none { it.url.encodedPath.contains("passport-tv-login") })
+            assertTrue(runCatching { a.begin() }.exceptionOrNull()?.message == LOGIN_UNAVAILABLE)
+            assertTrue(runCatching { a.sendTestSms() }.exceptionOrNull()?.message == LOGIN_UNAVAILABLE)
+            assertTrue(requests.isEmpty())
         }
-        requests.clear()
-        val web = account(provider("").mobileClient)
-        assertEquals(ScanStatus.Done,web.poll(web.begin()))
-        assertNotNull(web.web.auth)
-        assertNull(web.videoWeb.lease)
-        assertTrue(requests.none { it.url.encodedPath.contains("passport-tv-login") })
-        requests.clear()
-        val ticket = web.sendTestSms()
-        assertNotNull(ticket.key)
-        assertTrue(requests.any { it.url.encodedPath == "/x/passport-login/web/sms/send" })
-        assertTrue(requests.none { it.url.encodedPath == sendPath })
-        web.login(ticket,"123456")
-        assertNull(web.videoWeb.lease)
     }
 
     @Test fun configuredScanFailsInsteadOfSilentlyBecomingWebOnly() = runBlocking {
@@ -520,7 +510,7 @@ class AccountIntegrationTest {
         val ticket = a.requestSms(testNumber) {
             verified++
             assertTrue(it.challenge == "challenge-$verified")
-            clock += 1000
+            clock += 180_000
             proof(it)
         }
         val send = requests.filter { it.url.encodedPath == sendPath }
@@ -533,7 +523,7 @@ class AccountIntegrationTest {
         assertTrue(fields.first()["recaptcha_token"] == null)
         assertTrue(fields.last()["recaptcha_token"] == "fixture-2")
         assertTrue(fields.last()["gee_validate"] == "test-validate")
-        assertTrue(fields.all { it["login_session_id"] == smsSessionId(config.localId,clock-2000) })
+        assertTrue(fields.all { it["login_session_id"] == smsSessionId(config.localId,clock-360_000) })
         a.login(ticket,"123456")
         assertEquals(2,requests.count { it.url.encodedPath.endsWith("/web/key") })
         assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
@@ -555,7 +545,7 @@ class AccountIntegrationTest {
         assertTrue(runCatching { a.requestSms(testNumber) { throw CancellationException() } }.isFailure)
         assertEquals(3,calls)
         assertTrue(runCatching { a.requestSms(testNumber) { clock += 300_001; proof(it) } }.isFailure)
-        assertEquals(4,calls)
+        assertEquals(5,calls) // The slow proof was sent once, then the repeated challenge stopped.
         assertNull(disk)
     }
 
@@ -601,13 +591,14 @@ class AccountIntegrationTest {
     @Test fun malformedKeyAndLostSmsLoginResponseNeverReplayTheCode() = runBlocking {
         val a = account()
         invalidKey = true
-        val bad = runCatching { a.sendTestSms() }.exceptionOrNull()
+        val ticket = a.sendTestSms()
+        val bad = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
         assertTrue(bad is AuthFailure && bad.stage == AuthStage.PUBLIC_KEY &&
             bad.kind == AuthKind.KEY_FORMAT)
-        assertEquals(0,requests.count { it.url.encodedPath == sendPath })
+        assertEquals(1,requests.count { it.url.encodedPath == sendPath })
         assertTrue(requests.none { it.url.encodedPath.endsWith("/login/sms") })
         invalidKey = false
-        val ticket = a.sendTestSms()
+        assertFalse(ticket.submitted)
         assertTrue(requests.none { it.url.encodedPath.endsWith("/login/sms") })
         lostLogin = true
         repeat(2) { assertTrue(runCatching { a.login(ticket,"123456") }.isFailure) }
@@ -616,22 +607,28 @@ class AccountIntegrationTest {
         assertNull(disk)
     }
 
-    @Test fun smsRejectsRealPem1024KeyBeforeSendingAndKeepsQrAvailable() = runBlocking {
-        assertEquals(162,weakSmsKeys.public.encoded.size)
-        weakSmsKey = true
+    @Test fun smsServerPemFromEmptySessionRestoresAndUsesMobileFeed() = runBlocking {
+        assertEquals(162,serverSmsKeys.public.encoded.size)
+        serverSmsKey = true
         val a = account()
-        val failure = runCatching { a.sendTestSms() }.exceptionOrNull()
-        assertTrue(failure is AuthFailure)
-        failure as AuthFailure
-        assertEquals(AuthStage.PUBLIC_KEY,failure.stage)
-        assertEquals(AuthKind.KEY_STRENGTH,failure.kind)
-        assertTrue(failure.message!!.contains("1024") && failure.message!!.contains("2048") &&
-            failure.message!!.contains("扫码登录"))
-        assertEquals(0,requests.count { it.url.encodedPath == sendPath })
-        assertEquals(0,requests.count { it.url.encodedPath.endsWith("/login/sms") })
-        assertTrue(requests.any { it.url.encodedPath.endsWith("/web/key") })
-        assertNull(a.user)
-        assertNull(disk)
+        a.enableMobileFeed(true)
+        val ticket = a.sendTestSms()
+        assertEquals(listOf(sendPath),requests.map { it.url.encodedPath })
+        a.login(ticket,"123456")
+        val login = requests.single { it.url.encodedPath.endsWith("/login/sms") }
+        val dt = java.util.Base64.getDecoder().decode(java.net.URLDecoder.decode(login.fields().getValue("dt"),"UTF-8"))
+        assertEquals(128,dt.size)
+        val nonce = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+            init(javax.crypto.Cipher.DECRYPT_MODE,serverSmsKeys.private)
+            doFinal(dt).decodeToString()
+        }
+        assertTrue(nonce.matches(Regex("[0-9a-z]{16}")))
+        val restored = account()
+        restored.restore()
+        assertNotNull(restored.web.auth)
+        assertEquals(11L,restored.videoWeb.lease!!.acquire().mid)
+        restored.recommendations(0,false)
+        assertNotNull(requests.last().url.queryParameter("access_key"))
     }
 
     @Test fun smsContextAndEncodedSignatureUseOwnedFields() = runBlocking {
@@ -641,6 +638,9 @@ class AccountIntegrationTest {
         a.login(ticket,"123456")
         val login = requests.single { it.url.encodedPath.endsWith("/login/sms") }
         val fields = login.fields()
+        assertEquals("prod",login.header("env"))
+        assertEquals("phone",fields["device"])
+        assertEquals("bilibili%3A%2F%2Fuser_center%2Fmine",fields["from_url"])
         assertTrue(login.header("app-key") == config.mobiApp)
         assertTrue(login.header("buvid") == "fixture-local")
         assertTrue(fields["buvid"] == fields["local_id"] && fields["channel"] == "fixture-channel")
@@ -680,10 +680,9 @@ class AccountIntegrationTest {
             requests.clear()
             val a = account(provider(credentials + "MOBI_APP=" + invalid).mobileClient)
             assertFalse(a.supportsMobile)
-            val scan = a.begin()
-            assertFalse(scan.mobile)
-            assertEquals(ScanStatus.Done,a.poll(scan))
-            assertTrue(requests.none { it.url.encodedPath.contains("passport-tv-login") })
+            assertTrue(runCatching { a.begin() }.exceptionOrNull()?.message == LOGIN_UNAVAILABLE)
+            assertTrue(runCatching { a.sendTestSms() }.exceptionOrNull()?.message == LOGIN_UNAVAILABLE)
+            assertTrue(requests.isEmpty())
         }
     }
 
@@ -832,7 +831,7 @@ class AccountIntegrationTest {
         val ticket = a.sendTestSms()
         a.login(ticket,"123456")
         val passport = requests.filter { it.url.host == "passport.bilibili.com" }
-        assertEquals(listOf("/x/passport-login/web/key",sendPath,
+        assertEquals(listOf(sendPath,"/x/passport-login/web/key",
             "/x/passport-login/login/sms"),passport.map { it.url.encodedPath })
         assertTrue(passport.all { it.url.query == null && it.header("Cookie") == null &&
             it.header("authorization") == null })
@@ -840,7 +839,7 @@ class AccountIntegrationTest {
             assertTrue(request.body!!.isOneShot())
             return Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         }
-        val send = body(passport[1])
+        val send = body(passport[0])
         val login = body(passport[2])
         assertFalse("recaptcha_token" in send || "gee_validate" in send)
         assertTrue("captcha_key=test-sms-ticket" in login && "code=123456" in login && "dt=" in login)
@@ -866,7 +865,7 @@ class AccountIntegrationTest {
     @Test fun smsPublicKeyKeepsPemCompatibilityAndRejectsWeakKeys() {
         val pem = "-----BEGIN PUBLIC KEY-----\r\n${smsPublicKey.chunked(64).joinToString("\r\n")}\r\n-----END PUBLIC KEY-----"
         assertEquals(2048,parseSmsPublicKey(pem).modulus.bitLength())
-        val weak = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }
+        val weak = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(512) }
             .generateKeyPair().public.encoded
         assertTrue(runCatching {
             parseSmsPublicKey(java.util.Base64.getEncoder().encodeToString(weak))
@@ -874,6 +873,40 @@ class AccountIntegrationTest {
         assertTrue(runCatching {
             parseSmsPublicKey("-----BEGIN PUBLIC KEY-----\nnot-base64\n-----END PUBLIC KEY-----")
         }.isFailure)
+    }
+
+    @Test fun navRemovingCsrfCannotCommitPartialLogin() = runBlocking {
+        val a = account()
+        navCookie = "bili_jct=; Max-Age=0; Domain=bilibili.com; Path=/; Secure"
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        assertNull(disk)
+        assertNull(a.user)
+    }
+
+    @Test fun bothLoginsRejectPartialOrChallengedGrantsEvenForExistingUid() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val original = disk
+        val owner = a.web
+        val mutations = listOf<(org.json.JSONObject) -> Unit>(
+            { (it.optJSONObject("token_info") ?: it).remove("access_token") },
+            { (it.optJSONObject("token_info") ?: it).remove("refresh_token") },
+            { (it.optJSONObject("token_info") ?: it).put("expires_in",0) },
+            { it.remove("cookie_info") },
+            { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(2).put("value","") },
+            { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(1).put("expires",1) },
+            { it.put("status",2).put("url","https://passport.bilibili.com/verify") }
+        )
+        for (mutate in mutations) {
+            changeGrant = mutate
+            assertTrue(runCatching { a.loginDual() }.isFailure)
+            val ticket = a.sendTestSms()
+            assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+            assertTrue(ticket.submitted)
+            assertSame(original,disk)
+            assertSame(owner,a.web)
+            clock += 60_000
+        }
     }
 
     @Test fun rejectedOrIncompleteSmsNeverResendsOrReplacesOwner() = runBlocking {
@@ -929,7 +962,7 @@ class AccountIntegrationTest {
         assertNull(a.web.lease)
     }
 
-    @Test fun webSmsAndMigrationOnlyPublishAfterSuccessfulWrite() = runBlocking {
+    @Test fun missingConfigPreservesMigratedWebAccountAndAtomicWrites() = runBlocking {
         store.save("SESSDATA=test11; bili_jct=test")
         val original = disk
         full = true
@@ -943,15 +976,10 @@ class AccountIntegrationTest {
         assertEquals(11L,a.user!!.id)
         assertEquals(1,Accounts.decode(store.load()!!).users.size)
         assertFalse(a.supportsMobile)
-        assertEquals(ScanStatus.Done,a.poll(a.begin()))
-        mid = 22
-        a.login(a.sendTestSms(),"123456")
-        for (path in listOf("/x/passport-login/web/sms/send","/x/passport-login/web/login/sms")) {
-            val fields = requests.single { it.url.encodedPath == path }.fields()
-            assertTrue(fields["cid"] == "81" && fields["tel"] == testNumber.phone)
-        }
-        assertTrue(requests.none { it.url.encodedPath == "/x/passport-login/sms/send" })
-        assertEquals(2,a.accounts.users.size)
+        assertTrue(runCatching { a.begin() }.isFailure)
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertEquals(11L,a.user!!.id)
+        assertEquals(1,a.accounts.users.size)
         assertNull(a.videoWeb.lease)
         val corrupt = disk!!.also { it[15] = (it[15].toInt() xor 1).toByte() }
         val b = account()
