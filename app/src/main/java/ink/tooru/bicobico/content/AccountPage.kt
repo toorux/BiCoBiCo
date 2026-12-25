@@ -189,7 +189,6 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text(if (user == null) "个人空间" else "UID ${user.id}",color = secondary,fontSize = 13.sp,maxLines = 1)
                 }
             }
-            if (user != null && target.shelf != Shelf.SETTINGS) Action("切换账号") { switching = true }
             @Composable fun row(shelf: Shelf,icon: Int) {
                 val active = target.shelf == shelf || shelf == Shelf.SETTINGS && target.shelf == Shelf.BLOCKED
                 val tint = if (active) pink else primary
