@@ -16,11 +16,11 @@
 | `grpc/dm.dart:9–24`、`grpc/url.dart:18`、`grpc/grpc_req.dart:15–102`、`utils/accounts/grpc_headers.dart:52–85` 及 `grpc/bilibili/metadata*.dart` 与 metadata 子目录定义消息字段 | `DeviceInfo.kt`、`MobileDanmaku.kt` 使用本机包版本、系统、品牌、型号、网络、语言、时区和已配置的可选应用标识。补齐 Device、Metadata、Fawkes、trace、locale 与授权头。匹配授权才带用户元数据。大于 64 字节压缩，验证响应大小、状态头、尾部和业务详情 | 不复制上游固定 appId、设备标识、渠道或网络。游客、移动账号与 Web 分段备用相互隔离。错误不会重放为另一个账号，Web 分段备用遵守原有预算 | MobileLeaseTest、MobileDanmakuTest、sameCidRealRequestBuildersAndFakeWireResponses、RecoveryTest |
 | `http/live.dart:84–107,158–170`、`pages/live_room/controller_mixin/dm_stream.dart:40–56` 先 WBI 取流，独立取房间 token 再连接 | `Discovery.kt`、`LiveChat.kt` 使用主账号查询房间、取流和弹幕凭据。仅向校验后的聊天主机发送房间握手。直播推荐列表走推荐用途，关注列表走主账号 | 上游房间弹幕使用 heartbeat 身份。本项目固定主账号，确保房间 UID、握手与发送一致。媒体连接不附用户授权 | routesPersistAndOneSidedLogoutKeepsOtherUsers、RecoveryTest 的签名地址、线路、渐变及重试回归 |
 | `pages/login/controller.dart:695` 起、`utils/accounts/api_type.dart:6–126`、`utils/accounts.dart:73–89` 有主账号、心跳、推荐、视频及匿名 | `AccountSettings.kt`、`ViewingProgress.kt`、`Library.kt`、`HomePage.kt`、`AppWindows.kt` 绑定用途。切换时失效旧请求所有者、清理动态和私信投影、重建订阅、结束旧播放。进度、本机历史按历史账号，搜索和推荐缓存按推荐账号 | 主账号负责互动和弹幕发送。普通弹幕读取跟随视频，字幕和进度共用历史账号的 player 数据。取流与历史不同账号时忽略取流携带的进度。公共无身份资源继续公共读取 | AccountIntegrationTest、ViewingHistoryTest、ProgressAndSpaceTest、WebRequestsTest |
-| `pages/setting/view.dart:209–275`、`http/login.dart:513–527` 可选本机删除或带 CSRF 服务端退出 | `Session.kt`、`AccountSettings.kt` 分开本机移除、网页退出、移动撤销。Web 退出只在返回成功时移除网页凭据。失效不改派到其他账号 | 移动续期另见下文。生产配置没有获批的远端撤销协议，需在官方账号设置中管理 | matchedRenewalSurvivesRestartAndMobileRevocationIsSeparate、MobileLeaseTest 的并发、失败退避、错 UID 及迟到拒绝 |
+| `pages/setting/view.dart:182–282`、`http/login.dart:513–527` | 选择账号后可仅在本机退出，或按账号提交 `/login/exit/v2`，只移除成功的账号 | 两种操作都会移除对应账号在本机的两份授权，未调用额外的移动令牌远程撤销接口 | logoutRemovesOnlySuccessfulAccountsAndLocalExitMakesNoRequest |
 
 ## 使用与接入
 
-在“我的 → 账号切换”选择账号，或在“我的 → 设置 → 账号管理”添加和重新登录。选择一个账号或匿名，点击“确定”后统一用于所有功能。点击“取消”放弃本次选择。旧配置中各用途使用不同账号时不预选任何一项，未选择就确认会保留原配置。仅首次添加且未设置主账号时默认选用该账号。新增其他账号或重新登录相同 UID 保留原用途，包括明确选择的匿名。登录前没有可用主账号时，保存成功后直接展示账号列表，可保留匿名。退出或过期的网页账号须先重新登录才能选用。移除固定账号后，对应分配会变为匿名。移除只清除本机登录凭据与用途关联，本地观看记录按 UID 保留。网页检查通过 nav 独立验证，登录 Cookie 更新时写回加密存储。检查网页状态不会换发移动令牌。
+在“我的”或设置页选择“切换账号”，可添加账号或重新登录。选择一个账号或匿名，点击“确定”后统一用于所有功能。点击“取消”放弃本次选择。旧配置中各用途使用不同账号时不预选任何一项，未选择就确认会保留原配置。仅首次添加且未设置主账号时默认选用该账号。新增其他账号或重新登录相同 UID 保留原用途，包括明确选择的匿名。登录前没有可用主账号时，保存成功后直接展示账号列表，可保留匿名。退出或过期的网页账号须先重新登录才能选用。移除固定账号后，对应分配会变为匿名。在设置页点击“退出登录”并选择账号。“仅在本机退出”不发送请求。“确认”只移除服务器成功退出的账号。两种方式都保留本地观看记录。网页检查通过 nav 独立验证，登录 Cookie 更新时写回加密存储。检查网页状态不会换发移动令牌。
 
 ### 移动授权配置
 
@@ -77,7 +77,7 @@
 - 对照 `http/login.dart:21–31,85–150,267–326`。使用本应用版本、真实型号、系统语言和当前地区、Android 平台、配置的应用标识和可选渠道。短信和公钥请求使用本应用 UA、语言和每次新建的跟踪标识。按上游提交页面来源和生产环境字段，保留实际网络引擎与本机设备信息。若签发方要求注册设备标识、指定渠道或固定本地标识，须取得对应授权，随机安装 UUID 并不证明设备已注册。
 - 对照 `utils/login_utils.dart:113–134` 和 `utils/utils.dart:18–27`，应用进程内生成随机设备标识。按本地标识与毫秒时间生成会话摘要，每次完成挑战后重新生成，同毫秒内保证递增。公钥 GET 仅在瞬时网络故障或 502/503/504 时额外尝试一次。公钥兼容 PEM 包装和裸 Base64 的 X.509 SubjectPublicKeyInfo，但都交给标准库解析。仅短信 dt 接受服务端 1024 位或至少 2048 位公钥。用 SecureRandom 生成 16 位小写字母数字串，经标准 RSA/PKCS1 加密、Base64 和组件编码后作为 dt。签名排序及编码沿用 `utils/app_sign.dart` 的规则。对短信 POST、验证码提交和令牌轮换禁用传输重试。
 
-在“我的 → 设置 → 账号与用途”中按已获授权分别打开“移动端推荐”和“移动端弹幕身份”。两项默认关闭，按本机记住选择，从下次请求起生效，无需重新构建。缺少移动客户端配置时两个开关不可用。关闭推荐开关时使用网页推荐，关闭弹幕身份时移动弹幕按游客请求，保留网页备用路径。切换不会删除移动授权或更改账号用途。
+账号设置不展示移动端推荐和弹幕身份开关。已有偏好保持不变，未设置时沿用原有默认值。
 
 Android 将文件作为 asset 打包。`SpatialApplication` 实现 `MobileProvider`，首次取用时由 `AssetMobileProvider`（`data/MobileConfig.kt`）读取配置并创建 `MobileClient`。`Account(context)` 据此设置 `supportsMobile`。`MobileApi` 将带秒级时间戳的字段按名称排序并逐项编码，签名回调按协议计算查询串与密钥的 UTF-8 字节的 MD5，返回小写十六进制。签名输入可能含授权信息，禁止记录。收到二维码后开始计算有效期。移动扫码正常间隔为 1 秒，等待上次请求完成，瞬时故障退避至多 8 秒，服务端指定的等待时间优先，原有效期最多 180 秒。
 

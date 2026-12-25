@@ -144,7 +144,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
             Icon(painterResource(R.drawable.ic_person_fill),null,Modifier.size(46.dp),tint = secondary)
             if (account.accounts.users.isNotEmpty()) {
                 Text("当前未登录",color = primary,fontSize = 20.sp)
-                Action("账号切换",true) { switching = true }
+                Action("切换账号",true) { switching = true }
             } else Text("请先登录",color = primary,fontWeight = FontWeight.Bold,fontSize = 23.sp)
             account.problem?.let { Text(it,color = secondary,fontSize = 16.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -183,7 +183,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text(if (user == null) "个人空间" else "UID ${user.id}",color = secondary,fontSize = 13.sp,maxLines = 1)
                 }
             }
-            if (user != null && target.shelf != Shelf.SETTINGS) Action("账号切换") { switching = true }
+            if (user != null && target.shelf != Shelf.SETTINGS) Action("切换账号") { switching = true }
             @Composable fun row(shelf: Shelf,icon: Int) {
                 val active = target.shelf == shelf || shelf == Shelf.SETTINGS && target.shelf == Shelf.BLOCKED
                 val tint = if (active) pink else primary
@@ -266,7 +266,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text("黑名单",color = primary,fontSize = 17.sp,modifier = Modifier.weight(1f))
                     SettingHint("管理已拉黑的用户  ›")
                 }
-                AccountSettings(account,{ switching = true }) { loggingIn = true }
+                AccountSettings(account) { switching = true }
                 Text("应用",color = secondary,fontSize = 16.sp)
                 AboutEntry { about = true }
             }

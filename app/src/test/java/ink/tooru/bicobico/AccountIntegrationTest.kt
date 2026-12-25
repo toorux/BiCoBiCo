@@ -395,6 +395,42 @@ class AccountIntegrationTest {
         }
     }
 
+    @Test fun logoutRemovesOnlySuccessfulAccountsAndLocalExitMakesNoRequest() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.HOME,22)
+        val start = requests.size
+        beforeRequest = { req ->
+            if (req.url.encodedPath == "/login/exit/v2" && req.header("Cookie")!!.contains("test22"))
+                throw java.io.IOException("offline")
+        }
+        assertEquals(setOf(22L),a.logoutAccounts(setOf(11L,22L),false))
+        val exits = requests.drop(start).filter { it.url.encodedPath == "/login/exit/v2" }
+        assertEquals(2,exits.size)
+        for (id in listOf(11L,22L)) {
+            val request = exits.single { it.header("Cookie")!!.contains("test$id") }
+            assertEquals("POST",request.method)
+            assertEquals("biliCSRF=test-csrf-$id",Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        }
+        assertEquals(setOf(22L),a.accounts.users.keys)
+        assertNotNull(a.homeWeb.lease)
+        assertNull(a.web.lease)
+        beforeRequest = {}
+        logoutCode = -1
+        assertEquals(setOf(22L),a.logoutAccounts(setOf(22L),false))
+        assertNotNull(a.homeWeb.lease)
+        val count = requests.size
+        assertTrue(a.logoutAccounts(setOf(22L),true).isEmpty())
+        assertEquals(count,requests.size)
+        assertTrue(a.accounts.users.isEmpty())
+        assertNull(a.homeWeb.lease)
+        val restored = account()
+        restored.restore()
+        assertTrue(restored.accounts.users.isEmpty())
+    }
+
     @Test fun singlePickerPreservesSplitUntilExplicitSelection() = runBlocking {
         val a = account()
         a.loginDual()

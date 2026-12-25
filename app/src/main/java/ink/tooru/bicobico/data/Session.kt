@@ -516,7 +516,7 @@ internal class Account(
                             if (value == null) {
                                 lease = null
                                 dmApp = null
-                                problem = "移动授权已失效，请重新登录"
+                                problem = "登录已失效，请重新登录"
                             }
                         }
                     }
@@ -929,7 +929,7 @@ internal class Account(
                         next = next.replace(verified.copy(mobile = item.mobile))
                     } catch (e: SignedOut) {
                         next = next.replace(item.copy(cookies = emptyList()))
-                        warning = "部分账号的网页登录已过期，请重新扫码"
+                        warning = "部分账号登录已过期，请重新登录"
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { warning = "暂未能刷新账号信息，请稍后重试" }
                 }
@@ -946,7 +946,7 @@ internal class Account(
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
                         restored.checkSession()
-                        problem = "部分移动授权暂不可用，请稍后重试或重新登录"
+                        problem = "部分账号暂不可用，请稍后重试或重新登录"
                     }
                 }
             }
@@ -963,7 +963,7 @@ internal class Account(
         val id = owner.identity?.id ?: return@synchronized
         if (sessions[id] === owner) {
             commit(accounts.replace(accounts.users.getValue(id).copy(cookies = emptyList())))
-            problem = if (requested) "已退出网页登录" else "网页登录已过期，请重新扫码"
+            problem = if (requested) "已退出登录" else "登录已过期，请重新登录"
         }
     }
 
@@ -1017,6 +1017,46 @@ internal class Account(
     fun canRevoke(id: Long) = mobile?.config?.revoke != null &&
         accounts.users[id]?.mobile?.audience == mobile.config.audience
 
+    private suspend fun requestLogout(owner: WebRequests) {
+        val auth = owner.auth ?: throw SignedOut()
+        val key = csrf(auth)
+        if (key.isBlank()) throw ServiceError("登录已失效")
+        val url = "https://passport.bilibili.com/login/exit/v2"
+        val fields = mapOf("biliCSRF" to key)
+        val request = Request.Builder().url(url).header("Cookie",auth).header("User-Agent",Bili.WEB_UA)
+            .header("Referer","https://www.bilibili.com/").post(formBody(fields)).build()
+        calls.execute(writeHttp,request,owner,fields = fields,check = owner::checkSession).use {
+            if (!it.isSuccessful || runCatching { JSONObject(it.body!!.string()).getInt("code") }.getOrNull() != 0)
+                throw ServiceError("退出登录失败")
+        }
+    }
+
+    // PiliPlus setting/view.dart:220–282 removes only successful logouts.
+    suspend fun logoutAccounts(ids: Set<Long>, localOnly: Boolean): Set<Long> {
+        val targets = synchronized(vault) { ids.associateWith { sessions.getValue(it) } }
+        return loginLock.withLock {
+            targets.values.forEach { it.checkSession() }
+            val removed = if (localOnly) targets.keys else coroutineScope {
+                targets.map { (id,owner) ->
+                    async {
+                        try {
+                            requestLogout(owner)
+                            id
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                }.awaitAll().filterNotNull().toSet()
+            }
+            if (removed.isNotEmpty()) withContext(Dispatchers.IO) {
+                synchronized(vault) {
+                    targets.values.forEach { it.checkSession() }
+                    commit(removed.fold(accounts) { current,id -> current.remove(id) })
+                }
+            }
+            targets.keys - removed
+        }
+    }
+
     suspend fun logout(id: Long, mobileOnly: Boolean) {
         val owner = synchronized(vault) { sessions.getValue(id) }
         loginLock.withLock {
@@ -1028,17 +1068,7 @@ internal class Account(
                 requireNotNull(mobile?.config?.revoke).invoke(token)
                 lease.reject(token)
             } else {
-                val auth = owner.auth ?: throw SignedOut()
-                val key = csrf(auth)
-                if (key.isBlank()) throw ServiceError("缺少网页退出凭据")
-                val url = "https://passport.bilibili.com/login/exit/v2"
-                val fields = mapOf("biliCSRF" to key)
-                val request = Request.Builder().url(url).header("Cookie",auth).header("User-Agent",Bili.WEB_UA)
-                    .header("Referer","https://www.bilibili.com/").post(formBody(fields)).build()
-                calls.execute(writeHttp,request,owner,fields = fields,check = owner::checkSession).use {
-                    if (!it.isSuccessful || runCatching { JSONObject(it.body!!.string()).getInt("code") }.getOrNull() != 0)
-                        throw ServiceError("服务端未确认网页退出，已保留本机账号")
-                }
+                requestLogout(owner)
                 withContext(Dispatchers.IO) { expire(owner,requested = true) }
             }
         }
