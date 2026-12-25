@@ -38,11 +38,10 @@ private data class Creator(val mid: Long, val name: String, val avatar: String)
 
 @Composable
 internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) {
-    val visit = LocalCreator.current
     var filter by remember { mutableStateOf(PostFilter.ALL) }
-    val selected = 0L
+    var selected by remember(account.revision) { mutableLongStateOf(0L) }
     val control = rememberRefreshControl()
-    var refresh by remember { mutableIntStateOf(0) }
+    var refresh by remember(selected) { mutableIntStateOf(0) }
     var creators by remember { mutableStateOf(listOf(Creator(user.id, "我", user.face))) }
     var follows by remember { mutableStateOf(emptyList<Creator>()) }
     var more by remember { mutableStateOf<String?>(null) }
@@ -79,7 +78,10 @@ internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) 
                 contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(authors, key = { it.mid }) { creator ->
                     val active = selected == creator.mid
-                    Column(Modifier.fillMaxWidth().choiceTarget(active,RoundedCornerShape(20.dp)) { if (creator.mid > 0) visit(creator.mid) else { filter = PostFilter.ALL; control.refresh() } }.padding(6.dp, 10.dp),
+                    Column(Modifier.fillMaxWidth().choiceTarget(active,RoundedCornerShape(20.dp)) {
+                        if (creator.mid == 0L) filter = PostFilter.ALL
+                        if (active) control.reselect() else selected = creator.mid
+                    }.padding(6.dp, 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (creator.mid == 0L) Icon(painterResource(R.drawable.ic_list_bulleted), null,
                             Modifier.size(40.dp), tint = if (active) pink else primary)
