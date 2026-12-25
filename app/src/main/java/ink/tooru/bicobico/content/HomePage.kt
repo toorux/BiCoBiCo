@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
@@ -201,6 +202,10 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val control = key(section,feed) { rememberRefreshControl() }
     val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
+    var season by remember(account.revision,section,search) { mutableStateOf<Clip?>(null) }
+    val inspect: (Clip) -> Unit = { clip ->
+        if (!clip.live && (clip.season > 0 || clip.episode > 0)) season = clip else open(clip)
+    }
     val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT } }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !navigation.homeHidden
@@ -219,7 +224,8 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             tabs.forEach { tab ->
                 val selected = !searching && channel == tab
                 Box(item.choiceTarget(selected,CircleShape) {
-                    if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
+                    if (selected && season != null) season = null
+                    else if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
                 },contentAlignment = Alignment.Center) {
                     Text(tab.label,fontSize = 20.sp,color = primary)
                 }
@@ -232,7 +238,8 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         enableMaterialBackground = false, cornerRadius = 32.dp) {
         Box(Modifier.size(64.dp),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().clip(CircleShape).windowMaterial().choiceTarget(mine,CircleShape) {
-                if (mine) control.reselect()
+                if (mine && season != null) season = null
+                else if (mine) control.reselect()
                 else { navigation.search = null; selectedChannel = Channel.MINE }
             },contentAlignment = Alignment.Center) {
                 val user = account.user
@@ -257,15 +264,23 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             .blur(16.dp)
             .clearAndSetSemantics {}
         Box(Modifier.fillMaxSize().then(backdrop)) {
-            if (search != null) key(account.revision,search) {
-                val searches = context.getSharedPreferences(viewingPreferences(account.recommendationId),0)
-                SearchPage(account,searches,open,search.term) { navigation.search = null }
-            } else HomeSection(section,feed,control,account,recent,open,navigation.playingClip?.title,showPlayer,
-                browse = { cards ->
-                    val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
-                    val cursor = if (section == Channel.HOME) feed.recommendationIndex else feed.loaded + 1
-                    browse(WatchFeed(section,account.revision,cursor,cards.drop(first),prefs))
-                }) { recommendationTab = it }
+            // Keep the originating search, filters and scroll position without placing its targets.
+            val detail = season
+            Box(Modifier.fillMaxSize().layout { measurable, constraints ->
+                val page = measurable.measure(constraints)
+                layout(page.width,page.height) { if (detail == null) page.place(0,0) }
+            }) {
+                if (search != null) key(account.revision,search) {
+                    val searches = context.getSharedPreferences(viewingPreferences(account.recommendationId),0)
+                    SearchPage(account,searches,inspect,search.term) { navigation.search = null }
+                } else HomeSection(section,feed,control,account,recent,inspect,navigation.playingClip?.title,showPlayer,
+                    browse = { cards ->
+                        val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
+                        val cursor = if (section == Channel.HOME) feed.recommendationIndex else feed.loaded + 1
+                        browse(WatchFeed(section,account.revision,cursor,cards.drop(first),prefs))
+                    }) { recommendationTab = it }
+            }
+            if (detail != null) SeasonPage(account,detail,open) { season = null }
         }
         if (maskClip != null) PlaybackMask(maskClip,showPlayer) { navigation.homeMaskDismissed = true }
     }

@@ -49,8 +49,9 @@ internal fun guestComments(data: JSONObject,page: Int,offset: String): CommentPa
 
 internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, root: Long, type: Int,
                                       offset: String = ""): CommentPage {
-    if (root == 0L && user == null) {
-        val data = web.read(RequestStage.COMMENTS,guestCommentFields(oid,type,newest,offset))
+    val reader = historyWeb
+    if (root == 0L && reader.auth == null) {
+        val data = reader.read(RequestStage.COMMENTS,guestCommentFields(oid,type,newest,offset))
         return guestComments(data,page,offset)
     }
     if (root != 0L) {

@@ -31,6 +31,10 @@ android {
         targetSdk = 35
         versionCode = 23
         versionName = "1.3.2"
+        // Optional trusted CDN host mirroring lain.bgm.tv at the same /pic/crt/ paths.
+        val portraitHost = providers.gradleProperty("portraitMirrorHost").orNull.orEmpty()
+        require(portraitHost.isEmpty() || portraitHost.matches(Regex("[a-zA-Z0-9.-]+")))
+        resValue("string","portrait_mirror_host",portraitHost)
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

@@ -74,9 +74,10 @@ object Bili {
                 liveDetail(source,data) { Html.fromHtml(it,Html.FROM_HTML_MODE_COMPACT).toString().trim() }
             }
             source.episode > 0 || source.season > 0 -> {
-                val selector = if (source.episode > 0) "ep_id=${source.episode}" else "season_id=${source.season}"
-                val j = get("/pgc/view/web/season?$selector").getJSONObject("result")
-                val episodes = j.optJSONArray("episodes").objects().filter { it.optLong("id") > 0 && it.optLong("cid") > 0 }
+                val j = account.seasonInfo(source)
+                val episodes = j.episodeGroups().firstOrNull { (_,items) ->
+                    source.episode == 0L || items.any { it.optLong("id") == source.episode }
+                }?.second.orEmpty().filter { it.optLong("id") > 0 && it.optLong("cid") > 0 }
                 val regular = episodes.filterNot { it.str("badge") in setOf("预告","花絮","预告片") }
                 val parts = (if (source.episode == 0L) regular.ifEmpty { episodes } else episodes).map { ep ->
                     source.copy(season = j.optLong("season_id"),seasonType = j.optInt("type"),cinema = source.cinema || j.optInt("type") in setOf(2,3,5,7), title = j.str("title") + " · " + ep.str("show_title").ifBlank { "第${ep.str("title")}集" },
@@ -87,7 +88,7 @@ object Bili {
                 }
                 Detail(parts.firstOrNull { source.episode == 0L || it.episode == source.episode }
                     ?: throw ServiceError("该内容尚未上线或暂不可播放"), parts,
-                    VideoInfo(tags = j.optJSONArray("styles").objects().map { it.str("name") }.filter { it.isNotBlank() }),
+                    VideoInfo(tags = j.seasonStyles()),
                     episodeMarks = episodes.associate { it.optLong("id") to seasonMarks(it) })
             }
             else -> {

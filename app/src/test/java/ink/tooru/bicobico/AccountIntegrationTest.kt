@@ -1449,6 +1449,30 @@ class AccountIntegrationTest {
         assertEquals(22L,a.user!!.id)
     }
 
+    @Test fun seasonAndRepliesUseHistoryWhileReviewsUseMain() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.MAIN,22)
+        a.assign(Purpose.HISTORY,11)
+        a.seasonInfo(Clip("","","",season = 33))
+        assertEquals("33",requests.last().url.queryParameter("season_id"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        a.comments(91,1,false,0,1)
+        assertEquals("/x/v2/reply",requests.last().url.encodedPath)
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        a.comments(91,1,false,42,1)
+        assertEquals("test-csrf-11",requests.last().url.queryParameter("csrf"))
+        a.read(reviewPath(88,true,false,null))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
+        a.assign(Purpose.HISTORY,0)
+        a.comments(91,1,true,0,1)
+        assertEquals("/x/v2/reply/main",requests.last().url.encodedPath)
+        assertEquals("2",requests.last().url.queryParameter("mode"))
+        assertTrue(requests.last().header("Cookie").isNullOrEmpty())
+    }
+
     @Test fun routesPersistAndOneSidedLogoutKeepsOtherUsers() = runBlocking {
         val a = account()
         a.loginDual()

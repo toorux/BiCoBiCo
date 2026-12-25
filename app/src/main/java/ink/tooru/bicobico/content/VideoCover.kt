@@ -57,7 +57,8 @@ internal suspend fun Clip.previewGrid(detail: suspend (String,Long) -> JSONObjec
     var part = cid
     if ((id == null || part <= 0) && (episode > 0 || season > 0)) {
         val selector = if (episode > 0) "ep_id=$episode" else "season_id=$season"
-        val episodes = read("/pgc/view/web/season?$selector").optJSONArray("episodes").objects()
+        val episodes = read("/pgc/view/web/season?$selector").episodeGroups()
+            .flatMap { it.second }
             .filter { it.optLong("cid") > 0 }
         val ep = if (episode > 0) episodes.firstOrNull { it.optLong("id") == episode }
             else episodes.firstOrNull { it.str("badge") !in setOf("预告","花絮","预告片") }

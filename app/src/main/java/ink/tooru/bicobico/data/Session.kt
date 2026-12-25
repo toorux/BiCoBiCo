@@ -114,7 +114,8 @@ internal fun profile(data: JSONObject): Profile {
 
 internal fun requestPurpose(path: String) = when (path.substringBefore('?')) {
     "/x/click-interface/web/heartbeat", "/x/web-interface/history/cursor",
-    "/pgc/view/web/season/user/status" -> Purpose.HISTORY
+    "/pgc/view/web/season/user/status", "/pgc/view/web/season",
+    "/x/v2/reply", "/x/v2/reply/reply" -> Purpose.HISTORY
     "/x/web-interface/feedback/dislike" -> Purpose.HOME
     else -> Purpose.MAIN
 }
@@ -771,7 +772,7 @@ internal class Account(
 
     // Bind the token, cookie and session revision to the same owner before any suspension.
     internal suspend fun readWithCsrf(path: String, requireLogin: Boolean = false): JSONObject {
-        val owner = web
+        val owner = session(requestPurpose(path))
         val auth = owner.auth
         if (requireLogin && auth == null) throw SignedOut()
         val token = auth?.let(::csrf).orEmpty()
@@ -782,6 +783,10 @@ internal class Account(
     }
 
     suspend fun read(path: String): JSONObject {
+        if (requestPurpose(path) == Purpose.HISTORY) {
+            val owner = historyWeb
+            return fetch(API + path,owner.auth,owner = owner).first
+        }
         if (path.startsWith(RequestStage.PREVIEW.path + "?")) {
             val url = (API + path).toHttpUrl()
             return videoWeb.read(RequestStage.PREVIEW,url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() })
