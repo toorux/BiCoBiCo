@@ -41,12 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.disableSpatialHoverEffect
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
 import com.pico.spatial.ui.foundation.window.Augment
@@ -242,6 +244,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             if (account.showBadge && account.unreadCount > 0)
                 Text(if (account.unreadCount>99) "99+" else account.unreadCount.toString(),
                     color = Color.White,fontSize = 13.sp,modifier = Modifier.align(Alignment.TopEnd)
+                        .zIndex(1f).zOffset { 12.dp.toPx() }
                         .padding(top = 6.dp,end = 5.dp).background(PicoTheme.colorScheme.error,CircleShape)
                         .padding(6.dp,2.dp))
         }
