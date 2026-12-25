@@ -1,7 +1,15 @@
 package ink.tooru.bicobico.content
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -12,19 +20,345 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.menu.Menu
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.hover.tween as hoverTween
 import ink.tooru.bicobico.data.*
+import kotlinx.coroutines.launch
+
+internal const val CATEGORY_UNDERLINE_RATIO = 0.60f
+internal const val LIVE_OVERFLOW_TAB_KEY = "__live_all_categories__"
+
+private val categoryUnderlineSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 480f)
+
+internal data class CategoryUnderline(val centerX: Float, val width: Float)
+
+internal fun categoryUnderline(
+    tabLeft: Float,
+    tabWidth: Float,
+    contentWidth: Float,
+    textWidth: Float,
+    ratio: Float = CATEGORY_UNDERLINE_RATIO
+): CategoryUnderline? {
+    if (tabWidth <= 0f || textWidth <= 0f) return null
+    val tabCenter = tabLeft + tabWidth / 2f
+    val textCenter = tabCenter - (contentWidth - textWidth).coerceAtLeast(0f) / 2f
+    return CategoryUnderline(centerX = textCenter, width = textWidth * ratio)
+}
+
+internal fun liveTabIndicatorKey(primaryTabs: List<String>, current: String, hasOverflow: Boolean): String =
+    if (hasOverflow && current !in primaryTabs) LIVE_OVERFLOW_TAB_KEY else current
+
+internal class CategoryTabStripScope<T : Any>(
+    private val targets: MutableMap<T, CategoryUnderline>
+) {
+    internal fun update(key: T, target: CategoryUnderline?) {
+        if (target != null) targets[key] = target
+    }
+
+    internal fun remove(key: T) {
+        targets.remove(key)
+    }
+}
+
+@Composable
+internal fun <T : Any> CategoryTabStrip(
+    selectedKey: T,
+    modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
+    content: @Composable CategoryTabStripScope<T>.() -> Unit
+) {
+    val scroll = rememberScrollState()
+    val targets = remember { mutableStateMapOf<T, CategoryUnderline>() }
+    val scope = remember(targets) { CategoryTabStripScope(targets) }
+    val target = targets[selectedKey]
+    val centerX = remember { Animatable(0f) }
+    val width = remember { Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(target) {
+        val next = target ?: return@LaunchedEffect
+        if (!placed) {
+            centerX.snapTo(next.centerX)
+            width.snapTo(next.width)
+            placed = true
+        } else {
+            launch { centerX.animateTo(next.centerX, categoryUnderlineSpring) }
+            launch { width.animateTo(next.width, categoryUnderlineSpring) }
+        }
+    }
+
+    if (scrollable) {
+        LaunchedEffect(selectedKey, scroll.viewportSize, scroll.maxValue) {
+            val currentTarget = targets[selectedKey] ?: return@LaunchedEffect
+            if (scroll.viewportSize > 0 && scroll.maxValue > 0) {
+                val desired = (currentTarget.centerX.toInt() - scroll.viewportSize / 2)
+                    .coerceIn(0, scroll.maxValue)
+                scroll.animateScrollTo(desired, tween(220))
+            }
+        }
+    }
+
+    val indicatorColor = pink
+    Row(
+        modifier
+            .height(44.dp)
+            .then(if (scrollable) Modifier.horizontalScroll(scroll) else Modifier)
+            .drawBehind {
+                if (!placed || width.value <= 0f) return@drawBehind
+                val w = width.value
+                val h = 3.5.dp.toPx()
+                drawRoundRect(
+                    color = indicatorColor,
+                    topLeft = Offset(centerX.value - w / 2f, size.height - h - 2.dp.toPx()),
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(h / 2f, h / 2f)
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        scope.content()
+    }
+}
+
+@Composable
+internal fun <T : Any> CategoryTabStripScope<T>.CategoryTab(
+    key: T,
+    label: String,
+    selected: Boolean,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val emphasized = hovered || focused
+    var tabLeft by remember { mutableFloatStateOf(0f) }
+    var tabWidth by remember { mutableFloatStateOf(0f) }
+    var contentWidth by remember { mutableFloatStateOf(0f) }
+    var textWidth by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(key) {
+        onDispose { remove(key) }
+    }
+
+    fun publish() {
+        val total = if (trailing == null) textWidth else contentWidth
+        update(key, categoryUnderline(tabLeft, tabWidth, total, textWidth))
+    }
+
+    val textColor by animateColorAsState(
+        targetValue = when {
+            selected -> pink
+            emphasized -> primary
+            else -> secondary
+        },
+        animationSpec = tween(160),
+        label = "categoryTabColor"
+    )
+
+    Box(
+        Modifier
+            .onPlaced {
+                tabLeft = it.positionInParent().x
+                tabWidth = it.size.width.toFloat()
+                publish()
+            }
+            .height(44.dp)
+            .widthIn(min = 48.dp)
+            .semantics { this.selected = selected }
+            .spatialHoverEffect { context ->
+                animation(hoverTween(durationMillis = if (context.isActive) 140 else 100)) {
+                    scale(if (context.isActive) 1.06f else 1f)
+                }
+            }
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (trailing == null) {
+            Text(
+                label,
+                modifier = Modifier.onPlaced {
+                    textWidth = it.size.width.toFloat()
+                    publish()
+                },
+                fontSize = 17.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            Row(
+                Modifier.onPlaced {
+                    contentWidth = it.size.width.toFloat()
+                    publish()
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    label,
+                    modifier = Modifier.onPlaced {
+                        textWidth = it.size.width.toFloat()
+                        publish()
+                    },
+                    fontSize = 17.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                trailing()
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T : Any> CategoryTabStripScope<T>.CategoryDropdownTab(
+    key: T,
+    label: String,
+    selected: Boolean,
+    values: List<FilterOption>,
+    currentId: String,
+    select: (String) -> Unit
+) {
+    var opened by remember { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val emphasized = hovered || focused || opened
+    var tabLeft by remember { mutableFloatStateOf(0f) }
+    var tabWidth by remember { mutableFloatStateOf(0f) }
+    var contentWidth by remember { mutableFloatStateOf(0f) }
+    var textWidth by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(key) {
+        onDispose { remove(key) }
+    }
+
+    fun publish() {
+        update(key, categoryUnderline(tabLeft, tabWidth, contentWidth, textWidth))
+    }
+
+    val tint by animateColorAsState(
+        targetValue = when {
+            selected -> pink
+            emphasized -> primary
+            else -> secondary
+        },
+        animationSpec = tween(160),
+        label = "categoryDropdownTint"
+    )
+
+    Box(
+        Modifier
+            .onPlaced {
+                tabLeft = it.positionInParent().x
+                tabWidth = it.size.width.toFloat()
+                publish()
+            }
+            .height(44.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .semantics { this.selected = selected }
+                .spatialHoverEffect { context ->
+                    animation(hoverTween(durationMillis = if (context.isActive) 140 else 100)) {
+                        scale(if (context.isActive) 1.06f else 1f)
+                    }
+                }
+                .clickable(
+                    interactionSource = interactions,
+                    indication = null,
+                    role = Role.DropdownList,
+                    onClick = { opened = true }
+                )
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                Modifier.onPlaced {
+                    contentWidth = it.size.width.toFloat()
+                    publish()
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    label,
+                    modifier = Modifier.onPlaced {
+                        textWidth = it.size.width.toFloat()
+                        publish()
+                    },
+                    fontSize = 17.sp,
+                    fontWeight = if (selected || opened) FontWeight.Bold else FontWeight.Medium,
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                DropdownArrow(opened, tint)
+            }
+        }
+        if (opened) Menu(modifier = Modifier.menuSurface(), onDismissRequest = { opened = false }) {
+            Column(Modifier.width(204.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                values.forEach { option ->
+                    Choice(option.label, option.id == currentId) { opened = false; select(option.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecommendationTabs(current: Channel, modifier: Modifier, select: (Channel) -> Unit) {
+    CategoryTabStrip(current, modifier) {
+        listOf(Channel.HOME, Channel.HOT).forEach { tab ->
+            CategoryTab(tab, tab.label, current == tab) { select(tab) }
+        }
+    }
+}
+
+@Composable
+internal fun SeriesTabs(current: SeriesSort, modifier: Modifier, select: (SeriesSort) -> Unit) {
+    CategoryTabStrip(current, modifier) {
+        SeriesSort.entries.forEach { sort ->
+            CategoryTab(sort, sort.label, current == sort) {
+                if (current != sort) select(sort)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun CinemaTabs(current: CinemaCategory, modifier: Modifier, select: (CinemaCategory) -> Unit) {
-    Row(modifier.horizontalScroll(rememberScrollState())) {
+    CategoryTabStrip(current, modifier) {
         CinemaCategory.entries.forEach { category ->
-            PanelTab(category.label,current == category,Modifier.width(if (category == CinemaCategory.FOLLOW) 110.dp else 92.dp)) {
+            CategoryTab(category, category.label, current == category) {
                 if (current != category) select(category)
             }
         }
@@ -34,15 +368,32 @@ internal fun CinemaTabs(current: CinemaCategory, modifier: Modifier, select: (Ci
 @Composable
 internal fun LiveTabs(groups: Set<String>, current: String, modifier: Modifier, select: (String) -> Unit) {
     val categories = groups.filter { it != LIVE_HOME && it != LIVE_FOLLOWED }
-    val primaryTabs = listOf(LIVE_HOME,LIVE_FOLLOWED) + categories.take(4)
-    Row(modifier.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically) {
+    val primaryTabs = listOf(LIVE_HOME, LIVE_FOLLOWED) + categories.take(4)
+    val hasOverflow = categories.size > 4
+    val overflowSelected = hasOverflow && current !in primaryTabs
+    val selectedKey = liveTabIndicatorKey(primaryTabs, current, hasOverflow)
+    CategoryTabStrip(selectedKey, modifier) {
         primaryTabs.forEach { name ->
-            PanelTab(name,current == name,Modifier.widthIn(min = 80.dp).padding(horizontal = 8.dp)) {
+            CategoryTab(name, name, current == name) {
                 if (current != name) select(name)
             }
         }
-        if (categories.size > 4) DiscoveryMenu(if (current in primaryTabs) "全部分区" else current,
-            current !in primaryTabs,categories.map { FilterOption(it,it) },current) { if (it != current) select(it) }
+        if (hasOverflow) {
+            Spacer(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(primary.copy(alpha = 0.16f), CircleShape)
+            )
+            CategoryDropdownTab(
+                key = LIVE_OVERFLOW_TAB_KEY,
+                label = if (current in primaryTabs) "全部分区" else current,
+                selected = overflowSelected,
+                values = categories.map { FilterOption(it, it) },
+                currentId = current
+            ) { if (it != current) select(it) }
+        }
     }
 }
 

@@ -62,10 +62,11 @@ internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) 
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            PostFilter.entries.forEach { tab ->
-                PanelTab(tab.label,filter == tab,Modifier.width(82.dp)) { filter = tab }
+            CategoryTabStrip(filter, Modifier.weight(1f)) {
+                PostFilter.entries.forEach { tab ->
+                    CategoryTab(tab, tab.label, filter == tab) { filter = tab }
+                }
             }
-            Spacer(Modifier.weight(1f))
             RefreshButton(onClick = control::refresh)
         }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -295,8 +296,10 @@ private fun PostBody(post: Post, open: (Clip) -> Unit, pager: PagerState? = null
     }
     post.video?.let { video ->
         val preview = rememberPreviewFocus(video.key)
-        Column(Modifier.fillMaxWidth().previewFocus(preview).target { open(video) }.padding(bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(16.dp))
+        val coverShape = RoundedCornerShape(16.dp)
+        Column(Modifier.fillMaxWidth().previewFocus(preview, respondSelf = true)
+            .videoCardScaleTarget(preview, coverShape, scale = 1.03f) { open(video) }.padding(bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(coverShape)
                 .background(primary.copy(alpha = .06f))) {
                 VideoCover(video,preview,Modifier.fillMaxSize(),if (detail) 1280 else 800)
                 Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(42.dp)

@@ -1,19 +1,28 @@
 package ink.tooru.bicobico.content
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import com.pico.spatial.core.platform.SpatialBuild
 import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.tween as hoverTween
 import kotlinx.coroutines.delay
 
 // One owner across the home window, side panels and gallery. A late exit from
@@ -95,10 +104,12 @@ internal fun rememberPreviewFocus(key: Any): PreviewFocus {
 // Observe input before a nested clickable consumes it. Spatial hover effects
 // remain compositor-only, with no network or animation work in their DSL.
 @Composable
-internal fun Modifier.previewFocus(focus: PreviewFocus): Modifier {
+internal fun Modifier.previewFocus(focus: PreviewFocus, respondSelf: Boolean = false): Modifier {
+    val behavior = if (respondSelf) SpatialHoverEffectGroup.Behavior.TriggerAndResponder
+        else SpatialHoverEffectGroup.Behavior.Trigger
     val trigger = if (focus.spatial)
-        spatialHoverEffectGroup(focus.group.behavior(SpatialHoverEffectGroup.Behavior.Trigger)) else this
-    val input = trigger.onFocusChanged { focus.focus(it.isFocused) }.pointerInput(focus) {
+        spatialHoverEffectGroup(focus.group.behavior(behavior)) else this
+    val input = trigger.onFocusChanged { focus.focus(it.isFocused || it.hasFocus) }.pointerInput(focus) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -114,4 +125,59 @@ internal fun Modifier.previewFocus(focus: PreviewFocus): Modifier {
     return if (!focus.active) input else input.onGloballyPositioned {
         focus.placed(it.positionInWindow().round())
     }
+}
+
+// Whole-card compositor scale shared identically by eye gaze and pointer hover,
+// without any translucent white overlay.
+internal fun Modifier.videoCardScale(
+    focus: PreviewFocus,
+    scale: Float = 1.05f,
+    enabled: Boolean = true
+): Modifier {
+    if (!enabled) return this
+    val responder = if (focus.spatial)
+        spatialHoverEffectGroup(focus.group.behavior(SpatialHoverEffectGroup.Behavior.Responder))
+    else this
+    return responder.spatialHoverEffect { state ->
+        val active = focus.active || state.isActive
+        animation(hoverTween(durationMillis = if (active) 150 else 110)) {
+            scale(if (active) scale else 1f)
+        }
+    }
+}
+
+// Keep secondary controls inside a scaled card (author link, more menu) independent
+// so hovering the video scales the whole card without highlighting those buttons.
+internal fun Modifier.videoCardStandalone(focus: PreviewFocus): Modifier =
+    if (focus.spatial) spatialHoverEffectGroup(focus.group.behavior(SpatialHoverEffectGroup.Behavior.Standalone)) else this
+
+// Trigger the card's SpatialHoverEffectGroup without painting the default white wash.
+@Composable
+internal fun Modifier.videoCardTarget(
+    shape: Shape = RoundedCornerShape(13.dp),
+    click: () -> Unit
+): Modifier {
+    val interactions = remember { MutableInteractionSource() }
+    return clip(shape)
+        .spatialHoverEffect { _ -> alpha(1f) }
+        .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = click)
+}
+
+// Single-container cards where the clickable surface itself is the entire card.
+@Composable
+internal fun Modifier.videoCardScaleTarget(
+    focus: PreviewFocus,
+    shape: Shape = RoundedCornerShape(14.dp),
+    scale: Float = 1.05f,
+    click: () -> Unit
+): Modifier {
+    val interactions = remember { MutableInteractionSource() }
+    return spatialHoverEffect { state ->
+        val active = focus.active || state.isActive
+        animation(hoverTween(durationMillis = if (active) 150 else 110)) {
+            scale(if (active) scale else 1f)
+        }
+    }
+        .clip(shape)
+        .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = click)
 }

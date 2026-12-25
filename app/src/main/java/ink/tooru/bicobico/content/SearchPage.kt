@@ -90,12 +90,18 @@ internal fun SearchPage(account: Account,prefs: SharedPreferences,open: (Clip) -
             }
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                SearchKind.entries.forEach { tab -> PanelTab(tab.title,kind == tab,Modifier.width(76.dp)) { kind = tab } }
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CategoryTabStrip(kind, scrollable = false) {
+                    SearchKind.entries.forEach { tab ->
+                        CategoryTab(tab, tab.title, kind == tab) { kind = tab }
+                    }
+                }
                 if (kind == SearchKind.VIDEO) {
-                    Spacer(Modifier.width(28.dp))
-                    listOf("" to "综合","click" to "播放量","pubdate" to "最新").forEach { (id,name) ->
-                        PanelTab(name,order == id,Modifier.width(84.dp)) { order = id }
+                    Spacer(Modifier.width(1.dp).height(16.dp).background(primary.copy(alpha = 0.16f), CircleShape))
+                    CategoryTabStrip(order, scrollable = false) {
+                        listOf("" to "综合","click" to "播放量","pubdate" to "最新").forEach { (id,name) ->
+                            CategoryTab(id, name, order == id) { order = id }
+                        }
                     }
                 }
             }

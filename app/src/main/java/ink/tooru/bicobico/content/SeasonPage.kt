@@ -332,10 +332,11 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
             Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tabs.forEach { item ->
-                        PanelTab(label(item),item == tab,Modifier.width(if (movie && item == SeasonTab.Episodes) 128.dp else 88.dp)) { select(item) }
+                    CategoryTabStrip(tab, Modifier.weight(1f)) {
+                        tabs.forEach { item ->
+                            CategoryTab(item, label(item), item == tab) { select(item) }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
                     if (tab == SeasonTab.Comments && thread != null) Action("返回评论") { replies.thread = null }
                     if (tab == SeasonTab.Episodes && clips.isNotEmpty())
                         Text("${clips.size} 项",color = secondary,fontSize = 16.sp)
@@ -439,8 +440,9 @@ private fun SeasonPoster(data: SeasonInfo, clip: Clip?, opening: String?, play: 
 
 @Composable
 private fun SeasonEpisode(ep: Clip, selected: Boolean, pick: () -> Unit) {
+    val preview = rememberPreviewFocus(ep.key)
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.target(shape,pick)) {
+    Column(Modifier.previewFocus(preview, respondSelf = true).videoCardScaleTarget(preview, shape, click = pick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f/9).clip(shape).background(primary.copy(.08f))
             .then(if (selected) Modifier.border(3.dp,pink,shape) else Modifier)) {
             if (ep.cover.isNotBlank()) ListImage(ep.cover,Modifier.fillMaxSize(),600)

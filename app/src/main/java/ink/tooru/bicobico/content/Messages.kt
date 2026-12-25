@@ -122,10 +122,11 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
         finally { busy = false }
     }
     Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        CategoryTabStrip(kind, Modifier.fillMaxWidth()) {
             Inbox.entries.forEach { k ->
                 val unread = if (account.showBadge) account.unreadFor(k) else 0
-                PanelTab(k.label,k == kind,Modifier.width(134.dp),unread) {
+                CategoryTab(k, k.label, k == kind,
+                    trailing = if (unread > 0) ({ UnreadBadge(unread) }) else null) {
                     kind = k; selected = null; actionError = ""
                 }
             }
@@ -504,14 +505,18 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     if (m.pictures.isNotEmpty()) Pictures(m.pictures,detail = true,comment = true,label = "查看消息图片")
     for (card in m.cards) {
         val shape = RoundedCornerShape(14.dp)
+        val coverShape = RoundedCornerShape(10.dp)
         val clip = Clip(card.title,m.author,card.cover,card.bvid)
         val preview = rememberPreviewFocus(clip.key)
-        val action = if (card.bvid.isEmpty()) Modifier else Modifier.previewFocus(preview).target(shape) { open(clip) }
-        Row(Modifier.fillMaxWidth().background(primary.copy(.055f),shape).then(action).padding(10.dp),
+        val hasVideo = card.bvid.isNotEmpty()
+        val action = if (!hasVideo) Modifier else Modifier.previewFocus(preview, respondSelf = true)
+            .videoCardScaleTarget(preview, shape, scale = 1.03f) { open(clip) }
+        Row(Modifier.fillMaxWidth().then(action).background(primary.copy(.055f),shape).padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),verticalAlignment = Alignment.CenterVertically) {
             if (card.cover.isNotBlank()) {
-                if (card.bvid.isNotBlank()) VideoCover(clip,preview,Modifier.width(120.dp)
-                    .aspectRatio(16f/9).clip(RoundedCornerShape(10.dp)),320)
+                if (hasVideo) Box(Modifier.width(120.dp).aspectRatio(16f/9).clip(coverShape)) {
+                    VideoCover(clip,preview,Modifier.fillMaxSize(),320)
+                }
                 else Box(Modifier.width(120.dp)) {
                     Pictures(listOf(Picture(card.cover,16f/9)),detail = true,label = "查看消息图片")
                 }

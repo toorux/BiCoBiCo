@@ -214,10 +214,11 @@ private fun CreatorContent(account: Account, mid: Long, back: (() -> Unit)?, ope
             }
         }
         Row(Modifier.fillMaxWidth().height(44.dp),verticalAlignment = Alignment.CenterVertically) {
-            listOf("动态","投稿","代表作").forEachIndexed { i,name ->
-                PanelTab(name,section == i,Modifier.width(96.dp)) { if (section == i) control.reselect() else section = i }
+            CategoryTabStrip(section, Modifier.weight(1f)) {
+                listOf("动态","投稿","代表作").forEachIndexed { i,name ->
+                    CategoryTab(i, name, section == i) { if (section == i) control.reselect() else section = i }
+                }
             }
-            Spacer(Modifier.weight(1f))
             RefreshButton(onClick = control::refresh)
         }
         PullRefresh(control = control, refresh = { revision++ }) {
@@ -254,9 +255,9 @@ private fun Featured(account: Account, mid: Long, open: (Clip) -> Unit) {
 private fun Contributions(account: Account,mid: Long,open: (Clip) -> Unit) {
     var order by remember { mutableStateOf("pubdate") }
     Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PanelTab("最新发布",order == "pubdate",Modifier.width(100.dp)) { order = "pubdate" }
-            PanelTab("最多播放",order == "click",Modifier.width(100.dp)) { order = "click" }
+        CategoryTabStrip(order) {
+            CategoryTab("pubdate", "最新发布", order == "pubdate") { order = "pubdate" }
+            CategoryTab("click", "最多播放", order == "click") { order = "click" }
         }
         key(order) {
             var page by remember { mutableIntStateOf(1) }

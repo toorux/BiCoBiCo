@@ -209,19 +209,6 @@ internal fun PlayerTab(label: String, selected: Boolean, motion: PanelMotion, in
     }
 }
 
-@Composable
-internal fun PanelTab(label: String, selected: Boolean, modifier: Modifier, unread: Int = 0, select: () -> Unit) {
-    Box(modifier.height(44.dp).semantics { this.selected = selected }
-        .choiceTarget(selected,RoundedCornerShape(20.dp),select).padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label,fontSize = 17.sp,fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) primary else secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
-            if (unread > 0) UnreadBadge(unread)
-        }
-    }
-}
-
 @Composable private fun Rule() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(alpha = .09f)))
 
 @Composable
@@ -503,6 +490,16 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
     Rule()
 }
 
+internal enum class BulletOutline { NONE, STYLE, VIP_GRADIENT }
+
+internal fun bulletOutline(ink: BulletInk, link: Boolean, strokeHalfDp: Int): BulletOutline = when {
+    strokeHalfDp <= 0 -> BulletOutline.NONE
+    link -> BulletOutline.STYLE
+    ink.gradient -> BulletOutline.VIP_GRADIENT
+    ink.colored -> BulletOutline.NONE
+    else -> BulletOutline.STYLE
+}
+
 // Paint the outline from the same shaped glyphs as the fill. Scrolling only
 // translates the layer and does not measure or lay out a second copy.
 @Composable
@@ -511,11 +508,15 @@ internal fun BulletText(text: String, font: Float, opacity: Float, style: Danmak
                         ink: BulletInk = BulletInk()) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val color = if (link) Color(0xFF80CCFF) else ink.foreground(Color(style.fill.argb))
+    val outline = bulletOutline(ink, link, style.strokeHalfDp)
     BasicText(text,modifier = modifier.drawBehind {
-        if (style.strokeHalfDp > 0) layout?.let {
+        if (outline != BulletOutline.NONE) layout?.let {
             val stroke = Stroke(width = style.strokeDp.dp.toPx() * 2f,join = StrokeJoin.Round)
-            if (ink.gradient) drawText(it,brush = vipOutline,alpha = opacity,drawStyle = stroke)
-            else drawText(it,color = Color(style.outline.argb).copy(alpha = opacity),drawStyle = stroke)
+            when (outline) {
+                BulletOutline.VIP_GRADIENT -> drawText(it,brush = vipOutline,alpha = opacity,drawStyle = stroke)
+                BulletOutline.STYLE -> drawText(it,color = Color(style.outline.argb).copy(alpha = opacity),drawStyle = stroke)
+                BulletOutline.NONE -> Unit
+            }
         }
     },onTextLayout = { layout = it },maxLines = if (fallback) 2 else 1,softWrap = fallback,
         overflow = TextOverflow.Visible,
@@ -666,8 +667,7 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
                                 translationX = width - (width + size.width) * ((frame - b.ms) / travel.toFloat())
                                 translationY = lane * lineHeight + topInset
                             }
-                        val modifier = motion.background(Color.Black.copy(alpha = opacity*.34f),RoundedCornerShape(7.dp))
-                            .padding(horizontal = 5.dp)
+                        val modifier = motion.padding(horizontal = 5.dp)
                         if (items.isEmpty()) {
                             BulletText(overlay,font,opacity,style,modifier,ink = b.ink)
                         } else {

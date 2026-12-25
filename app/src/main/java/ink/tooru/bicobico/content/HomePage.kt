@@ -455,34 +455,28 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
         if (hidden.isEmpty() && feedback.isEmpty()) feed.cards
         else feed.cards.filterNot { it.hiddenFromFeed(hidden,feedback) }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
-        Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (channel == Channel.HOME || channel == Channel.HOT) {
-                val title = when {
-                    channel == Channel.HOT -> "全站热门"
-                    account.homeWeb.auth != null -> "为你推荐"
-                    else -> "游客推荐"
-                }
-                Text(title,color = primary,fontWeight = FontWeight.Bold,fontSize = 26.sp)
-                listOf(Channel.HOME,Channel.HOT).forEach { tab ->
-                    PanelTab(tab.label,channel == tab,Modifier.width(92.dp)) {
-                        if (channel == tab) control.reselect() else selectRecommendation(tab)
-                    }
-                }
-            } else Text(when (channel) {
+            val title = when (channel) {
+                Channel.HOT -> "全站热门"
+                Channel.HOME -> if (account.homeWeb.auth != null) "为你推荐" else "游客推荐"
                 Channel.LIVE -> "正在直播"
                 Channel.SERIES -> "番剧"
                 Channel.CINEMA -> "影视"
                 Channel.FEED -> "关注动态"
                 else -> channel.label
-            }, color = primary, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-            if (channel == Channel.SERIES) SeriesSort.entries.forEach { sort ->
-                PanelTab(sort.label,feed.sort == sort,Modifier.width(96.dp)) {
-                    if (feed.sort != sort) { feed.sort = sort; feed.cards = emptyList(); refresh() }
-                }
             }
+            Text(title, color = primary, fontWeight = FontWeight.Bold, fontSize = 26.sp)
             when {
+                channel == Channel.HOME || channel == Channel.HOT -> RecommendationTabs(channel, Modifier.weight(1f)) { tab ->
+                    if (channel == tab) control.reselect() else selectRecommendation(tab)
+                }
+                channel == Channel.SERIES -> SeriesTabs(feed.sort, Modifier.weight(1f)) { sort ->
+                    feed.sort = sort
+                    feed.cards = emptyList()
+                    refresh()
+                }
                 cinema -> CinemaTabs(feed.cinema,Modifier.weight(1f)) {
                     feed.cinema = it
                     feed.filters = emptyMap()
@@ -518,7 +512,9 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             RefreshButton(enabled = !feed.loading, onClick = control::refresh)
         }
         if (cinema && feed.cinema != CinemaCategory.FOLLOW)
-            CinemaFilters(account,feed.cinema,feed.filters,feed.refresh) { feed.filters = it; reset() }
+            Box(Modifier.padding(horizontal = 32.dp)) {
+                CinemaFilters(account,feed.cinema,feed.filters,feed.refresh) { feed.filters = it; reset() }
+            }
         PullRefresh(enabled = !feed.loading,control = control,refreshing = feed.loading && feed.page == 1 && feed.refresh > 0,
             refresh = ::refresh) {
             if (cards.isEmpty() && (feed.cards.isEmpty() || feed.finished)) {
@@ -562,7 +558,8 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 }
                 LazyVerticalGrid(GridCells.Adaptive(cardWidth), state = feed.state,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 36.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 36.dp)) {
                     if (feed.error != null && feed.page == 1) item(span = { GridItemSpan(maxLineSpan) }) {
                         Notice(feed.error.orEmpty(),control::refresh)
                     }
@@ -597,25 +594,29 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
 @Composable
 private fun PopularCard(c: Clip, open: () -> Unit) {
     val preview = rememberPreviewFocus(c.key)
-    Row(Modifier.fillMaxWidth().height(122.dp).previewFocus(preview),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxHeight().aspectRatio(16f/9).target(open)
-            .background(primary.copy(.06f),RoundedCornerShape(14.dp))) {
-            VideoCover(c,preview,Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)))
+    val coverShape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().height(122.dp).videoCardScale(preview, scale = 1.035f),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxHeight().aspectRatio(16f/9).previewFocus(preview).videoCardTarget(coverShape, open)
+            .background(primary.copy(.06f),coverShape)) {
+            VideoCover(c,preview,Modifier.fillMaxSize())
             if (c.duration > 0) Text(timeLabel(c.duration),Modifier.align(Alignment.BottomEnd).padding(7.dp)
                 .background(Color.Black.copy(.68f),RoundedCornerShape(7.dp)).padding(6.dp,2.dp),
                 color = Color.White,fontSize = 14.sp)
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            Text(c.title,Modifier.fillMaxWidth().weight(1f).textTarget(open),maxLines = 2,overflow = TextOverflow.Ellipsis,
+            Text(c.title,Modifier.fillMaxWidth().weight(1f).previewFocus(preview).videoCardTarget(RoundedCornerShape(7.dp), open).padding(horizontal = 5.dp),
+                maxLines = 2,overflow = TextOverflow.Ellipsis,
                 fontSize = 16.sp,lineHeight = 21.sp,fontWeight = FontWeight.Medium,color = primary)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(c.author,Modifier.fillMaxWidth().cardAuthor(c.mid),fontSize = 14.sp,color = secondary,
+                    Text(c.author,Modifier.fillMaxWidth().videoCardStandalone(preview).cardAuthor(c.mid),fontSize = 14.sp,color = secondary,
                         maxLines = 1,overflow = TextOverflow.Ellipsis)
-                    Text(videoCounts(c),Modifier.fillMaxWidth().textTarget(open).padding(bottom = 5.dp),
+                    Text(videoCounts(c),Modifier.fillMaxWidth().previewFocus(preview).videoCardTarget(RoundedCornerShape(7.dp), open)
+                        .padding(start = 5.dp,end = 5.dp,bottom = 5.dp),
                         fontSize = 13.sp,color = secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 }
-                MoreMenu(c)
+                Box(Modifier.videoCardStandalone(preview)) { MoreMenu(c) }
             }
         }
     }
@@ -631,9 +632,10 @@ private val coverShadow = Brush.verticalGradient(0.48f to Color.Transparent, 1f 
 @Composable
 internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit) {
     val preview = rememberPreviewFocus(c.key)
-    Column(Modifier.fillMaxWidth().background(primary.copy(.045f),RoundedCornerShape(15.dp))) {
+    val cardShape = RoundedCornerShape(15.dp)
+    Column(Modifier.fillMaxWidth().videoCardScale(preview).background(primary.copy(.045f),cardShape)) {
         // Cover, title and counters open the same video. Keep the author and menu separate.
-        Column(Modifier.fillMaxWidth().previewFocus(preview).target(RoundedCornerShape(13.dp),click)) {
+        Column(Modifier.fillMaxWidth().previewFocus(preview).videoCardTarget(RoundedCornerShape(13.dp),click)) {
             CoverArtwork(c,preview)
             val text = Modifier.fillMaxWidth().padding(start = 13.dp,end = 9.dp)
             Text(c.title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = primary,
@@ -643,7 +645,7 @@ internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit)
                     overflow = TextOverflow.Ellipsis, modifier = text)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp,end = 4.dp,bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().videoCardStandalone(preview).padding(start = 8.dp,end = 4.dp,bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).cardAuthor(c.mid),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -662,12 +664,11 @@ internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit)
 @Composable
 private fun CoverArtwork(c: Clip, preview: PreviewFocus) {
     val history = c.localHistory || c.historyMs != null
-    Box(Modifier.fillMaxWidth().aspectRatio(if (c.season > 0 && !history) .76f else 16f/9).clip(RoundedCornerShape(13.dp))
+    val shape = RoundedCornerShape(13.dp)
+    Box(Modifier.fillMaxWidth().aspectRatio(if (c.season > 0 && !history) .76f else 16f/9).clip(shape)
         .background(primary.copy(alpha = 0.07f))) {
-        VideoCover(c,preview,Modifier.fillMaxSize().drawWithContent {
-            drawContent()
-            drawRect(coverShadow)
-        })
+        VideoCover(c,preview,Modifier.fillMaxSize())
+        Spacer(Modifier.matchParentSize().background(coverShadow))
         val opening = LocalOpening.current
         val loading by remember(opening,c.key) { derivedStateOf { opening.value == c.key } }
         if (loading) {
@@ -730,13 +731,18 @@ private fun SeriesCalendar(days: List<AirDay>, date: String, select: (String) ->
         }
         if (day.entries.isEmpty()) Text("当天暂无更新",color = secondary,fontSize = 16.sp)
         else key(day.date) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
                 items(day.entries,key = { it.clip.key }) { entry ->
                     val clip = entry.clip
                     val preview = rememberPreviewFocus(clip.key)
-                    val surface = Modifier.width(140.dp).clip(RoundedCornerShape(14.dp)).background(primary.copy(.045f))
-                    Column(if (entry.released) surface.previewFocus(preview).target { open(clip) } else surface) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(.76f).clip(RoundedCornerShape(13.dp))) {
+                    val cardShape = RoundedCornerShape(14.dp)
+                    val coverShape = RoundedCornerShape(13.dp)
+                    val card = Modifier.width(140.dp).then(
+                        if (entry.released) Modifier.previewFocus(preview, respondSelf = true).videoCardScaleTarget(preview, cardShape) { open(clip) }
+                        else Modifier.clip(cardShape)
+                    ).background(primary.copy(.045f), cardShape)
+                    Column(card) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(.76f).clip(coverShape)) {
                             VideoCover(clip,preview,Modifier.fillMaxSize(),384)
                             if ("中配" in clip.title || "中文配音" in clip.title || "国语" in clip.title)
                                 Text("中配",Modifier.align(Alignment.TopEnd).padding(6.dp)

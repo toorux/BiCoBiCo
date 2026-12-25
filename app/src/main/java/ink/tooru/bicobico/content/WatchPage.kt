@@ -1140,11 +1140,16 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
 
 @Composable internal fun Related(c: Clip, enabled: Boolean = true, click: () -> Unit) {
     val preview = rememberPreviewFocus(c.key)
-    Column(Modifier.fillMaxWidth().background(primary.copy(.045f),RoundedCornerShape(16.dp)).padding(9.dp)) {
-        Row(Modifier.fillMaxWidth().previewFocus(preview).then(if (enabled) Modifier.target(click) else Modifier),
+    val cardShape = RoundedCornerShape(16.dp)
+    val coverShape = RoundedCornerShape(10.dp)
+    Column(Modifier.fillMaxWidth().videoCardScale(preview, scale = 1.035f, enabled = enabled)
+        .background(primary.copy(.045f),cardShape).padding(9.dp)) {
+        Row(Modifier.fillMaxWidth().previewFocus(preview).then(if (enabled) Modifier.videoCardTarget(RoundedCornerShape(12.dp),click) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            VideoCover(c,preview,Modifier.fillMaxWidth(.36f).aspectRatio(1.6f).clip(RoundedCornerShape(10.dp)),320)
+            Box(Modifier.fillMaxWidth(.36f).aspectRatio(1.6f).clip(coverShape)) {
+                VideoCover(c,preview,Modifier.fillMaxSize(),320)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(c.title, color = primary, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val stats = listOfNotNull(c.duration.takeIf { it > 0 }?.let { timeLabel(it) },
@@ -1153,7 +1158,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 if (stats.isNotEmpty()) Text(stats, color = secondary, fontSize = 13.sp)
             }
         }
-        if (c.episode == 0L) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (c.episode == 0L) Row(Modifier.videoCardStandalone(preview),verticalAlignment = Alignment.CenterVertically) {
             Text(c.author,Modifier.weight(1f).cardAuthor(c.mid),color = secondary,fontSize = 15.sp,
                 maxLines = 1,overflow = TextOverflow.Ellipsis)
             MoreMenu(c)

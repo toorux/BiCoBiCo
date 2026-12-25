@@ -52,4 +52,14 @@ class EmoteAndCardTest {
         assertEquals(video.page,upload.link)
         assertEquals("face",upload.cardClip.face)
     }
+
+    @Test fun coloredDanmakuSkipsExtraStyleOutlineWhileKeepingDefaultAndVipGradient() {
+        assertEquals(BulletOutline.STYLE, bulletOutline(BulletInk(), link = false, strokeHalfDp = 1))
+        assertEquals(BulletOutline.STYLE, bulletOutline(BulletInk(rgb = 0xffffff), link = false, strokeHalfDp = 1))
+        assertEquals(BulletOutline.NONE, bulletOutline(BulletInk(rgb = 0xFFCC00), link = false, strokeHalfDp = 1))
+        assertEquals(BulletOutline.NONE, bulletOutline(BulletInk(rgb = 0x00CCFF), link = false, strokeHalfDp = 2))
+        assertEquals(BulletOutline.VIP_GRADIENT, bulletOutline(BulletInk(rgb = 0xffffff, gradient = true), link = false, strokeHalfDp = 1))
+        assertEquals(BulletOutline.STYLE, bulletOutline(BulletInk(rgb = 0xFFCC00), link = true, strokeHalfDp = 1))
+        assertEquals(BulletOutline.NONE, bulletOutline(BulletInk(), link = false, strokeHalfDp = 0))
+    }
 }
