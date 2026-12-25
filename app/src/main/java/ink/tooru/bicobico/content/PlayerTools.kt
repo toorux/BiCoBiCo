@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.IntOffset
@@ -181,17 +182,20 @@ internal fun LoadingTool(label: String = "正在加载视频") {
 
 @Composable
 internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize,
-                         stacked: Boolean, belowPicture: Boolean, onBarSize: (IntSize) -> Unit,
-                         bottomTiltDegrees: Int,
+                         stacked: Boolean, belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
+                         bottomTiltDegrees: Int, returnHome: (() -> Unit)?,
                          settings: Boolean, focused: Boolean, locked: Boolean, unlock: () -> Unit, toggleFocus: () -> Unit,
                          reconnect: () -> Unit, toggleSettings: () -> Unit, settingsContent: @Composable () -> Unit,
                          subtitles: SubtitleState, navigation: PlayerNavigation?, quality: @Composable () -> Unit, stereoTool: @Composable () -> Unit, formatTool: @Composable () -> Unit, danTool: @Composable () -> Unit, speedTool: @Composable () -> Unit,
                          loading: Boolean = false) {
-    PlayerBarWindow(belowPicture, layout, bottomTiltDegrees) {
+    PlayerBarWindow(belowPicture, layout, bottomTiltDegrees, bar) {
         CompositionLocalProvider(LocalPlayerBar provides true) {
             val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(24.dp))
-                .windowMaterial().padding(4.dp)
+                .observeBarActivity(bar).padding(4.dp)
             val showSkips = stacked || layout.showSkips
+            val homeTool: @Composable () -> Unit = {
+                if (returnHome != null) Tool(R.drawable.ic_arrow_left,"返回主窗口",click = returnHome)
+            }
             val transport: @Composable () -> Unit = {
                 if (live) RefreshButton("重新连接直播", onClick = reconnect)
                 else if (navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
@@ -224,8 +228,9 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     if (focused) "退出聚焦模式" else "聚焦模式",selected = focused,click = toggleFocus)
             }
             if (stacked) {
-                // Match both side groups to the three actions on the right.
+                // The live row also needs room for Home beside the quality picker.
                 val minimum = when {
+                    live && returnHome != null -> 488
                     live -> 432
                     else -> 500
                 }
@@ -236,6 +241,7 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     CompositionLocalProvider(LocalToolTipDirection provides direction) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
+                                if (live) homeTool()
                                 formatTool()
                                 stereoTool()
                                 quality()
@@ -259,8 +265,10 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                     }
                     if (!live) {
                         val gap = 8
-                        val timelineWidth = (width - 3 * 48 - 3 * gap).coerceAtLeast(120)
+                        val buttons = if (returnHome == null) 3 else 4
+                        val timelineWidth = (width - buttons * 48 - 3 * gap).coerceAtLeast(120)
                         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                            homeTool()
                             VolumeTool(p,active)
                             Spacer(Modifier.width(gap.dp))
                             Timeline(p,timelineWidth)
@@ -276,9 +284,11 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                         Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
                         return@Row
                     }
+                    homeTool()
                     transport()
                     if (!live) {
-                        if (layout.showTimeline) Timeline(p, layout.timelineWidth)
+                        val trackWidth = layout.timelineWidth - if (returnHome != null) 48 else 0
+                        if (trackWidth >= 142) Timeline(p,trackWidth)
                         else Text(timeLabel((p?.position ?: 0L)/1000),fontSize = 14.sp,color = secondary,maxLines = 1,
                             modifier = Modifier.padding(horizontal = 7.dp))
                     }
@@ -300,12 +310,18 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
 }
 
 @Composable
-private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTiltDegrees: Int,
+private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTiltDegrees: Int, bar: PlayerBarVisibility?,
                             content: @Composable () -> Unit) {
     if (belowPicture) {
         // Anchor below the picture without resizing the video.
         val clearance = layout.windowHeight - layout.height
         val popups = remember { mutableStateListOf<PlayerPopupAnchor>() }
+        if (bar != null && popups.isNotEmpty()) DisposableEffect(bar) {
+            bar.hold()
+            onDispose { bar.release() }
+        }
+        val visible = bar?.visible != false
+        val playerView = LocalView.current
         Augment(anchor = NormalizedPoint3D.BottomFront, alignment = AugmentContentAlignment.TopCenter,
             // Keep the bar in front of the video window where the tilted top
             // row overlaps its lower edge. +Z points toward the viewer.
@@ -314,8 +330,21 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             // the rest of the bar upward around that edge.
             rotation3D = Rotation3D(bottomTiltDegrees.toFloat(),RotationAxis3D.X,NormalizedPoint3D.TopFront),
             cornerRadius = 24.dp,
-            enableMaterialBackground = true) {
-            CompositionLocalProvider(LocalPlayerPopups provides popups) { content() }
+            enableMaterialBackground = visible) {
+            val view = LocalView.current
+            if (!visible && view.rootView !== playerView.rootView) DisposableEffect(view) {
+                val surface = view.rootSurfaceControl
+                surface?.setTouchableRegion(android.graphics.Region())
+                onDispose { surface?.setTouchableRegion(null) }
+            }
+            // Keep the system handle in place without placing hidden controls.
+            val panel = if (visible) Modifier else Modifier.layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width,child.height) {}
+            }
+            Box(panel) {
+                CompositionLocalProvider(LocalPlayerPopups provides popups) { content() }
+            }
         }
         // Move the anchor and its material together. Offsetting just the popup
         // content in Z separates its corners from the system's rounded surface.
@@ -339,7 +368,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             }
         }
     } else {
-        Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = false,
+        Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
             contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { content() }
     }
 }

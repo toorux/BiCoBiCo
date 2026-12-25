@@ -2,6 +2,10 @@ package ink.tooru.bicobico.data
 
 import android.content.SharedPreferences
 import ink.tooru.bicobico.content.PlaybackOptions
+import ink.tooru.bicobico.content.GestureMode
+import ink.tooru.bicobico.content.GestureSettings
+import ink.tooru.bicobico.content.WheelDelay
+import ink.tooru.bicobico.content.WheelDistance
 import ink.tooru.bicobico.content.StereoDanmaku
 import ink.tooru.bicobico.player.*
 import kotlinx.coroutines.runBlocking
@@ -32,6 +36,17 @@ class TimelineSettingsTest {
         } as SharedPreferences
     }
 
+    @Test fun wheelPreferencesSurviveSwitchingBackToTraditional() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertEquals(GestureSettings(GestureMode.TRADITIONAL,WheelDelay.MEDIUM,WheelDistance.MEDIUM),options.gestures)
+        val wheel = GestureSettings(GestureMode.WHEEL,WheelDelay.FAST,WheelDistance.LONG)
+        options.changeGestures(wheel)
+        assertEquals(wheel,PlaybackOptions(prefs).gestures)
+        options.changeGestures(wheel.copy(mode = GestureMode.TRADITIONAL))
+        assertEquals(wheel.copy(mode = GestureMode.TRADITIONAL),PlaybackOptions(prefs).gestures)
+    }
+
     @Test fun multiLineControlsAreEnabledByDefaultAndRemainUserSelectable() {
         val prefs = preferences()
         assertTrue(PlaybackOptions(prefs).multiLineControls)
@@ -39,6 +54,34 @@ class TimelineSettingsTest {
         assertFalse(PlaybackOptions(prefs).multiLineControls)
         PlaybackOptions(prefs).changeControlStyle(true)
         assertTrue(PlaybackOptions(prefs).multiLineControls)
+    }
+
+    @Test fun controlsStayVisibleByDefaultAndRememberVisibilitySeparatelyFromRowStyle() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertFalse(options.autoHideControls)
+        options.changeAutoHideControls(true)
+        options.changeControlStyle(false)
+        val reopened = PlaybackOptions(prefs)
+        assertTrue(reopened.autoHideControls)
+        assertFalse(reopened.multiLineControls)
+        reopened.changeAutoHideControls(false)
+        assertFalse(PlaybackOptions(prefs).autoHideControls)
+        assertFalse(PlaybackOptions(prefs).multiLineControls)
+    }
+
+    @Test fun sidePanelsDefaultToFullHeightAndRememberAlignmentAcrossControlModes() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertFalse(options.matchPictureHeight)
+        options.changeSidePanelHeight(true)
+        assertTrue(options.matchPictureHeight)
+        options.changeAutoHideControls(true)
+        val reopened = PlaybackOptions(prefs)
+        reopened.changeAutoHideControls(false)
+        assertTrue(reopened.matchPictureHeight)
+        reopened.changeSidePanelHeight(false)
+        assertFalse(PlaybackOptions(prefs).matchPictureHeight)
     }
 
     @Test fun danmakuDefaultsApplyOnlyToUnsetPreferences() {

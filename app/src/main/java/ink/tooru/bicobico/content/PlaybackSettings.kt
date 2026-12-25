@@ -591,7 +591,7 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
 internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,stereo: Boolean,
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
     stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
-    feed: WatchFeed?,openCommunitySettings: () -> Unit) {
+    feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit) {
     if (category == 1) {
         DanmakuSettings(opts,stereo)
         return
@@ -604,6 +604,21 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                         { if (it) "多行" else "单行" },opts::changeControlStyle)
                     Separator()
                 }
+                DropdownSetting("播放控制栏模式",opts.autoHideControls,listOf(false,true),
+                    { if (it) "自动隐藏" else "常驻" },opts::changeAutoHideControls)
+                if (opts.autoHideControls) {
+                    SettingHint("单击画面切换显隐，3 秒无操作后自动隐藏",
+                        Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                } else {
+                    Separator()
+                    DropdownSetting("侧栏高度",opts.matchPictureHeight,listOf(true,false),
+                        { if (it) "半高" else "全高" },opts::changeSidePanelHeight)
+                    if (barOverhangs && !opts.matchPictureHeight) {
+                        SettingHint("控制栏超出窗口宽度，侧栏暂时与画面等高",
+                            Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                    }
+                }
+                Separator()
                 DropdownSetting("画面比例",framing.ratio,PictureRatio.entries,{ it.label }) { framing.ratio = it }
                 Separator()
                 ModeSetting("显示方式") {
@@ -671,13 +686,38 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 }
             }
             if (panels.focused) SettingHint("退出聚焦模式后将显示侧面板",Modifier.padding(horizontal = 4.dp))
-            if (!live) {
+            val gestures = opts.gestures
+            Group("手势操作") {
+                DropdownSetting("手势操作模式",gestures.mode,GestureMode.entries,{ it.label }) {
+                    opts.changeGestures(gestures.copy(mode = it))
+                }
+                if (gestures.mode == GestureMode.WHEEL) {
+                    Separator()
+                    DropdownSetting("长按时间",gestures.delay,WheelDelay.entries,{ it.label }) {
+                        opts.changeGestures(gestures.copy(delay = it))
+                    }
+                    Separator()
+                    DropdownSetting("二阶段触发距离",gestures.distance,WheelDistance.entries,{ it.label }) {
+                        opts.changeGestures(gestures.copy(distance = it))
+                    }
+                    SettingHint(when (gestures.distance) {
+                        WheelDistance.SHORT -> "拖到图标附近锁定功能"
+                        WheelDistance.MEDIUM -> "拖到轮盘外沿锁定功能"
+                        WheelDistance.LONG -> "拖出轮盘一段距离后锁定功能"
+                    },Modifier.padding(4.dp))
+                }
+            }
+            if (!live && gestures.mode == GestureMode.TRADITIONAL) {
                 Text("长按快进",color = secondary,fontSize = 15.sp)
                 val options = listOf(1.5f,2f,3f)
                 OptionGrid(listOf("1.5×","2×","3×"),options.indexOf(opts.holdSpeed),3) { opts.holdSpeed = options[it] }
             }
-            SettingHint(if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
-                else "单击显隐控制栏，双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
+            SettingHint(if (gestures.mode == GestureMode.WHEEL)
+                "长按唤出轮盘，保持按住。向左选亮度，向右选音量，再上下调节。" +
+                    if (live) "直播仅支持这两项。"
+                    else "向下选进度，再左右拖动。向上选倍速，再左滑至 0.5× 或右滑至 2×、3×，松手恢复原速。"
+                else if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
+                else "双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
                 Modifier.padding(horizontal = 4.dp))
         }
         3 -> {

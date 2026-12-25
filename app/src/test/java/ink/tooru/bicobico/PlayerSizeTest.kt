@@ -18,6 +18,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerSizeTest {
+    @Test fun playerRestoresOriginalTaskOnceWithoutChangingCaption() {
+        var calls = 0
+        val home = HomeWindow({ error("Unexpected decor hide") }, { error("Unexpected decor restore") },
+            hideTask = { id ->
+                assertEquals(42, id)
+                calls++
+                { calls++; true }
+            })
+        home.hide(42)
+        home.hide(42)
+        assertTrue(home.restore())
+        assertFalse(home.restore())
+        assertEquals(2, calls)
+    }
+
     @Test fun sideMenusStayInsideBothPanelEdgesAtAnyScale() {
         for (scale in 1..4) for (x in listOf(0,24,180,336,360)) for (width in listOf(52,174,240,318,356)) {
             val left = panelPopupLeft(x*scale,360*scale,width*scale,16*scale)
@@ -86,6 +101,17 @@ class PlayerSizeTest {
         assertEquals(504,PlayerSize.fit(504,9f/16).sideHeight(740,56,true))
     }
 
+    @Test fun persistentControlsCanAlignBothSidePanelsToThePictureOrTheBarBottom() {
+        val layout = PlayerSize(504,896)
+        for ((belowPicture,barHeight) in listOf(false to 56,true to 104)) {
+            assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture,matchPicture = true))
+            assertEquals(layout.barBottom(barHeight,belowPicture),
+                layout.sideHeight(810,barHeight,belowPicture,matchPicture = false))
+            assertEquals(layout.height,layout.sideHeight(900,barHeight,belowPicture,matchPicture = false))
+            assertEquals(layout.height,layout.copy(detachedBar = true).sideHeight(810,barHeight,true,matchPicture = false))
+        }
+    }
+
     @Test fun playbackModesRememberIndependentHeights() {
         val saved = mutableMapOf("windowPictureHeight" to 580)
         fun height(aspect: Float, feed: Boolean = false) = PlayerHeightProfile.select(aspect,feed).let {
@@ -101,6 +127,23 @@ class PlayerSizeTest {
         assertEquals(820,height(3f/4))
         assertEquals(660,height(9f/16,true))
         assertEquals(580,height(1f))
+    }
+
+    @Test fun detachedBarNeverChangesPictureOrSideHeightWhenShownHiddenOrResized() {
+        for (aspect in listOf(9f/16,1f,16f/9,21f/9)) {
+            for (height in listOf(360,520,768,1200)) {
+                val size = PlayerSize.fit(height,aspect,detachedBar = true)
+                assertEquals(size.height,size.windowHeight)
+                assertEquals(size.height,PlayerSize.pictureHeight(size.windowHeight,detachedBar = true))
+                assertEquals(0f,size.toolbarFraction,0f)
+                assertEquals(size.height,size.controlsFor(aspect < 1).windowHeight)
+                assertEquals(size.height, size.sideHeight(0,0,true))
+                for (barHeight in listOf(56,104)) {
+                    assertEquals(size.height,size.sideHeight(500,barHeight,true))
+                    assertEquals(size.height + PlayerSize.BAR_GAP + barHeight,size.barBottom(barHeight,true))
+                }
+            }
+        }
     }
 
     @Test fun portraitControlsUseTheirOwnWidth() {
