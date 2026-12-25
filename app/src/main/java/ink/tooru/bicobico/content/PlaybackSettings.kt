@@ -136,7 +136,7 @@ internal fun <T> DropdownSetting(name: String, current: T, options: List<T>, lab
                 DropdownArrow(expanded)
             }
             if (expanded) PlayerPopup {
-                Menu(positionProvider = if (LocalPlayerBar.current) toolbarMenuPosition() else panelMenuPosition(),
+                Menu(modifier = Modifier.menuSurface(), positionProvider = if (LocalPlayerBar.current) toolbarMenuPosition() else panelMenuPosition(),
                     onDismissRequest = { expanded = false }) {
                     Column(Modifier.width(158.dp).heightIn(max = 308.dp).verticalScroll(rememberScrollState())) {
                         options.forEach { option ->

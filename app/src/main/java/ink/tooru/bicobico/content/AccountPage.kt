@@ -110,6 +110,9 @@ private fun HomePlaybackSettings(account: Account) {
     Setting("视频卡片中的 UP 主名称可点击",account.clickableAuthors,
         hint = if (account.clickableAuthors) "点击卡片中的 UP 主名称打开个人空间" else "关闭后名称不可聚焦也不可点击",
         change = account::updateClickableAuthors)
+    Setting("启动时自动刷新首页",account.refreshHomeOnStart,
+        hint = if (account.refreshHomeOnStart) "启动时获取新推荐" else "启动时优先显示上次的推荐",
+        change = account::updateRefreshHomeOnStart)
     Setting("我的页面默认打开播放历史",account.myPageHistory,
         hint = if (account.myPageHistory) "进入「我的」时先显示播放历史" else "进入「我的」时先显示个人空间",
         change = account::updateMyPageHistory)
@@ -248,6 +251,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
             when (target.shelf) {
             Shelf.SETTINGS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                ThemeOptions()
                 Text("播放与通知",color = secondary,fontSize = 16.sp)
                 Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp))
                     .padding(18.dp,10.dp)) {

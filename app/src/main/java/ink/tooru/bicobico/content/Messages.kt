@@ -196,7 +196,7 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     var confirm by remember(peer.conversation) { mutableStateOf(false) }
     Box {
         Tool(R.drawable.ic_ellipsis,"会话操作",enabled) { expanded = true; confirm = false }
-        if (expanded && enabled) Menu(onDismissRequest = { expanded = false }) {
+        if (expanded && enabled) Menu(modifier = Modifier.menuSurface(), onDismissRequest = { expanded = false }) {
             Column(Modifier.width(186.dp)) {
                 fun choose(action: ChatAction) { expanded = false; change(action) }
                 if (confirm) {
@@ -433,7 +433,7 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
         Tool(R.drawable.ic_ellipsis,"消息操作",enabled) {
             expanded = true; confirm = false; reporting = false; reason = 0
         }
-        if (expanded) Menu(onDismissRequest = { expanded = false }) {
+        if (expanded) Menu(modifier = Modifier.menuSurface(), onDismissRequest = { expanded = false }) {
             Column(Modifier.width(172.dp)) {
                 if (reporting) {
                     if (reason == 0) reportReasons.forEach { (code,label) ->

@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.res.painterResource
 import com.pico.spatial.ui.design.Icon
-import com.pico.spatial.ui.design.windows.TabBar
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.foundation.tooltip
@@ -32,7 +31,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
@@ -201,36 +199,31 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val control = key(section,feed) { rememberRefreshControl() }
     val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
-    // PICO anchors the whole navigation strip outside the content window.
-    val navColor = selectedSurface
-    // Use the host for placement and focus, and expose the actual selection on each
-    // item. The built-in selected fill is opaque and has no per-item color override.
-    fun Modifier.navSelection(active: Boolean) = semantics { selected = active }
-        .background(if (active) navColor else Color.Transparent,CircleShape)
     val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT } }
-    val density = LocalDensity.current
-    var tabWidth by remember(density) { mutableStateOf(64.dp) }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !navigation.homeHidden
-    if (showNavigation) TabBar {
-        item(selected = false,onClick = { navigation.search = if (searching) null else SearchRequest() },
-            modifier = Modifier.onSizeChanged { tabWidth = with(density) { it.width.toDp() } }
-                .width(60.dp).navSelection(searching),
-            mainContent = {
-                Box(Modifier.size(46.dp),
-                    contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_search),"搜索",Modifier.size(25.dp),tint = primary)
+    val tabWidth = 72.dp
+    val barWidth = tabWidth * (tabs.size + 1) + 4.dp * tabs.size + 16.dp
+    if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
+        offset = DpOffset3D(0.dp,(-88).dp,0.dp),enableMaterialBackground = false,cornerRadius = 32.dp) {
+        Row(Modifier.height(64.dp).clip(CircleShape).windowMaterial().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val item = Modifier.width(tabWidth).fillMaxHeight()
+            Box(item.choiceTarget(searching,CircleShape) {
+                navigation.search = if (searching) null else SearchRequest()
+            },contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_search),"搜索",Modifier.size(25.dp),tint = primary)
+            }
+            tabs.forEach { tab ->
+                val selected = !searching && channel == tab
+                Box(item.choiceTarget(selected,CircleShape) {
+                    if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
+                },contentAlignment = Alignment.Center) {
+                    Text(tab.label,fontSize = 20.sp,color = primary)
                 }
-            })
-        tabs.forEach { tab ->
-            val selected = !searching && channel == tab
-            item(selected = false, modifier = Modifier.navSelection(selected), onClick = {
-                if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
-            }, mainContent = { Text(tab.label,fontSize = 20.sp,color = primary) })
+            }
         }
     }
-    // SDK 6.3.4 gives all tabs equal widths, with 4dp gaps and two 4dp padding layers.
-    val barWidth = tabWidth * (tabs.size + 1) + 4.dp * tabs.size + 16.dp
     val mine = !searching && channel == Channel.MINE
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
         offset = DpOffset3D(barWidth / 2 + 12.dp + 32.dp, (-88).dp, 0.dp),
@@ -386,9 +379,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                     feed.savedHome = saved
                     feed.cards = saved.cards
                     feed.recommendationIndex = saved.nextIndex
-                    feed.loaded = 1
-                    Diagnostics.record(AppEvent.HOME_READY)
-                    return@LaunchedEffect
+                    if (!account.refreshHomeOnStart) {
+                        feed.loaded = 1
+                        Diagnostics.record(AppEvent.HOME_READY)
+                        return@LaunchedEffect
+                    }
                 }
             }
             feed.loading = true

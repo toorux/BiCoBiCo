@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupPositionProvider
 import com.pico.spatial.ui.design.menu.rememberMenuPositionProvider
 import kotlin.math.roundToInt
-import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.dsl.*
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.LocalWindowContainerParamsUpdater
@@ -76,7 +75,8 @@ internal fun panelRotation(side: SubwindowPlacement, angle: Float): Rotation3D {
         if (left) NormalizedPoint3D.Right else NormalizedPoint3D.Left)
 }
 
-internal fun Modifier.windowMaterial() = backgroundMaterial(enable = true, style = Material.Thick)
+@Composable
+internal fun Modifier.windowMaterial() = backgroundMaterial(enable = true, style = Material.Regular).themeSurface()
 
 // Work in the panel's local coordinates. Both edges stay inside the panel
 // even when the trigger is next to the video or on the outermost card.
@@ -102,7 +102,7 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
         rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = true
     ) {
         var bounds by remember { mutableStateOf<IntRange?>(null) }
-        Box(Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp))
+        Box(Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp)).themeSurface()
             .onGloballyPositioned {
             val left = it.positionInWindow().x.roundToInt()
             bounds = left until left + it.size.width
@@ -153,7 +153,7 @@ internal fun panelMenuPosition(): PopupPositionProvider =
 @Composable
 internal fun PanelMenu(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     PlayerPopup {
-        Menu(positionProvider = panelMenuPosition(),onDismissRequest = onDismissRequest,content = content)
+        Menu(modifier = Modifier.menuSurface(), positionProvider = panelMenuPosition(),onDismissRequest = onDismissRequest,content = content)
     }
 }
 
@@ -332,7 +332,7 @@ internal class AppWindows {
 
     @Composable
     fun WindowContainerScope.Home() {
-        PicoTheme {
+        AppTheme {
             WindowName(LocalContext.current.getString(R.string.app_name))
             val navigator = LocalSpatialNavigator.current
             val updater by rememberUpdatedState(LocalWindowContainerParamsUpdater.current)
@@ -466,14 +466,14 @@ internal class AppWindows {
 
     @Composable
     fun WindowContainerScope.Creator() {
-        PicoTheme {
+        AppTheme {
             val navigator = LocalSpatialNavigator.current
             val openScope = rememberCoroutineScope()
             val account = shared
             val mid = bundle?.getLong(CREATOR_MID) ?: 0L
             if (mid <= 0L) {
                 LaunchedEffect(Unit) { navigator.closeWindowContainer() }
-                return@PicoTheme
+                return@AppTheme
             }
             if (account != null) CommunityScope(account, opener.loading, { other ->
                 if (canVisitCreator(other,mid)) navigator.openCreator(other)
@@ -491,7 +491,7 @@ internal class AppWindows {
 
     @Composable
     fun WindowContainerScope.Player() {
-        PicoTheme {
+        AppTheme {
             val context = LocalContext.current
             val navigator = LocalSpatialNavigator.current
             val openScope = rememberCoroutineScope()
@@ -521,7 +521,7 @@ internal class AppWindows {
                     browsing = null
                     navigator.closeWindowContainer()
                 }
-                return@PicoTheme
+                return@AppTheme
             }
             // Follow the player window, including loading and empty feeds, across clip changes.
             if (account.autoHideHome) {

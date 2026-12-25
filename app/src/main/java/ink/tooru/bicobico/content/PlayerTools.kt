@@ -95,7 +95,7 @@ private fun PlayerMenuContent(content: @Composable () -> Unit) {
 @Composable
 internal fun PlayerMenu(positionProvider: PopupPositionProvider, onDismissRequest: () -> Unit,
                         content: @Composable () -> Unit) {
-    Menu(positionProvider = positionProvider, onDismissRequest = onDismissRequest,
+    Menu(modifier = Modifier.menuSurface(), positionProvider = positionProvider, onDismissRequest = onDismissRequest,
         padding = PaddingValues(6.dp)) {
         PlayerMenuContent(content)
     }
@@ -338,7 +338,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
                 onDispose { surface?.setTouchableRegion(null) }
             }
             // Keep the system handle in place without placing hidden controls.
-            val panel = if (visible) Modifier else Modifier.layout { measurable, constraints ->
+            val panel = if (visible) Modifier.themeSurface(RoundedCornerShape(24.dp)) else Modifier.layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
                 layout(child.width,child.height) {}
             }
@@ -369,7 +369,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
         }
     } else {
         Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
-            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { content() }
+            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { Box(Modifier.themeSurface(RoundedCornerShape(24.dp))) { content() } }
     }
 }
 

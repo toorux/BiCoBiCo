@@ -39,7 +39,7 @@ internal fun BulletInk.foreground(default: Color): Color =
 internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line: Int, lines: Int = Int.MAX_VALUE,
                        author: String = "", authorId: Long = 0, mentions: Map<String,Long> = emptyMap(),
                        player: Playback? = null, textColor: Color = primary, linkTitles: Map<String,String>? = null,
-                       selectable: Boolean = false, ink: BulletInk = BulletInk()) {
+                       selectable: Boolean = false, authorIsUploader: Boolean = false, ink: BulletInk = BulletInk()) {
     val foreground = ink.foreground(textColor)
     val detectLinks = linkTitles != null
     val duration = if (player != null && !player.live && player.ready) player.duration else 0L
@@ -135,13 +135,18 @@ internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line:
         people.forEach { (key,person) ->
             val (label,mid) = person
             val pixels = measurer.measure(label,style,softWrap = false,maxLines = 1).size.width
-            val width = with(density) { (pixels.toDp().value.coerceIn(24f,144f)+13f).dp.toSp() }
+            val badge = key == "sender" && authorIsUploader
+            val width = with(density) {
+                val extra = if (badge) 18.sp.toDp() + 14.dp else 0.dp
+                ((pixels.toDp().value.coerceIn(24f,144f)+13f).dp + extra).toSp()
+            }
             inline[key] = InlineTextContent(Placeholder(width,line.sp,PlaceholderVerticalAlign.TextCenter)) {
                 val modifier = Modifier.fillMaxSize()
-                Box(if (canVisitCreator(mid,owner)) modifier.textTarget { visit(mid) } else modifier,
-                    contentAlignment = Alignment.CenterStart) {
-                    Text(label,style = style,color = accent,
+                Row(if (canVisitCreator(mid,owner)) modifier.textTarget { visit(mid) } else modifier,
+                    verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(label,Modifier.weight(1f,fill = false),style = style,color = accent,
                         maxLines = 1,overflow = TextOverflow.Ellipsis)
+                    if (badge) UploaderBadge()
                 }
             }
         }

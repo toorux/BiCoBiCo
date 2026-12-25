@@ -64,7 +64,7 @@ internal fun PhotoActions(state: PhotoExport,url: String,number: Int) {
             if (SHOW_STEREO_PHOTO) Box {
                 var editing by remember(url) { mutableStateOf(false) }
                 Tool(R.drawable.ic_gallery_stereo,"转空间照片 · SBS",selected=editing) { editing=true }
-                if (editing) Menu(positionProvider=panelMenuPosition(),onDismissRequest={ editing=false }) {
+                if (editing) Menu(modifier = Modifier.menuSurface(), positionProvider=panelMenuPosition(),onDismissRequest={ editing=false }) {
                     val prefs=remember { context.getSharedPreferences("stereoPhoto",Context.MODE_PRIVATE) }
                     val defaults=StereoTuning(disparity=.016f)
                     val tuningState = remember { mutableStateOf(StereoTuning(

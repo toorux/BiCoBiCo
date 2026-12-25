@@ -98,7 +98,7 @@ private fun DiscoveryMenu(label: String, active: Boolean, values: List<FilterOpt
         Action(label,active || opened,trailingIcon = {
             DropdownArrow(opened,if (active || opened) pink else primary)
         }) { opened = true }
-        if (opened) Menu(onDismissRequest = { opened = false }) {
+        if (opened) Menu(modifier = Modifier.menuSurface(), onDismissRequest = { opened = false }) {
             Column(Modifier.width(204.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 values.forEach { option ->
                     Choice(option.label,option.id == id) { opened = false; select(option.id) }

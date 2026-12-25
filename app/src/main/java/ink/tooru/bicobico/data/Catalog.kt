@@ -70,7 +70,14 @@ data class Comment(
     val chatKey: String = "", val arrival: Long = 0, val chatSequence: Long = 0,
     val pinned: Boolean = false, val pictures: List<Picture> = emptyList(),
     val linkTitles: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk()
-)
+) {
+    fun isUploader(uploaderId: Long) = mid > 0 && mid == uploaderId
+    val replySummary: String? get() = when {
+        count > 2 -> "共 $count 条回复"
+        preview.size < count -> "查看回复"
+        else -> null
+    }
+}
 
 data class CommentPage(val items: List<Comment>, val total: Int?, val more: Boolean, val offset: String? = null)
 

@@ -165,6 +165,12 @@ internal class Account(
         myPageHistory = enabled
         preferences.edit().putBoolean("myPageHistory",enabled).apply()
     }
+    var refreshHomeOnStart by mutableStateOf(preferences.getBoolean("refreshHomeOnStart",false))
+        private set
+    fun updateRefreshHomeOnStart(enabled: Boolean) {
+        refreshHomeOnStart = enabled
+        preferences.edit().putBoolean("refreshHomeOnStart",enabled).apply()
+    }
     var showBadge by mutableStateOf(preferences.getBoolean("badge", true))
         private set
     var unreadCount by mutableIntStateOf(0)

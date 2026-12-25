@@ -28,7 +28,6 @@ import com.pico.spatial.ui.graphics.TooltipDirection
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.gesture.detectSpatialScaleGesture
 import com.pico.spatial.ui.platform.containers.*
@@ -53,7 +52,7 @@ internal fun GalleryWindow(args: Bundle?) {
         LaunchedEffect(Unit) { navigator.closeWindowContainer() }
         return
     }
-    PicoTheme {
+    AppTheme {
         WindowName("图片查看器")
         val pager = rememberPagerState(initialPage=args!!.getInt("index").coerceIn(urls.indices)) { urls.size }
         val index = pager.settledPage

@@ -10,6 +10,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InteractionTest {
+    @Test fun uploaderRequiresMatchingPositiveId() {
+        val reply = Comment("name","reply",mid = 42)
+        assertTrue(reply.isUploader(42))
+        assertFalse(reply.isUploader(7))
+        assertFalse(reply.copy(mid = 0).isUploader(0))
+    }
+
+    @Test fun shortThreadsOnlyShowTheirReplies() {
+        val reply = Comment("name","reply")
+        val root = Comment("author","root",count = 2,preview = listOf(reply,reply.copy(id = 2)))
+        assertNull(root.copy(count = 1,preview = listOf(reply)).replySummary)
+        assertNull(root.replySummary)
+        assertEquals("共 3 条回复",root.copy(count = 3).replySummary)
+        assertEquals("查看回复",root.copy(preview = emptyList()).replySummary)
+    }
+
     @Test fun seekUsesShortDurationAndClampsLongVideos() {
         assertEquals(0L,seekTarget(1000L,-1f,2000L))
         assertEquals(1750L,seekTarget(1250L,.25f,2000L))

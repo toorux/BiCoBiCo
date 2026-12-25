@@ -35,7 +35,7 @@ internal fun QrTool(url: String) {
     var open by remember { mutableStateOf(false) }
     Box {
         Tool(R.drawable.ic_gallery_qr,"识别二维码",selected=open) { open=true }
-        if (open) Menu(positionProvider=panelMenuPosition(),onDismissRequest={ open=false }) {
+        if (open) Menu(modifier = Modifier.menuSurface(), positionProvider=panelMenuPosition(),onDismissRequest={ open=false }) {
             var result by remember { mutableStateOf<String?>(null) }
             var status by remember { mutableStateOf("正在识别…") }
             LaunchedEffect(url) {

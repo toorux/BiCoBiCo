@@ -249,7 +249,7 @@ private fun PostDetail(account: Account, post: Post, open: (Clip) -> Unit, origi
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (root != null) BackButton { replies.thread = null }
                 val count = replies.total?.toLong() ?: current.comments
-                Text(if (root != null) "共 ${root.count} 条回复" else "评论"+(count?.let { "  ${countLabel(it)}" } ?: ""),
+                Text(if (root != null) (root.replySummary ?: "回复") else "评论"+(count?.let { "  ${countLabel(it)}" } ?: ""),
                     color = primary,fontSize = 19.sp,fontWeight = FontWeight.Bold)
             }
             when {
@@ -373,7 +373,7 @@ private fun PostFooter(post: Post) {
                 Icon(painterResource(R.drawable.ic_share),null,Modifier.size(20.dp),tint = secondary)
                 Text(post.shares?.let(::countLabel) ?: "分享",color = secondary,fontSize = 16.sp)
             }
-            if (sharing) Menu(positionProvider = panelMenuPosition(),onDismissRequest = { sharing = false }) {
+            if (sharing) Menu(modifier = Modifier.menuSurface(), positionProvider = panelMenuPosition(),onDismissRequest = { sharing = false }) {
                 MenuCardPreview(post.cardClip,post) { sharing = false }
             }
         }

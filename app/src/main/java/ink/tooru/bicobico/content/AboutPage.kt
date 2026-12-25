@@ -160,7 +160,7 @@ internal fun AboutPage(account: ink.tooru.bicobico.data.Account, modifier: Modif
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box {
                         Action(if (busy) "处理中…" else if (summary == null) "开始自检" else "重新自检",enabled = !busy,selected = true) { networkMenu = true }
-                        if (networkMenu) Menu(positionProvider = panelMenuPosition(),onDismissRequest = { networkMenu = false }) {
+                        if (networkMenu) Menu(modifier = Modifier.menuSurface(), positionProvider = panelMenuPosition(),onDismissRequest = { networkMenu = false }) {
                             Column(Modifier.width(300.dp).padding(10.dp)) {
                                 PopupAction("快速自检 · 约 15–40 秒",R.drawable.ic_globe,featured = true) {
                                     networkMenu = false
@@ -176,7 +176,7 @@ internal fun AboutPage(account: ink.tooru.bicobico.data.Account, modifier: Modif
                     Action("导出诊断包",enabled = !busy) { diagnose(true) }
                     Box {
                         Action("问题反馈",enabled = !busy) { feedback = true }
-                        if (feedback) Menu(positionProvider = panelMenuPosition(),onDismissRequest = { feedback = false }) {
+                        if (feedback) Menu(modifier = Modifier.menuSurface(), positionProvider = panelMenuPosition(),onDismissRequest = { feedback = false }) {
                             Column(Modifier.width(356.dp).padding(14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("反馈前可以先自检",color = primary,fontSize = 18.sp,fontWeight = FontWeight.Bold)
                                 Text("建议先自检并导出诊断包。浏览器打开飞书问卷后，请描述问题和发生时间，再从「下载」中选择 ZIP 手动上传。",

@@ -161,7 +161,7 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
                 Row(Modifier.fillMaxWidth().height(48.dp).then(swipe).then(if (parent == null) Modifier.tabIndicator(motion) else Modifier), verticalAlignment = Alignment.CenterVertically) {
                     if (parent != null) {
                         BackButton { thread = null }
-                        Text("共 ${parent.count} 条回复",color = primary,fontSize = 17.sp)
+                        Text(parent.replySummary ?: "回复",color = primary,fontSize = 17.sp)
                     } else {
                         val number = total?.toLong() ?: count
                         if (0 in tabs) PlayerTab("播放列表",tab == 0,motion,tabs.indexOf(0),Modifier.weight(1.18f)) { panels.right = 0 }
@@ -232,6 +232,7 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val manager = LocalFocusManager.current
+    val uploaderId = clip?.mid ?: post?.video?.takeIf { type == 1 && it.aid == aid }?.mid ?: 0L
     fun like(comment: Comment) {
         (ownerScope ?: scope).launch {
             likes.toggle(comment) { desired ->
@@ -305,10 +306,10 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
         }
     }
         }
-        if (parent != null) item { Reply(parent, respond = { composeReply(parent) }, likes = likes, onLike = ::like,player = player,onShare = onShare) }
+        if (parent != null) item { Reply(parent, respond = { composeReply(parent) }, likes = likes, onLike = ::like,player = player,onShare = onShare,uploaderId = uploaderId) }
         itemsIndexed(list, key = { i, comment -> if (comment.id > 0) comment.id else "comment-$i" },
             contentType = { _, _ -> "comment" }) { _, comment ->
-            Reply(comment,player = player,likes = likes,onLike = ::like,onShare = onShare, respond = { composeReply(comment) }, open = if (parent == null && comment.id > 0)
+            Reply(comment,player = player,likes = likes,onLike = ::like,onShare = onShare,uploaderId = uploaderId, respond = { composeReply(comment) }, open = if (parent == null && comment.id > 0)
                 ({ thread = comment }) else null)
         }
         item(key = end.key) {
@@ -337,8 +338,11 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
         verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(3.dp,28.dp).background(accent))
         Column(Modifier.weight(1f).padding(horizontal = 8.dp,vertical = 5.dp)) {
-            Text(quote.author,Modifier.author(quote.mid),color = accent,fontSize = 14.sp,maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(quote.author,Modifier.weight(1f,fill = false).author(quote.mid),color = accent,fontSize = 14.sp,
+                    maxLines = 1,overflow = TextOverflow.Ellipsis)
+                if (quote.isUploader(uploaderId)) UploaderBadge()
+            }
             EmoteText(quote.message.ifBlank { "[图片]" },quote.emotes,14,19,2,mentions = quote.mentions,
                 player = player,linkTitles = quote.linkTitles,selectable = quote.message.isNotBlank())
         }
@@ -413,9 +417,16 @@ internal fun DanmakuComposer(clip: Clip, player: Playback?, sent: (Bullet) -> Un
 }
 
 @Composable
+internal fun UploaderBadge() {
+    Text("UP",fontSize = 12.sp,lineHeight = 16.sp,color = pink,fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(pink.copy(.14f),RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.dp,vertical = 1.dp))
+}
+
+@Composable
 internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() -> Unit)? = null,
                    likes: CommentLikes? = null, onLike: ((Comment) -> Unit)? = null, player: Playback? = null,
-                   onShare: ((Comment) -> Unit)? = null) {
+                   onShare: ((Comment) -> Unit)? = null, uploaderId: Long = 0L) {
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Avatar(comment.avatar, comment.author, Modifier.avatarTarget(comment.mid))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -424,6 +435,7 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
                     Text(comment.author,fontSize = 16.sp,color = if (comment.vip) pink else accent,
                         fontWeight = FontWeight.Medium,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 }
+                if (comment.isUploader(uploaderId)) UploaderBadge()
                 if (comment.pinned) {
                     Text("置顶",fontSize = 12.sp,color = pink,fontWeight = FontWeight.Medium,
                         modifier = Modifier.background(pink.copy(.11f),RoundedCornerShape(5.dp))
@@ -469,11 +481,11 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
                     comment.preview.take(2).forEach { child ->
                         EmoteText(child.message,child.emotes,15,21,3,author = child.author,
                             authorId = child.mid,mentions = child.mentions,player = player,linkTitles = child.linkTitles,
-                            selectable = true)
+                            selectable = true,authorIsUploader = child.isUploader(uploaderId))
                         if (child.pictures.isNotEmpty())
                             Pictures(child.pictures,detail = false,comment = true,preview = true)
                     }
-                    Text("共 ${comment.count} 条回复  ›", color = link, fontSize = 15.sp)
+                    comment.replySummary?.let { Text("$it  ›", color = link, fontSize = 15.sp) }
                 }
             }
         }
