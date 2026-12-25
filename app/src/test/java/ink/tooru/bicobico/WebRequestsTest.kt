@@ -72,7 +72,7 @@ class WebRequestsTest {
     @Test fun verifiedLoginReusesMetadataAndGuestNeverInheritsIt() = runBlocking {
         val logged = session("SESSDATA=fake")
         assertEquals(1L,logged.verify().id)
-        logged.read(RequestStage.HOME,recommendationFields(2,true))
+        logged.read(RequestStage.HOME,recommendationFields(2))
         assertEquals(3,calls.size)
         val home = calls.last()
         assertEquals("SESSDATA=fake; buvid3=client3; buvid4=client4",home.header("Cookie"))
@@ -207,6 +207,9 @@ class WebRequestsTest {
         assertEquals(listOf("https://example.org/backup.mp4"),track.videoBackup)
         val dash = calls[calls.size-2]
         assertEquals("123",dash.url.queryParameter("cid"))
+        assertEquals("0",dash.url.queryParameter("voice_balance"))
+        assertEquals("pre-load",dash.url.queryParameter("gaia_source"))
+        assertEquals("true",dash.url.queryParameter("isGaiaAvoided"))
         assertNotNull(dash.url.queryParameter("w_rid"))
         val fallback = calls.last()
         assertEquals("html5",fallback.url.queryParameter("platform"))
@@ -376,6 +379,9 @@ class WebRequestsTest {
             }
             assertEquals(1234L,web.episodeFormats(clip,80).progress)
             assertEquals(if (legacy) RequestStage.PGC.path else RequestStage.OGV.path,calls.last().url.encodedPath)
+            assertNotNull(calls.last().url.queryParameter("w_rid"))
+            assertEquals("1315873",calls.last().url.queryParameter("web_location"))
+            assertEquals(if (legacy) null else "ogv",calls.last().url.queryParameter("biz_type"))
         }
     }
 

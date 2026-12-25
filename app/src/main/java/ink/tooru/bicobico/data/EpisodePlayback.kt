@@ -38,18 +38,19 @@ internal fun episodeFormats(data: JSONObject): EpisodeFormats? {
 internal suspend fun WebRequests.episodeFormats(clip: Clip, quality: Int): EpisodeFormats {
     val fields = mapOf("ep_id" to clip.episode.toString(),"cid" to clip.cid.toString(),
         "qn" to quality.toString(),"fnval" to "4048","fnver" to "0","fourk" to "1")
-    val ogv = fields + buildMap {
+    val common = fields + playContext + buildMap {
         if (clip.season > 0) put("season_id",clip.season.toString())
         if (clip.bvid.isNotBlank()) put("bvid",clip.bvid)
+    }
+    val ogv = common + buildMap {
         put("biz_type","ogv")
         put("scene","normal")
         put("from_client","BROWSER")
         put("drm_tech_type","0")
         put("app_id","100")
-        put("web_location","1315873")
     }
     // Only a successful, unrestricted envelope without video_info may use the old Web API.
     return episodeFormats(read(RequestStage.OGV,ogv))
-        ?: episodeFormats(read(RequestStage.PGC,fields))
+        ?: episodeFormats(read(RequestStage.PGC,common))
         ?: throw ServiceError("影视播放信息缺失")
 }

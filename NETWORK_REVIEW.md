@@ -1,10 +1,10 @@
 # PiliPlus 网络核对记录
 
-基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。本文行号指本次修改后源码，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
+基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。首轮表格行号按 78fd139，复核表按本轮工作树，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
 
 ## 覆盖与结论
 
-[清单](NETWORK_INVENTORY.md) 按路径聚合 95 项，另列 33 个请求、加载与传输调用点。17 项标注局部修复，53 项同路径、4 项已定位、17 项同功能候选仍需逐链核验，4 项暂未定位活动实现。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
+[清单](NETWORK_INVENTORY.md) 按路径聚合 101 项，另列 35 个传输、加载与分发位置，包含同一请求的构建和入队位置。复扫补录 WatchPage.kt:1041 动态拼接的追番与取消追番，以及 VideoMarks.kt:153 和 CdnTest.kt:79 的入队调用。Danmaku.kt:3 的表情包路径只见于注释。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
 
 本次没有在真实账号或设备上复现线上故障。下表为源码确认的可触发差异，测试为本地固定响应或请求捕获。网络样本另列。没有将模拟错误解释为线上故障。
 
@@ -15,7 +15,7 @@
 普通读取和移动推荐收到 502、503、504 | data/Transport.kt:149,188、MobileAuth.kt:424,519 原先重放网关错误，传输失败等待时间也不同 | http/init.dart:231、http/retry_interceptor.dart:15-73、utils/storage_pref.dart:570-574 | 保留收到的 HTTP 状态，可重试传输错误最多再试两次，等待 500、1000 ms。RecoveryTest、MobileRecommendationsTest 验证次数、签名、取消和 Retry-After。AccountIntegrationTest 验证发码一次、公钥连接尝试三次、验证码提交零次
 直播取流或弹幕凭据收到网关错误 | data/WebRequests.kt:232-284 与 Discovery.kt:205 原先转成 IOException，可能触发换参数或重连 | http/retry_interceptor.dart:15-54、pages/live_room/controller.dart:137-187 | 保留 503，连接失败使用公共读取策略。WebRequestsTest 校验两个阶段各仅一条请求
 私信未读存在时首页漏计 | content/HomePage.kt:179 → data/Community.kt:93 → Session.kt:307 → Accounts.kt:27 原路径未放行，异常被当作 0，计数也缺四个字段 | http/msg.dart:575-604、pages/main/controller.dart:122-160 | 仅放行指定主机及路径，补齐参数和六项私信计数。AccountIntegrationTest 验证 10+21、Cookie、Origin、越界主机及子路径拒绝
-回复、提及、点赞有下一页或仅有最新点赞 | data/Messages.kt:96,191-216 与 content/Messages.kt:40,90,159 原来不生成社交通知下一页，忽略 latest，系统通知不足 20 条直接结束 | http/msg.dart:23-85,113-130、pages/msg_feed_top 下 reply_me/controller.dart:19、at_me/controller.dart:18、like_me/controller.dart:36-65、sys_msg/controller.dart:18 | 按 id 和对应时间请求，点赞读取 latest 和 total，以 total 游标翻页，系统通知继续使用末条游标。CommunityTest 验证字段、尾页、重复游标和仅最新点赞。系统通知已读上报未对齐
+回复、提及、点赞有下一页或仅有最新点赞 | data/Messages.kt:96,191-216 与 content/Messages.kt:40,90,159 原来不生成社交通知下一页，忽略 latest，系统通知不足 20 条直接结束 | http/msg.dart:23-85,113-130、pages/msg_feed_top 下 reply_me/controller.dart:19、at_me/controller.dart:18、like_me/controller.dart:36-65、sys_msg/controller.dart:18 | 按 id 和对应时间请求，点赞读取 latest 和 total，以 total 游标翻页，系统通知继续使用末条游标。CommunityTest 验证字段、尾页、重复游标和仅最新点赞。系统通知已读见下方复核
 历史列表没有外层 cursor 但末条有 history.oid 和 view_at | data/Library.kt:163-170 依赖外层 cursor 并拼接 business | http/user.dart:86-105、pages/history/controller.dart:59-69,139 | 首屏 type=all、max/view_at 为 0，后续依末条生成。AccountIntegrationTest 捕获首尾页
 打开粉丝或关注列表、执行关系修改 | data/Library.kt:199、Community.kt:74、Session.kt:284-307 原粉丝为 followers，缺少排序和关系上下文 | http/fan.dart:14、http/follow.dart:17、pages/fan/controller.dart:32、http/video.dart:706-735 | 改用 fans，分别传 attention 和默认排序，修改关系携带统计、来源和浏览器上下文。AccountIntegrationTest 验证两种 GET、POST 请求头和查询参数
 修改收藏夹 | content/VideoActions.kt:78 → data/VideoActions.kt:39 → WebRequests.kt:43,437 原为 deal 和 rid/type | http/api.dart:112、http/fav.dart:639-658、pages/common/common_intro_controller.dart:277 | batch-deal 使用 resources=aid:2，保留增删集合。WebRequestsTest 校验完整编码体、CSRF、来源页和单次写入
@@ -26,11 +26,35 @@
 
 旧测试改动依据为上述 retry_interceptor、storage_pref、live_quality、live_room/controller、http/live 的行号。旧版移动推荐测试混合断线与 503，现分别验证两次连接失败后恢复和每种 HTTP 错误仅发一次。公钥失败原断言共三次调用，新断言共四次且独立跟踪每次进度。直播测试分别覆盖缺省顺序与显式偏好，发送测试从 URL 表单断言改为逐项读取 multipart。首次 499 项中公钥旧次数断言失败，调整后重跑。最终结果见 [各测试类统计](NETWORK_TESTS.md)。
 
+## 第二轮调用链复核
+
+条件与影响 | 项目位置及此前行为 | PiliPlus 位置 | 处理及证据
+---|---|---|---
+Web 首页首刷和刷新 | data/Community.kt:121-124 原按页码取 0、3 或 4 | http/video.dart:78-89 | V8 固定 4，仍递增 fresh_idx。CommunityTest 分三次断言，HomeRecommendationsTest 覆盖缓存恢复。模拟器有 18 张推荐卡
+主账号和推荐账号不同 | data/Bili.kt:57,64,114、Discovery.kt:249、Community.kt:156、Session.kt:745 原公开或取主账号 | utils/accounts/api_type.dart:66-100 | 热门、索引、相关、空间投稿由 HOME 发起，读取前后核对会话。AccountIntegrationTest 检查两个 UID 与显式匿名
+普通视频和影视播放 | data/WebRequests.kt:39,467-470、EpisodePlayback.kt:41-54 原缺上下文及旧版签名 | http/video.dart:242-340 | 补音量均衡、预加载、位置和签名，WebRequestsTest 检查参数、签名及两版 biz_type。普通视频模拟器进度见下
+评论、回复和表情 | data/Community.kt:58,70-77、Session.kt:762、content/Messages.kt:86 原根评论带零值和 plat，楼中楼多传 ps 且缺登录 CSRF | http/video.dart:634-650、http/reply.dart:65-79,144-150 | 根评论测试改为断言完整映射。楼中楼按会话附 CSRF，表情补位置。publicAndSignedReadsKeepRequestContextSeparate 捕获查询，未实发评论
+动态、收藏、黑名单 | data/Library.kt:113-117,195,216-224 原上下文不全、收藏排序不同、黑名单按 20 分页 | http/dynamics.dart:273-286、common/constants.dart:46-47、http/fav.dart:52-77、http/black.dart:8-22 | 补特性、来源，收藏按 mtime，黑名单 50 条、jsonp 和 CSRF，翻页阈值同步。动态与黑名单有请求捕获，收藏登录页待验
+个人资料与视频互动状态 | data/Session.kt:1065、VideoActions.kt:17 原缺 photo 或仅有 aid | http/member.dart:336、http/video.dart:393 | 个人资料 photo=false，作者空间保留横幅。视频有 bvid 时一起发送。源码复核，真实登录待验
+移动授权有效时点赞、取消、投币及移动推荐反馈 | data/Session.kt:850-878、MobileAuth.kt:465-484 原全走 Web | http/video.dart:446,526,572、pages/video/introduction/ugc/controller.dart:290、utils/accounts/account_manager/account_mgr.dart:41-82 | 按用途取得租约，点赞 0、取消 1，投币带 select_like，反馈签名 GET。mobileInteractionsAreSignedOnceByTheAssignedOwner 检查签名、身份隔离、无 Cookie、503 单次。旧会话无租约保留原 Web 路径，不把失败的移动写入改走 Web
+系统通知 data 是数组 | data/Messages.kt:213-229、Accounts.kt:31 原归一到 items 后仍只从 system_notify_list 取游标，无法翻页 | http/msg.dart:113-150、pages/msg_feed_top/sys_msg/controller.dart:18-28 | 首屏首条同步已读，末条翻页。systemArrayUsesFirstCursorForReadAndLastForPagination 模拟捕获 31 与 27，未修改真实已读状态
+私信回执、免打扰、举报 | data/Session.kt:816-843、PrivateChat.kt:8-13 原统一签名表单 | http/msg.dart:349-360,456-473,615-631 | 回执签名 GET，另两项移除多余签名与不适用字段。chatOperationsSendOnlyTheFieldsForThatEndpoint 检查方法与字段。GET 回执沿用读取重试
+直播目录网关错误 | data/Session.kt:317-346,753 原把 HTTP 失败转为连接异常 | http/retry_interceptor.dart:15-54、http/live.dart:225 | 取消单独转换，按公共层保留状态。源码复核与 RecoveryTest，未向真实服务注入错误
+
+旧测试修改依据见各行。除首刷和根评论外，推荐缓存及 Web 请求测试跟随删除未用的 more 形参，新增播放上下文断言。新增五项 AccountIntegrationTest，保留原有用例。没有用单测推断线上故障。
+
 ## 真实只读样本与构建
 
 本机 PowerShell 未携带登录信息，独立请求 9 个公开路径。热门 20 条、关联视频 40 条、预览 1 张、HTML5 地址 1 条、番剧目录 20 条、直播 index 11 个模块，另有番剧时间表和直播 webMain，均 HTTP 200、业务码 0。游客 nav 为 HTTP 200、业务码 -101。未播放返回媒体，未通过应用端签名或账号链路执行这些探测。
 
-使用工作树 dev.ps1 执行 assembleDebug 和 testDebugUnitTest。默认 JDK 25 不兼容，本次进程指定已有 JDK 21，Kotlin 进程内编译并调高代码缓存，未改持久配置。最终 BUILD SUCCESSFUL，1 分 5 秒，43 个任务，504 项单测全部通过。aapt 确认 ink.tooru.bicobico.debug，版本 1.3.2 (23)，APK 为 arm64-v8a，90,997,938 字节。SHA-256 为 35380B0EC342769DDF9485544D766B995D1AC65FEB7C14F0BD3CA1EE467C959A。Debug 后缀适用于此工作树后续 Debug 构建，正式 applicationId 保持不变。指定模拟器不在线，未安装。
+使用工作树 dev.ps1 执行 assembleDebug 和 testDebugUnitTest。默认 JDK 25 不兼容，本次进程指定已有 JDK 21，Kotlin 进程内编译并调高代码缓存，未改持久配置。最终 BUILD SUCCESSFUL，1 分 9 秒，43 个任务。XML 汇总 53 类、509 项，失败、错误、跳过均为 0。aapt 确认 ink.tooru.bicobico.debug，版本 1.3.2 (23)，ARM64 包 app/build/outputs/apk/debug/app-debug.apk，90,998,019 字节。SHA-256 为 0521D3914117CA01360B42995D2378EBB4DD4025CCA79EB95CBB7234EC6E7EAE。仅在指定模拟器替换安装独立测试包。
+
+## 模拟器验收
+
+- 最终包游客首页 18 个视频节点，热门 15 个。搜索“科技”返回 17 个，按播放量排序后 18 个。打开视频，480P 播放进度从 0.024762 增至 0.026546，章节、评论和标签可见。节点数仅代表当时可见内容。
+- 暂停于 02:28，弹幕面板首次有 11 个时间前缀节点，含播放时间。连续下滚三次后显示到 02:30，播放进度始终为 0.03225497。未据此推断所有分段缓存命中率或颜色正确。
+- 最终包进入直播，日志显示 requested=10000、actual=250，两组流、六个候选，UI 显示超清，与 pages/live_room/controller.dart:237-242 按实际质量显示一致。此前包已确认画面和手动重连。未验证原画、自动故障切线或实时弹幕收包。
+- 较早测试包还看到了番剧七日栏、人气与高分入口、影视筛选，以及动态和我的游客登录入口。未把入口显示计为完整榜单、追番或付费播放通过。设备面板保存在本地 .local/panel-accept5*、latest* 和 verifyScroll* 对应记录，未提交原始内容。
 
 ## 保留项与未完成项
 
@@ -38,5 +62,5 @@
 - 尚未定位活动实现的四项为影视相关推荐、移动刷新令牌、空间代表作和 AliDNS 自检。未据此删改。登录凭据不向 CDN、外链或其它账号借用。写操作维持单次提交，避免不明确写入被重放。
 - Android Media3 解码、DRM 与地址安全检查保留。直播无可解码封装或编码时仍可尝试 AVC。content/WatchPage.kt:359,421 的自动切线与 data/LiveChat.kt:117 的连接退避未证明和参考一致。普通视频、分 P、番剧、音轨、CDN、字幕、弹幕填屏和连续加载、渐变、WSS、gRPC、图像与空间交互需设备验收。
 - 独立动态请求包括 player/Playback.kt:62、RangeSource.kt:62、CdnTest.kt:76、data/Subtitles.kt:81、VideoMarks.kt:151、platform/SpatialApplication.kt:22、NetworkProbe.kt:71,145、ProbeExtras.kt:33,72,86、content/PageTitle.kt:69 与 GalleryShare.kt:91。矩阵附调用点，逐主机重定向、缓存、取消、超时与失败恢复尚未全核。
-- 参考 http/video.dart:446,526,572 的投币、点赞、推荐反馈使用移动路径，grpc/im.dart:12,45,64 的私信使用 gRPC。本项目仍用 Web 路径。尚未完成移动授权适用范围与写入等价性核验。首页、排行榜入口、筛选、评论、空间、动态、收藏、心跳、稍后再看等其它分支的逐项对照仍以矩阵待核状态为准。当前未证明全量对齐。
-- 未执行真实发码、验证码、登录注销、账号变更、消息、互动、写入或邮件。设备不可用，不能据单测及构建判定真实业务通过。
+- 私信会话、历史、发送仍用 Web，参考 grpc/im.dart:64,45,12。两端分页、同步和撤回协议不同，尚未完成 gRPC 迁移。直播目录仍走 Web，弹幕使用 v2 zlib，参考 tcp/live.dart:174 为 v3。移动推荐开关、旧会话 Web 互动、动态冷却、直播重连与 CDN 策略均不能视为已证明等价。社区标记使用摘要前缀和本地匹配以减少外发信息。
+- 真实账号待验收扫码和短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。仅执行游客浏览及本地模拟，未代用户操作。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。

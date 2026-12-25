@@ -35,7 +35,7 @@ internal fun chatRequest(me: Long, peer: Long, action: ChatAction, seq: Long, co
         ChatAction.REPORT -> {
             val reason = reportReasons.getValue(reportReason)
             require(content.isNotEmpty() && content.all { it in '0'..'9' })
-            common + mapOf("biz_code" to "4","module" to "604","accused_uid" to peer.toString(),
+            mapOf("csrf" to csrf,"biz_code" to "4","module" to "604","accused_uid" to peer.toString(),
                 "object_id" to peer.toString(),"reason_type" to reportReason.toString(),"reason_desc" to reason,
                 "comment" to JSONObject().put("group_id",0).put("msg_key",content).toString(),
                 "extra" to """{"msg_keys":[]}""")

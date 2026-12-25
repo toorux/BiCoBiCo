@@ -13,8 +13,9 @@ internal fun videoRelation(data: JSONObject): VideoRelation {
     return VideoRelation(data.flag("like"),data.optInt("coin").coerceAtLeast(0),data.flag("favorite"))
 }
 
-internal suspend fun Account.videoRelation(aid: Long) =
-    videoRelation(get("/x/web-interface/archive/relation?aid=$aid"))
+internal suspend fun Account.videoRelation(aid: Long, bvid: String) =
+    videoRelation(get("/x/web-interface/archive/relation?aid=$aid" +
+        if (bvid.isBlank()) "" else "&bvid=" + encodePart(bvid)))
 
 internal fun videoFolders(data: JSONObject) = data.optJSONArray("list").objects().mapNotNull {
     val id = it.optLong("id")

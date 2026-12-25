@@ -101,6 +101,10 @@ class AccountIntegrationTest {
         val path = req.url.encodedPath
         val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
         val body = when (path) {
+            "/x/web-interface/archive/related" -> ok("""[{"bvid":"BVrelated","title":"related","aid":1,"cid":2}]""")
+            "/x/sys-msg/query_notify_list" -> if (req.url.queryParameter("cursor") == null)
+                ok("""[{"id":9,"cursor":31,"title":"first"},{"id":8,"cursor":27,"title":"last"}]""")
+                else ok("""[{"id":7,"cursor":19,"title":"older"}]""")
             "/x/web-interface/history/cursor" -> if (req.url.queryParameter("max") == "0")
                 ok("""{"list":[{"history":{"oid":123,"business":"archive"},"view_at":456}]}""")
                 else ok("""{"list":[]}""")
@@ -177,6 +181,71 @@ class AccountIntegrationTest {
     private fun account(client: MobileClient? = config) =
         Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
     private suspend fun Account.loginDual() = assertEquals(ScanStatus.Done,poll(begin()))
+
+    @Test fun systemArrayUsesFirstCursorForReadAndLastForPagination() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val first = a.inbox(Inbox.SYSTEM)
+        assertEquals(listOf("9","8"),first.items.map { it.key })
+        assertEquals(InboxCursor(27),first.next)
+        assertEquals("7",a.inbox(Inbox.SYSTEM,first.next).items.single().key)
+        val ack = requests.single { it.url.encodedPath == "/x/sys-msg/update_cursor" }
+        assertEquals("GET",ack.method)
+        assertEquals("31",ack.url.queryParameter("cursor"))
+        assertEquals(csrf(ack.header("Cookie")!!),ack.url.queryParameter("csrf"))
+        assertEquals("27",requests.last().url.queryParameter("cursor"))
+    }
+
+    @Test fun chatOperationsSendOnlyTheFieldsForThatEndpoint() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.changeChat(42,ChatAction.READ,seq = 123)
+        val ack = requests.last()
+        assertEquals("GET",ack.method)
+        assertEquals("123",ack.url.queryParameter("ack_seqno"))
+        assertNotNull(ack.url.queryParameter("w_rid"))
+        assertNull(ack.body)
+        for (action in listOf(ChatAction.MUTE,ChatAction.UNMUTE,ChatAction.REPORT,ChatAction.PIN)) {
+            a.changeChat(42,action,content = "123",reportReason = 4)
+            val req = requests.last()
+            assertEquals("POST",req.method)
+            assertNull(req.url.query)
+            val body = okio.Buffer().also { req.body!!.writeTo(it) }.readUtf8()
+            assertEquals(action == ChatAction.PIN,"w_rid=" in body)
+            assertEquals(action != ChatAction.REPORT,"csrf_token=" in body)
+            assertTrue("csrf=" in body)
+        }
+    }
+
+    @Test fun publicAndSignedReadsKeepRequestContextSeparate() = runBlocking {
+        val a = account()
+        a.comments(91,1,false,42,1)
+        val guest = requests.last()
+        assertEquals("/x/v2/reply/reply",guest.url.encodedPath)
+        assertNull(guest.url.queryParameter("csrf"))
+        assertNull(guest.header("Cookie"))
+        assertNull(guest.url.queryParameter("ps"))
+        a.loginDual()
+        a.comments(91,2,false,42,1)
+        val signed = requests.last()
+        assertEquals("42",signed.url.queryParameter("root"))
+        assertEquals("2",signed.url.queryParameter("pn"))
+        assertEquals(csrf(signed.header("Cookie")!!),signed.url.queryParameter("csrf"))
+        a.library(Destination(Shelf.BLOCKED),null)
+        val blocked = requests.last()
+        assertEquals("50",blocked.url.queryParameter("ps"))
+        assertEquals("jsonp",blocked.url.queryParameter("jsonp"))
+        assertEquals(csrf(blocked.header("Cookie")!!),blocked.url.queryParameter("csrf"))
+        a.library(Destination(Shelf.FAVORITES,77),"3")
+        assertEquals("media_id=77&pn=3&ps=20&keyword=&order=mtime&type=0&tid=0&platform=web",requests.last().url.query)
+        a.readWithCsrf(dynamicDetailPath("123"))
+        val detail = requests.last()
+        assertEquals("123",detail.url.queryParameter("id"))
+        assertEquals("Athena",detail.url.queryParameter("gaia_source"))
+        assertEquals("333.1330",detail.url.queryParameter("web_location"))
+        assertTrue("opusBigCover" in detail.url.queryParameter("features")!!)
+        assertEquals(csrf(detail.header("Cookie")!!),detail.url.queryParameter("csrf"))
+    }
 
     @Test fun historyAndRelationsUseControllerParameters() = runBlocking {
         val a = account()
@@ -283,6 +352,83 @@ class AccountIntegrationTest {
         web.enableMobileDm(true)
         web.enableMobileFeed(true)
         assertFalse(web.mobileDm || web.mobileFeed)
+    }
+
+    @Test fun mobileInteractionsAreSignedOnceByTheAssignedOwner() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.MAIN,22)
+        a.assign(Purpose.HOME,11)
+        a.enableMobileFeed(true)
+        val main = a.web.lease!!.acquire()
+        val home = a.homeWeb.lease!!.acquire()
+        val start = requests.size
+        for (like in listOf(true,false)) {
+            a.submit(RequestStage.LIKE.path,videoLikeFields(91,like))
+            val req = requests.last()
+            assertEquals("/x/v2/view/like",req.url.encodedPath)
+            assertEquals(if (like) "0" else "1",req.fields()["like"])
+        }
+        a.submit(RequestStage.COIN.path,coinFields(91,2,2))
+        assertEquals("/x/v2/view/coin/add",requests.last().url.encodedPath)
+        assertEquals("2",requests.last().fields()["multiply"])
+        assertEquals("0",requests.last().fields()["select_like"])
+        assertEquals(3,requests.size-start)
+        requests.drop(start).forEach {
+            assertEquals("app.bilibili.com",it.url.host)
+            assertEquals("POST",it.method)
+            assertNull(it.url.query)
+            assertNull(it.header("Cookie"))
+            val fields = it.fields()
+            assertEquals("91",fields["aid"])
+            assertTrue(fields["access_key"] == main.access)
+            assertFalse(fields.containsKey("csrf"))
+            assertTrue(fields.keys.containsAll(listOf("sign","ts","appkey")))
+        }
+        a.submit("/x/web-interface/feedback/dislike",mapOf("goto" to "av","id" to "91","reason_id" to "1"))
+        val feedback = requests.last()
+        assertEquals("/x/feed/dislike",feedback.url.encodedPath)
+        assertEquals("GET",feedback.method)
+        assertTrue(feedback.url.queryParameter("access_key") == home.access)
+        assertNull(feedback.header("Cookie"))
+        assertEquals("android",feedback.url.queryParameter("mobi_app"))
+        assertNotNull(feedback.url.queryParameter("sign"))
+        decorate = { if (it.endsWith("/coin/add")) code(503) }
+        val before = requests.size
+        val failure = runCatching { a.submit(RequestStage.COIN.path,coinFields(91,1,1)) }.exceptionOrNull()
+        assertTrue(failure is ServiceError && failure.status == 503)
+        assertEquals(1,requests.size-before)
+        assertEquals("/x/v2/view/coin/add",requests.last().url.encodedPath)
+    }
+
+    @Test fun catalogAndRelatedRespectTheSelectedRecommendationAccount() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.MAIN,22)
+        a.assign(Purpose.HOME,11)
+        for (id in listOf(11L,0L)) {
+            a.assign(Purpose.HOME,id)
+            val start = requests.size
+            Bili.catalog(a,Channel.HOT)
+            Bili.catalog(a,Channel.SERIES)
+            a.cinemaPage(CinemaCategory.ALL,emptyMap(),1)
+            Bili.related(a,Clip("","","","BVexample"))
+            a.submissions(11,1,"pubdate")
+            val reads = requests.drop(start).filter { it.url.encodedPath in setOf(
+                "/x/web-interface/popular","/pgc/season/index/result",
+                "/x/web-interface/archive/related","/x/space/wbi/arc/search") }
+            assertEquals(5,reads.size)
+            reads.forEach {
+                val cookies = it.header("Cookie").orEmpty()
+                assertFalse("SESSDATA=test22" in cookies)
+                if (id == 0L) assertFalse("SESSDATA" in cookies)
+                else assertTrue("SESSDATA=test11" in cookies)
+            }
+        }
     }
 
     @Test fun feedUsesAssignedAccountAndAnonymousNeverBorrowsToken() = runBlocking {

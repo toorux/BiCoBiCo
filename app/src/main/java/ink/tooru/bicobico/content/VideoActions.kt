@@ -23,7 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 // Keep pending submissions alive when the introduction scrolls out of the lazy list.
-internal class VideoActions(private val account: Account,private val aid: Long,private val scope: CoroutineScope) {
+internal class VideoActions(private val account: Account,private val aid: Long,private val bvid: String,private val scope: CoroutineScope) {
     var relation by mutableStateOf<VideoRelation?>(null)
         private set
     var before by mutableStateOf<VideoRelation?>(null)
@@ -39,7 +39,7 @@ internal class VideoActions(private val account: Account,private val aid: Long,p
         if (busy || account.user == null || aid <= 0) return
         busy = true
         try {
-            val fresh = account.videoRelation(aid)
+            val fresh = account.videoRelation(aid,bvid)
             before = fresh
             relation = fresh
             message = ""
@@ -84,7 +84,7 @@ internal class VideoActions(private val account: Account,private val aid: Long,p
 internal fun rememberVideoActions(clip: Clip,reload: Int): VideoActions {
     val account = LocalAccount.current
     val scope = rememberCoroutineScope()
-    val state = remember(account.revision,clip.aid) { VideoActions(account,clip.aid,scope) }
+    val state = remember(account.revision,clip.aid,clip.bvid) { VideoActions(account,clip.aid,clip.bvid,scope) }
     LaunchedEffect(state,reload) { if (!clip.live) state.refresh() }
     return state
 }

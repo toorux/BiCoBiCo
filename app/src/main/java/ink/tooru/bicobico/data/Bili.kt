@@ -51,17 +51,17 @@ object Bili {
         seriesCalendar(get("/pgc/web/timeline?types=1,4&before=3&after=3").optJSONArray("result"))
     }
 
-    suspend fun catalog(channel: Channel, page: Int = 1, category: SeriesSort = SeriesSort.HOT): List<Clip> = withContext(Dispatchers.IO) {
+    internal suspend fun catalog(account: Account, channel: Channel, page: Int = 1, category: SeriesSort = SeriesSort.HOT): List<Clip> = withContext(Dispatchers.IO) {
         when (channel) {
             Channel.HOME -> error("Use Account.recommendations after restoring the session")
-            Channel.HOT -> get("/x/web-interface/popular?ps=20&pn=$page")
-                .getJSONObject("data").optJSONArray("list").objects().mapNotNull(::video)
+            Channel.HOT -> account.recommendationData("/x/web-interface/popular?ps=20&pn=$page")
+                .optJSONArray("list").objects().mapNotNull(::video)
             Channel.LIVE -> liveRooms()
             Channel.SERIES -> {
                 val filter = if (category == SeriesSort.FREE) "&season_status=1" else ""
                 val path = "/pgc/season/index/result?season_type=${category.type}&type=1&order=${category.order}" +
                     "&sort=0&page=$page&pagesize=20$filter"
-                seasonCards(get(path).getJSONObject("data").optJSONArray("list"))
+                seasonCards(account.recommendationData(path).optJSONArray("list"))
             }
             else -> emptyList()
         }.distinctBy { it.key }
@@ -102,7 +102,7 @@ object Bili {
         }
     }
 
-    suspend fun related(clip: Clip) = withContext(Dispatchers.IO) {
+    internal suspend fun related(account: Account, clip: Clip) = withContext(Dispatchers.IO) {
         when {
             clip.live -> liveRooms().filter { it.room != clip.room }
             clip.season > 0 -> {
@@ -111,7 +111,7 @@ object Bili {
                 seasonCards(cards?.optJSONArray("season")).filterNot { it.season == clip.season }
             }
             else -> {
-                val cards = get("/x/web-interface/archive/related?bvid=${clip.bvid}").optJSONArray("data")
+                val cards = account.recommendationData("/x/web-interface/archive/related?bvid=${clip.bvid}").optJSONArray("items")
                 cards.objects().mapNotNull(::video).ifEmpty {
                     get("/x/web-interface/view/detail?bvid=${clip.bvid}").optJSONObject("data")
                         ?.optJSONArray("Related").objects().mapNotNull(::video)

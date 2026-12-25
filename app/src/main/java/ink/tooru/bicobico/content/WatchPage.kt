@@ -177,23 +177,23 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     var relatedRequest by remember { mutableIntStateOf(0) }
     val requestRelated = feed == null || panels.left == "相关视频"
-    LaunchedEffect(detail?.clip?.key,relatedRequest,reload,requestRelated) {
+    LaunchedEffect(detail?.clip?.key,relatedRequest,reload,requestRelated,account.recommendationId) {
         if (detail == null || !requestRelated) return@LaunchedEffect
         recError = false
         recLoading = true
         recommendations = try {
             if (clip.live) account.liveDirectory()[LIVE_HOME].orEmpty().filterNot { it.room == clip.room }
                 .sortedByDescending { it.tag == clip.tag }
-            else Bili.related(clip)
+            else Bili.related(account,clip)
         }
         catch (e: Exception) { e.readable(); recError = true; emptyList() }
         if (recommendations.isEmpty()) {
             recError = true
             try {
-                recommendations = if (clip.live) Bili.related(clip)
+                recommendations = if (clip.live) Bili.related(account,clip)
                 else if (clip.cinema) account.cinemaPage(CinemaCategory.ALL,emptyMap(),1).filterNot { it.season == clip.season }
-                else if (clip.season > 0) Bili.catalog(Channel.SERIES).filterNot { it.season == clip.season }
-                else Bili.catalog(Channel.HOT).filterNot { it.bvid == clip.bvid }
+                else if (clip.season > 0) Bili.catalog(account,Channel.SERIES).filterNot { it.season == clip.season }
+                else Bili.catalog(account,Channel.HOT).filterNot { it.bvid == clip.bvid }
             } catch (failure: Exception) { failure.readable() }
         }
         recLoading = false

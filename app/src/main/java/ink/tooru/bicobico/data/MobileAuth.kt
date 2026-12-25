@@ -462,6 +462,28 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         else -> "other"
     }
 
+    suspend fun interaction(path: String, fields: Map<String,String>, token: MobileToken,
+                            check: () -> Unit): JSONObject {
+        require(token.audience == config.audience && token.expiresAt > now())
+        val (url,params) = when (path) {
+            RequestStage.LIKE.path -> "https://app.bilibili.com/x/v2/view/like" to
+                mapOf("aid" to fields.getValue("aid"),"like" to when (fields.getValue("like")) {
+                    "1" -> "0"
+                    "2" -> "1"
+                    else -> error("invalid like action")
+                })
+            RequestStage.COIN.path -> "https://app.bilibili.com/x/v2/view/coin/add" to
+                listOf("aid","multiply","select_like").associateWith(fields::getValue)
+            "/x/web-interface/feedback/dislike" -> "https://app.bilibili.com/x/feed/dislike" to
+                (listOf("goto","id","reason_id").associateWith(fields::getValue) +
+                    mapOf("build" to "1","mobi_app" to "android"))
+            else -> error("unknown interaction")
+        }
+        val transport = if (path == "/x/web-interface/feedback/dislike") Transport.FEED_GET else Transport.FORM_POST
+        val root = exchange(url,params + ("access_key" to token.access),transport,check)
+        return root.optJSONObject("data") ?: JSONObject()
+    }
+
     suspend fun feed(index: Int, token: MobileToken, device: DeviceInfo, more: Boolean,
                      check: () -> Unit = {}): List<Clip> {
         require(token.audience == config.audience && token.expiresAt > now())

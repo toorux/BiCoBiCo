@@ -83,7 +83,7 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     }
     val icons by produceState(emptyMap<String,String>(),account.revision) {
         try {
-            val packages = account.get("/x/emote/user/panel/web?business=reply").optJSONArray("packages")
+            val packages = account.get("/x/emote/user/panel/web?business=reply&web_location=333.1245").optJSONArray("packages")
             value = packages.objects().flatMap { messageEmotes(it).entries }.associate { it.toPair() }
         } catch (e: Exception) { e.readable() }
     }

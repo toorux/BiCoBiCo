@@ -314,7 +314,7 @@ internal class Account(
             val resume = "/season/user/status?" in url
             cooldowns.check(request.url)
             val client = if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http
-            calls.execute(client,request,session,retry = LIVE_INDEX !in url,fields = fields) {
+            calls.execute(client,request,session,fields = fields) {
                 session.checkSession()
                 if (auth != null && auth != session.auth) throw CancellationException()
                 cooldowns.check(request.url)
@@ -339,8 +339,6 @@ internal class Account(
                 if (!response.isSuccessful) {
                     trace(null,null)
                     cooldowns.record(request.url,response.code,after,feed)
-                    if (request.url.encodedPath == LIVE_INDEX && response.code in setOf(502,503,504) && after == null)
-                        throw IOException()
                     if (request.method == "POST" && response.code >= 500)
                         throw ServiceError("操作结果未知，请先确认状态再重试",response.code)
                     throw ServiceError("请求失败 · HTTP ${response.code}",response.code)
@@ -612,7 +610,7 @@ internal class Account(
         fallbackOwner.checkSession()
         if (fallbackOwner.identity != null && fallbackOwner.auth == null) throw SignedOut()
         return recommendationCards(
-            fallbackOwner.read(RequestStage.HOME,recommendationFields(index,more)),more
+            fallbackOwner.read(RequestStage.HOME,recommendationFields(index)),more
         )
     }
 
@@ -744,12 +742,32 @@ internal class Account(
         } finally { smsLock.unlock() }
     }
 
+    internal suspend fun recommendationData(path: String, owner: WebRequests = homeWeb): JSONObject {
+        owner.checkSession()
+        if (owner !== homeWeb) throw CancellationException()
+        val data = fetch(API + path,owner.auth,owner = owner).first
+        if (owner !== homeWeb) throw CancellationException()
+        return data
+    }
+
     internal suspend fun liveRead(path: String, query: String): JSONObject {
         require(path in setOf(LIVE_INDEX,LIVE_FOLLOW))
         val owner = if (path == LIVE_INDEX) homeWeb else web
         val data = fetch("$LIVE_API$path?$query",owner.auth,owner = owner).first
         owner.checkSession()
         return data
+    }
+
+    // Bind the token, cookie and session revision to the same owner before any suspension.
+    internal suspend fun readWithCsrf(path: String, requireLogin: Boolean = false): JSONObject {
+        val owner = web
+        val auth = owner.auth
+        if (requireLogin && auth == null) throw SignedOut()
+        val token = auth?.let(::csrf).orEmpty()
+        val url = (API + path).toHttpUrl().newBuilder().apply {
+            if (token.isNotEmpty()) addQueryParameter("csrf",token)
+        }.build()
+        return fetch(url.toString(),auth,owner = owner).first
     }
 
     suspend fun read(path: String): JSONObject {
@@ -803,20 +821,26 @@ internal class Account(
         if (csrf.isBlank()) throw ServiceError("请重新登录后操作私信")
         val request = chatRequest(me.id,peer,action,seq,content,csrf,chatDevice,now()/1000,reportReason)
         val owner = web
-        val signed = owner.signedQuery(request.query ?: request.body)
+        val signed = when (action) {
+            ChatAction.MUTE, ChatAction.UNMUTE, ChatAction.REPORT -> null
+            else -> owner.signedQuery(request.query ?: request.body)
+        }
         if (web !== owner || auth != cookie || me.id != user?.id) throw CancellationException()
-        // Keep CSRF and message content out of URLs. Session operations use a signed form.
-        val suffix = if (request.query == null) "" else "?$signed"
-        val body = if (request.query != null) request.body else request.body + signed.split('&').filter {
-            it.startsWith("wts=") || it.startsWith("w_rid=")
-        }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        val ack = action == ChatAction.READ
+        val suffix = if (ack || request.query != null) "?$signed" else ""
+        val body = when {
+            ack -> null
+            signed == null || request.query != null -> request.body
+            else -> request.body + signed.split('&').filter {
+                it.startsWith("wts=") || it.startsWith("w_rid=")
+            }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        }
         val data = fetch("$CHAT/${request.path}$suffix",auth,body,owner).first
         if (owner !== web || me.id != user?.id) throw CancellationException()
         return data
     }
 
-    suspend fun messageData(url: String): JSONObject {
-        val owner = web
+    suspend fun messageData(url: String, owner: WebRequests = web): JSONObject {
         val auth = owner.auth ?: throw SignedOut()
         val data = fetch(url,auth,owner = owner).first
         owner.checkSession()
@@ -830,6 +854,27 @@ internal class Account(
         }
         val auth = owner.auth ?: throw ServiceError("请先登录对应用途的账号")
         val stage = if (path == LIVE_MESSAGE) RequestStage.SEND else RequestStage.entries.find { it.write && it.path == path }
+        val lease = owner.lease
+        val feedback = path == "/x/web-interface/feedback/dislike" && mobileFeed
+        if (mobile != null && lease != null && (stage == RequestStage.LIKE || stage == RequestStage.COIN || feedback)) {
+            val token = lease.acquire()
+            fun checkOwner() {
+                owner.checkSession()
+                if (owner.lease !== lease || owner.identity?.id != token.mid || owner !== session(requestPurpose(path)))
+                    throw CancellationException()
+            }
+            checkOwner()
+            // A dispatched interaction must never be retried through a second transport.
+            return try {
+                mobile.interaction(path,fields,token,::checkOwner).also { checkOwner() }
+            } catch (e: SignedOut) {
+                lease.reject(token)
+                throw e
+            } catch (e: ServiceError) {
+                if (e.status == 401) lease.reject(token)
+                throw e
+            }
+        }
         if (stage != null) return owner.submit(stage,fields)
         val csrf = csrf(auth)
         if (csrf.isBlank()) throw ServiceError("旧登录缺少操作凭据，请在「我的」重新登录")
@@ -1017,7 +1062,7 @@ internal class Account(
         if (owner !== web || user?.id != current.id) return
         user = current.copy(following = stats.optLong("following"), fans = stats.optLong("follower"),
             posts = stats.optLong("dynamic_count"))
-        val card = get("/x/web-interface/card?mid=${current.id}").optJSONObject("card")
+        val card = get("/x/web-interface/card?mid=${current.id}&photo=false").optJSONObject("card")
         if (owner === web && user?.id == current.id) user = user?.copy(signature = card?.str("sign").orEmpty())
     }
 }

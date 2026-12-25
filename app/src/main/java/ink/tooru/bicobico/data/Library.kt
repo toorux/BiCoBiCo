@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.data
 
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 internal enum class Shelf(val label: String) {
     SPACE("我的动态"), MESSAGES("我的消息"), SETTINGS("设置"), PROFILE("个人主页"), BLOCKED("黑名单"), HISTORY("观看历史"), FAVORITES("我的收藏"), LATER("稍后再看"),
@@ -105,9 +106,23 @@ internal enum class PostFilter(val label: String) {
     }
 }
 
+internal fun dynamicDetailPath(id: String): String {
+    val url = "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail".toHttpUrl().newBuilder()
+        .addQueryParameter("timezone_offset","-480")
+        .addQueryParameter("id",id)
+        .addQueryParameter("features","itemOpusStyle,opusBigCover,onlyfansVote,endFooterHidden,decorationCard," +
+            "onlyfansAssetsV2,ugcDelete,onlyfansQaCard,editable,opusPrivateVisible,avatarAutoTheme,sunflowerStyle," +
+            "cardsEnhance,eva3CardOpus,eva3CardVideo,eva3CardComment,eva3CardVote,eva3CardUser")
+        .addQueryParameter("gaia_source","Athena")
+        .addQueryParameter("web_location","333.1330")
+        .addQueryParameter("x-bili-device-req-json","""{"platform":"web","device":"pc","spmid":"333.1330"}""")
+        .build()
+    return url.encodedPath + "?" + url.encodedQuery
+}
+
 internal suspend fun Account.postDetail(post: Post): Post {
     if (post.submission) return post
-    val item = read("/x/polymer/web-dynamic/v1/detail?id=${post.id}&features=itemOpusStyle").getJSONObject("item")
+    val item = readWithCsrf(dynamicDetailPath(post.id)).getJSONObject("item")
     val full = parsePost(item)?.takeIf { it.id == post.id } ?: return post
     return full.copy(
         text = if (full.text.length >= post.text.length) full.text else post.text,
@@ -177,7 +192,7 @@ internal suspend fun Account.library(target: Destination, cursor: String?, later
                     destination = Destination(Shelf.FAVORITES, folder.getLong("id"), title))
             })
         } else {
-            val data = get("/x/v3/fav/resource/list?media_id=${target.id}&pn=$page&ps=20")
+            val data = get("/x/v3/fav/resource/list?media_id=${target.id}&pn=$page&ps=20&keyword=&order=mtime&type=0&tid=0&platform=web")
             val videos = data.optJSONArray("medias").objects()
             Page(videos.mapNotNull(::archive), if (data.optBoolean("has_more")) (page + 1).toString() else null)
         }
@@ -198,14 +213,16 @@ internal suspend fun Account.library(target: Destination, cursor: String?, later
             val path = when (target.shelf) {
                 Shelf.FANS -> "/x/relation/fans?vmid=${me.id}&pn=$page&ps=20&order=desc&order_type=attention"
                 Shelf.FOLLOWING -> "/x/relation/followings?vmid=${me.id}&pn=$page&ps=20&order=desc&order_type="
-                else -> "/x/relation/blacks?pn=$page&ps=20&re_version=0"
+                else -> "/x/relation/blacks?pn=$page&ps=50&re_version=0&jsonp=jsonp"
             }
-            val people = get(path).optJSONArray("list").objects()
+            val blocked = target.shelf == Shelf.BLOCKED
+            val data = if (blocked) readWithCsrf(path,requireLogin = true) else get(path)
+            val people = data.optJSONArray("list").objects()
             Page(people.map { person ->
                 val name = person.str("uname")
                 Entry(name, person.str("sign").ifBlank { "暂无签名" },
                     person.str("face").secureUrl(), destination = Destination(Shelf.SPACE, person.getLong("mid"), name))
-            }, next(people.size))
+            }, (page+1).toString().takeIf { people.size >= (if (blocked) 50 else 20) })
         }
         Shelf.SPACE -> spaceFeed(target.id.takeIf { it > 0 } ?: me.id,cursor,target)
         Shelf.FEED -> followingPosts(target.id,cursor.orEmpty())

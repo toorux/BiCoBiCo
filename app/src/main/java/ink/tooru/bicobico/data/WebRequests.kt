@@ -421,7 +421,7 @@ internal class WebRequests(
         if (stage == RequestStage.COMMENTS && auth != null) throw CancellationException()
         val client = if (stage == RequestStage.COMMENTS) "" else clientCookies()
         val unsigned = stage.write && stage != RequestStage.SEND || stage in setOf(RequestStage.HTML5,RequestStage.PUBLIC_SEARCH,RequestStage.ROOM,
-            RequestStage.TAGS,RequestStage.PREVIEW,RequestStage.COMMENTS,RequestStage.PGC,RequestStage.PGC_HTML)
+            RequestStage.TAGS,RequestStage.PREVIEW,RequestStage.COMMENTS,RequestStage.PGC_HTML)
         if (!unsigned) ensureImages()
         val used = images
         val query = if (unsigned) fields.entries.joinToString("&") {
@@ -464,4 +464,7 @@ internal class WebRequests(
 
 internal suspend fun WebRequests.videoFormats(clip: Clip, quality: Int): JSONObject =
     read(RequestStage.PLAY,mapOf("bvid" to clip.bvid,"cid" to clip.cid.toString(),"qn" to quality.toString(),
-        "fnval" to "4048","fourk" to "1","fnver" to "0","web_location" to "1315873"))
+        "fnval" to "4048","fourk" to "1","fnver" to "0") + playContext)
+
+internal val playContext = mapOf("web_location" to "1315873","voice_balance" to "0",
+    "gaia_source" to "pre-load","isGaiaAvoided" to "true")

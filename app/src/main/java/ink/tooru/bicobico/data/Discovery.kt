@@ -209,7 +209,7 @@ internal suspend fun Account.livePlayback(room: Long, quality: Int): Stream {
         checkRoom(data)
         val audit = LiveAudit()
         val result = liveStream(data,livePreference,audit,::liveDecoder)
-        android.util.Log.i("BiCoBiCo","Live compatible=$compatible $audit")
+        android.util.Log.i("BiCoBiCo","Live compatible=$compatible requested=$quality actual=${result?.quality} $audit")
         if (result != null) return result
         RequestStage.LIVE.record(200,invalid = true)
         if (audit.protected > 0) throw ServiceError("直播内容受保护")
@@ -246,7 +246,7 @@ internal suspend fun Account.cinemaPage(category: CinemaCategory, filters: Map<S
         val params = (mapOf("order" to "2") + filters).entries.joinToString("&") {
             it.key + "=" + URLEncoder.encode(it.value,"UTF-8")
         }
-        read("/pgc/season/index/result?index_type=${category.index}&type=0&sort=0&page=$page&pagesize=24&$params")
+        recommendationData("/pgc/season/index/result?index_type=${category.index}&type=0&sort=0&page=$page&pagesize=24&$params")
     }
     return seasonCards(data.optJSONArray("list")).map { it.copy(cinema = true) }
 }

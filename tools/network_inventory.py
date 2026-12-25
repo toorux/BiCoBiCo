@@ -23,13 +23,14 @@ for f in sorted(Path("app/src/main").rglob("*.kt")):
     for i,line in enumerate(f.read_text(encoding="utf8").splitlines(),1):
         if line.strip().startswith("//"): continue
         loc = f"{f.relative_to('app/src/main/java/ink/tooru/bicobico').as_posix()}:{i}"
-        if re.search(r"newCall\(|newWebSocket\(|\.execute\(|ImageLoader\.Builder|HttpDataSource\.Factory\(|\.loadDataWithBaseURL|\.loadUrl\(|\.openConnection\(|AsyncImage\(|rememberAsyncImagePainter\(",line):
+        if re.search(r"newCall\(|\.enqueue\(|newWebSocket\(|\.execute\(|ImageLoader\.Builder|HttpDataSource\.Factory\(|\.loadDataWithBaseURL|\.loadUrl\(|\.openConnection\(|AsyncImage\(|rememberAsyncImagePainter\(",line):
             edges.append(loc)
         paths = re.findall(r'(?:"|\$API|\$LIVE|https?://[\w.$-]+)(/?(?:x|xlive|room|msg|pgc|ogv|login|session_svr|link_setting|web_im|account|svr_sync|bilibili\.community[\w.]+)/[\w./-]+)',line)
         for base,name in [("qr","/x/passport-tv-login/qrcode/"),("passport","/x/passport-login/")]:
             paths.extend(name+x for x in re.findall(base+r'\+"([\w/]+)"',line))
         if '"reply?sort=' in line: paths.extend(["/x/v2/reply","/x/v2/reply/reply"])
         if 'append("/x/msgfeed/")' in line: paths.extend("/x/msgfeed/"+x for x in ("reply","at","like"))
+        if '/pgc/web/follow/$verb' in line: paths.extend("/pgc/web/follow/"+verb for verb in ("add","del"))
         if 'wss://' in line: paths.append("wss://{host}/sub")
         if '/skipSegments' in line: paths.append("{server}/skipSegments")
         for external in ("https://static.geetest.com/static/tools/gt.js","https://dns.alidns.com/resolve"):
@@ -40,12 +41,13 @@ for f in sorted(Path("app/src/main").rglob("*.kt")):
             if loc not in routes[key]: routes[key].append(loc)
 # Hosts for relative paths are selected by WebRequests, Session and MobileAuth.
 def host(path):
-    if "://" in path or "{" in path: return ""
+    if "://" in path: return path.split("://",1)[1].split("/",1)[0]
+    if path.startswith("{server}"): return "{server}"
     if path.startswith(("/x/passport-","/login/","/x/safecenter/")): return "passport.bilibili.com"
     if path.startswith(("/xlive/","/room/","/msg/")): return "api.live.bilibili.com"
     if path.startswith(("/account/","/session_svr/","/link_setting/","/svr_sync/","/web_im/","/x/bplus/")): return "api.vc.bilibili.com"
     if path.startswith("/x/sys-msg/"): return "message.bilibili.com"
-    if path.startswith(("/bilibili.","/x/v2/feed/")): return "app.bilibili.com"
+    if path.startswith(("/bilibili.","/x/v2/feed/","/x/v2/view/","/x/feed/")): return "app.bilibili.com"
     return "api.bilibili.com"
 
 # Include controller call sites as candidates, without treating a string match as verification.
@@ -90,6 +92,21 @@ other = {
     "/x/web-interface/view/detail":"http/video.dart:379",
 }
 changes = {
+    "/x/web-interface/popular":"推荐用途", "/x/web-interface/archive/related":"推荐用途",
+    "/pgc/season/index/result":"推荐用途", "/x/space/wbi/arc/search":"推荐用途与签名",
+    "/x/web-interface/card":"个人资料参数，空间保留横幅",
+    "/x/v2/view/like":"移动点赞与取消", "/x/v2/view/coin/add":"移动投币",
+    "/x/feed/dislike":"移动推荐反馈",
+    "/x/web-interface/archive/like":"旧会话 Web 点赞", "/x/web-interface/coin/add":"旧会话 Web 投币",
+    "/x/web-interface/feedback/dislike":"Web 推荐反馈",
+    "/session_svr/v1/session_svr/update_ack":"已读签名 GET",
+    "/link_setting/v1/link_setting/set_msg_dnd":"免打扰表单", "/x/bplus/im/report/add":"举报表单",
+    "/x/v2/reply/add":"评论字段", "/x/v2/reply/reply":"楼中楼上下文",
+    "/x/web-interface/wbi/index/top/feed/rcmd":"V8 刷新类型", "/x/emote/user/panel/web":"表情上下文",
+    "/x/polymer/web-dynamic/v1/detail":"动态详情", "/x/relation/blacks":"黑名单参数",
+    "/x/v3/fav/resource/list":"收藏排序", "/x/web-interface/archive/relation":"互动状态查询",
+    "/x/player/wbi/playurl":"取流上下文", "/ogv/player/playview":"取流上下文",
+    "/pgc/player/web/v2/playurl":"旧接口签名", "/xlive/web-interface/v1/index/getList":"保留 HTTP 状态",
     "/x/msgfeed/":"未读或分页", "/x/sys-msg/":"系统通知分页", "/session_svr/v1/session_svr/single_unread":"授权与计数",
     "/x/relation/modify":"关注上下文", "/x/relation/fans":"粉丝路径与排序", "/x/relation/followings":"关注排序",
     "/x/web-interface/history/cursor":"历史游标", "/x/v3/fav/resource/batch-deal":"收藏表单",
@@ -97,14 +114,70 @@ changes = {
     "/msg/send":"直播弹幕表单", "/xlive/web-room/v2/index/getRoomPlayInfo":"清晰度与线路",
     "/x/v2/feed/index":"传输重试", "/x/passport-login/web/key":"传输重试",
 }
-post = set("""/x/dynamic/feed/draw/upload_bfs /x/web-interface/archive/like /x/web-interface/coin/add
+post = set("""/pgc/web/follow/add /pgc/web/follow/del /x/v2/view/like /x/v2/view/coin/add /x/dynamic/feed/draw/upload_bfs /x/web-interface/archive/like /x/web-interface/coin/add
 /x/v3/fav/resource/batch-deal /x/relation/modify /x/click-interface/web/heartbeat /x/v2/dm/post
 /x/v2/history/toview/add /x/v2/history/toview/v2/dels /x/v2/reply/add /x/v2/reply/action
 /x/web-interface/feedback/dislike /msg/send /login/exit/v2 /x/passport-login/login/sms
 /x/passport-login/oauth2/refresh_token /x/passport-login/sms/send /x/passport-tv-login/qrcode/auth_code
 /x/passport-tv-login/qrcode/poll /x/safecenter/captcha/pre /session_svr/v1/session_svr/remove_session
-/session_svr/v1/session_svr/set_top /session_svr/v1/session_svr/update_ack /link_setting/v1/link_setting/set_msg_dnd
+/session_svr/v1/session_svr/set_top /link_setting/v1/link_setting/set_msg_dnd
 /web_im/v1/web_im/send_msg /x/bplus/im/report/add""".split())
+# Findings are concrete comparisons, not a blanket pass for an endpoint.
+findings = {
+    "/pgc/web/follow/add":"主账号 season_id、csrf 表单，成功更新本地追番状态，未实发",
+    "/pgc/web/follow/del":"主账号 season_id、csrf 表单，成功取消本地追番状态，未实发",
+    "/account/v1/user/cards":"私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话",
+    "/bilibili.community.service.dm.v1.DM/DmSegMobile":"oid、type、segmentIndex 同源，身份开关归视频用途，解析与分段见 MobileDanmakuTest",
+    "/login/exit/v2":"biliCSRF 表单绑定指定账号，区别于仅移除本地授权",
+    "/pgc/player/web/playurl/html5":"兼容媒体路径，参考为 PGC 播放接口，未证明等价",
+    "/pgc/season/index/condition":"影视 index_type 与 type 传入筛选项解析，模拟器返回筛选菜单",
+    "/pgc/view/web/season":"按 season_id 或 ep_id 读取 result 及剧集，授权归属有差异",
+    "/pgc/view/web/season/user/status":"season_id 读取 result.progress，使用历史账号，区别于取流账号",
+    "/pgc/web/timeline":"本项目组合番剧及国创七天，参考 types 可选，模拟器有七日栏",
+    "/room/v1/Room/get_info":"使用 Room.get_info，参考 H5Info，游客直播详情已显示",
+    "/session_svr/v1/session_svr/get_sessions":"本项目 Web end_ts 分页，参考 grpc/im.dart sessionMain，未等价",
+    "/session_svr/v1/session_svr/remove_session":"talker_id、session_type 和双 CSRF 签名表单，未实发",
+    "/session_svr/v1/session_svr/set_top":"op_type 区分置顶与取消，签名表单，未实发",
+    "/svr_sync/v1/svr_sync/fetch_session_msgs":"Web 会话历史与参考 gRPC 同步协议不同，保留序号翻页",
+    "/web_im/v1/web_im/send_msg":"文字、图片及撤回走签名 Web 表单，参考 grpc/im.dart，未实发",
+    "/x/click-interface/web/heartbeat":"历史用途，按 cid、played_time 及影视字段写入，合并进度，未实发",
+    "/x/dynamic/feed/draw/upload_bfs":"multipart 的 file_up、biz、csrf，上传回包先核对账号版本",
+    "/x/frontend/finger/spi":"无登录凭据取 b_3、b_4，本地补 b_nut。登录游客独立轮换",
+    "/x/passport-login/login/sms":"签名表单，登录后验证同 UID 双授权，禁止仅 Web，待真人",
+    "/x/passport-login/sms/send":"发码与挑战处理见 ACCOUNT_AUTH.md，验证后沿用游客，待真人",
+    "/x/passport-tv-login/qrcode/auth_code":"签名查询与空 POST，local_id 可由已有配置指定，待真人",
+    "/x/passport-tv-login/qrcode/poll":"识别等待、已扫、过期与成功，保存前核对双授权，待真人",
+    "/x/player/playurl":"HTML5 兼容及诊断，参考主路径为 WBI，不能等同主路径",
+    "/x/player/videoshot":"bvid、cid、index=1，视频用途，预览仅取所需雪碧图",
+    "/x/player/wbi/v2":"签名参数覆盖 aid、bvid、cid、season_id、ep_id，历史用途，解析字幕与进度",
+    "/x/polymer/web-dynamic/v1/feed/all":"按 host_mid 或 type 及 offset 请求，空页续读与本地缓存另有策略",
+    "/x/polymer/web-dynamic/v1/feed/space":"空间 WBI、来源页与设备上下文，空页回退和本地冷却不同",
+    "/x/safecenter/captcha/pre":"空表单取挑战，WebView 由本人完成，未代验",
+    "/x/space/bangumi/follow/list":"type 分番剧影视，参考按 pn，本地另带 ps=20 或 24，短页终止待实测",
+    "/x/space/top/arc":"携带 vmid 展示指定用户置顶，参考调用未传 vmid，响应形态需核验",
+    "/x/v2/dm/post":"普通弹幕表单按分 P 发送，微秒时间戳，未实发",
+    "/x/v2/dm/web/seg.so":"本地 Web 分段备用，参考活动实现是 gRPC。模拟器弹幕列表可越过进度",
+    "/x/v2/history/toview/add":"aid 与 csrf 的表单，单次写入，未实发",
+    "/x/v2/history/toview/v2/dels":"resources 与 csrf 的表单，单次写入，未实发",
+    "/x/v2/history/toview/web":"WBI 含 viewed、asc、need_split、web_location，页大小 20",
+    "/x/v2/reply":"登录主评论按 sort、pn、ps 请求，本项目主账号负责互动",
+    "/x/v2/reply/action":"type、oid、rpid、action、csrf 表单，未实发",
+    "/x/v2/reply/main":"游客无 Cookie，mode 与 pagination_str 对应参考动态拼接路径，模拟器显示评论",
+    "/x/v3/fav/folder/created/list-all":"up_mid 取全部文件夹，视频场景增加 rid 和 type，解析 fav_state",
+    "/x/web-interface/nav":"检查登录与 WBI 图片，游客 -101 不据此退出已登录的其它账号",
+    "/x/web-interface/nav/stat":"登录后补充统计，迟到结果检查会话，待真人",
+    "/x/web-interface/search/type":"本地未签名兼容分支，参考默认签名搜索，未证明等价",
+    "/x/web-interface/suggest":"WBI 的 term、highlight、spmid、web_location，取 result.tag",
+    "/x/web-interface/view/detail":"本地相关推荐为空时补查，参考主详情走 WBI，待核",
+    "/x/web-interface/view/detail/tag":"bvid 和可选 cid，解析数组，播放器显示标签",
+    "/x/web-interface/wbi/view":"按 bvid 或 aid 取详情及分 P，本项目主账号与参考 heartbeat 分配不同",
+    "/xlive/web-interface/v1/webMain/getList":"本地备用公开列表，参考移动推荐以 feed 返回，未等价",
+    "/xlive/web-room/v1/dM/gethistory":"roomid 和直播来源页，历史仅作补充，当前走公开客户端",
+    "/xlive/web-room/v1/index/getDanmuInfo":"WBI id、web_location，凭据与房间按主账号绑定",
+    "https://static.geetest.com/static/tools/gt.js":"Android 验证页加载 gt.js，参考加载 fullpage 和 gettype，待人工验证",
+    "wss://{host}/sub":"协议 v2 zlib，参考 tcp/live.dart:174 为 v3，均 30 秒心跳，重连策略有差异",
+    "{server}/skipSegments":"使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护",
+}
 out = ["# 网络接口覆盖矩阵", "", "本项目位置相对 app/src/main/java/ink/tooru/bicobico，参考位置相对 PiliPlus lib。按路径聚合，包含探测和兼容分支。调用点为静态候选，页面只列首个命中。局部修复范围见 NETWORK_REVIEW.md。", "",
        "方法 | 主机 | 路径 | 本项目 | http/api.dart | 参考调用或同功能候选 | 页面候选 | 审查状态","---|---|---|---|---|---|---|---"]
 for path,sites in sorted(routes.items()):
@@ -117,6 +190,7 @@ for path,sites in sorted(routes.items()):
         calls.append(other[path])
     for prefix,change in changes.items():
         if path.startswith(prefix): status = "局部修复 · "+change
+    if path in findings: status = findings[path]
     method = "POST" if path in post else "GET"
     if path.startswith("/bilibili."): method = "gRPC"
     if path.startswith("wss:"): method = "WS"

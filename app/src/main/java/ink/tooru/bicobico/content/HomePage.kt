@@ -398,13 +398,13 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                         e.readable()
                         if (feed.group != LIVE_HOME || e !is java.io.IOException || !e.transient()) throw e
                         kotlinx.coroutines.delay(350)
-                        mapOf(LIVE_HOME to Bili.catalog(Channel.LIVE))
+                        mapOf(LIVE_HOME to Bili.catalog(account,Channel.LIVE))
                     }
                     feed.groups = groups
                     if (feed.group !in groups) feed.group = LIVE_HOME
                     groups[feed.group].orEmpty()
                 }
-                else -> Bili.catalog(channel,feed.page,feed.sort)
+                else -> Bili.catalog(account,channel,feed.page,feed.sort)
             }
             val cards = mergePage(channel,feed.page,feed.cards,items,feed.pageIndex)
             feed.finished = items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||

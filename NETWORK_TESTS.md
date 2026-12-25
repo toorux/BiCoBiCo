@@ -1,10 +1,15 @@
 # JVM 全量回归
 
-来自本次 dev.ps1 生成的 testDebugUnitTest XML。共 53 类、504 项。套件统计不表示对应功能已通过设备验收。
+来自本次 dev.ps1 生成的 testDebugUnitTest XML。共 53 类、509 项。套件统计不表示对应功能已通过设备验收。
 
 测试类 | 用例 | 失败 | 错误 | 跳过
 ---|---:|---:|---:|---:
 ink.tooru.bicobico.AudioModeTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.ExampleUnitTest | 1 | 0 | 0 | 0
+ink.tooru.bicobico.HomeRecommendationsTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.InputInteractionTest | 16 | 0 | 0 | 0
+ink.tooru.bicobico.PlayerSizeTest | 19 | 0 | 0 | 0
+ink.tooru.bicobico.VideoFormatTest | 4 | 0 | 0 | 0
 ink.tooru.bicobico.content.BodySelectionTest | 5 | 0 | 0 | 0
 ink.tooru.bicobico.content.CoverPreviewTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.content.EmoteAndCardTest | 5 | 0 | 0 | 0
@@ -13,7 +18,7 @@ ink.tooru.bicobico.content.PhotoViewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.TimelineReviewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.VideoTimeTest | 12 | 0 | 0 | 0
 ink.tooru.bicobico.content.WebLinksTest | 9 | 0 | 0 | 0
-ink.tooru.bicobico.data.AccountIntegrationTest | 75 | 0 | 0 | 0
+ink.tooru.bicobico.data.AccountIntegrationTest | 80 | 0 | 0 | 0
 ink.tooru.bicobico.data.AccountTest | 8 | 0 | 0 | 0
 ink.tooru.bicobico.data.CatalogTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.data.CommunitySourcesTest | 5 | 0 | 0 | 0
@@ -41,9 +46,6 @@ ink.tooru.bicobico.data.VideoTimelineTest | 19 | 0 | 0 | 0
 ink.tooru.bicobico.data.ViewingHistoryTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.data.WatchQueueTest | 4 | 0 | 0 | 0
 ink.tooru.bicobico.data.WebRequestsTest | 27 | 0 | 0 | 0
-ink.tooru.bicobico.ExampleUnitTest | 1 | 0 | 0 | 0
-ink.tooru.bicobico.HomeRecommendationsTest | 3 | 0 | 0 | 0
-ink.tooru.bicobico.InputInteractionTest | 16 | 0 | 0 | 0
 ink.tooru.bicobico.platform.NetworkProbeTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.player.CdnPlaybackTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.player.DepthBudgetTest | 7 | 0 | 0 | 0
@@ -55,5 +57,3 @@ ink.tooru.bicobico.player.StereoPlaneTest | 3 | 0 | 0 | 0
 ink.tooru.bicobico.player.StereoTuningTest | 3 | 0 | 0 | 0
 ink.tooru.bicobico.player.TrackRoutesTest | 3 | 0 | 0 | 0
 ink.tooru.bicobico.player.ZipDepthTest | 2 | 0 | 0 | 0
-ink.tooru.bicobico.PlayerSizeTest | 19 | 0 | 0 | 0
-ink.tooru.bicobico.VideoFormatTest | 4 | 0 | 0 | 0

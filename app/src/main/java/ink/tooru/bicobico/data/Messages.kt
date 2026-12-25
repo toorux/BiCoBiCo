@@ -209,10 +209,22 @@ internal fun notificationPage(data: JSONObject, kind: Inbox, previous: InboxCurs
 internal suspend fun Account.inbox(kind: Inbox, cursor: InboxCursor? = null): InboxPage {
     val before = cursor?.id
     if (kind == Inbox.SYSTEM) {
+        val owner = web
         val data = messageData("https://message.bilibili.com/x/sys-msg/query_notify_list?page_size=20&mobi_app=web&build=0&web_location=333.40164"+
-            (before?.let { "&cursor=$it" } ?: ""))
+            (before?.let { "&cursor=$it" } ?: ""),owner)
         val messages = inboxItems(data,kind)
-        val next = data.optJSONArray("system_notify_list").objects().lastOrNull()?.optLong("cursor")
+        // Session normalizes a top-level data array to items.
+        val list = (data.optJSONArray("items") ?: data.optJSONArray("system_notify_list")).objects()
+        val first = list.firstOrNull()?.str("cursor")?.toLongOrNull()
+        if (before == null && first != null) {
+            val token = csrf(owner.auth ?: throw SignedOut())
+            try {
+                messageData("https://message.bilibili.com/x/sys-msg/update_cursor?csrf=" +
+                    encodePart(token) + "&cursor=$first",owner)
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { owner.checkSession() }
+        }
+        val next = list.lastOrNull()?.optLong("cursor")
         return InboxPage(messages,next?.takeIf { it > 0 && it != before }?.let { InboxCursor(it) })
     }
     if (kind != Inbox.PRIVATE) return notificationPage(get(notificationPath(kind,cursor)),kind,cursor)

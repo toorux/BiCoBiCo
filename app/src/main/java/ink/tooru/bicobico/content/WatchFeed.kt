@@ -105,7 +105,7 @@ internal class WatchFeed(
                 delay(900)
                 if (account.revision != revision || queue.upcoming.size > 3) return
                 val page = if (channel == Channel.HOME) account.recommendations(index,true)
-                    else Bili.catalog(Channel.HOT,index)
+                    else Bili.catalog(account,Channel.HOT,index)
                 coroutineContext.ensureActive()
                 if (account.revision != revision) return
                 index++

@@ -52,9 +52,9 @@ class CommunityTest {
     }
 
     @Test fun recommendationsDistinguishStartRefreshAndPagination() {
-        assertEquals("0",recommendationFields(0,false)["fresh_type"])
-        assertEquals("3",recommendationFields(1,false)["fresh_type"])
-        assertEquals("4",recommendationFields(2,true)["fresh_type"])
+        assertEquals("4",recommendationFields(0)["fresh_type"])
+        assertEquals("4",recommendationFields(1)["fresh_type"])
+        assertEquals("4",recommendationFields(2)["fresh_type"])
     }
 
     @Test fun refreshPrependsDeduplicatedCardsAndPagingAppends() {
@@ -101,7 +101,7 @@ class CommunityTest {
     @Test fun nestedCommentKeepsRootSeparateFromReplyTarget() {
         val top = commentFields(4,"  评论  ",0,0)
         assertEquals("评论",top["message"])
-        assertEquals("0",top["parent"])
+        assertEquals(mapOf("type" to "1","oid" to "4","message" to "评论"),top)
         val nested = commentFields(4,"回复",5000000000,6000000000,17)
         assertEquals("5000000000",nested["root"])
         assertEquals("6000000000",nested["parent"])

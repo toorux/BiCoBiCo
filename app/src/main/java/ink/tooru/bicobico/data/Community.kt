@@ -53,8 +53,12 @@ internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, roo
         val data = web.read(RequestStage.COMMENTS,guestCommentFields(oid,type,newest,offset))
         return guestComments(data,page,offset)
     }
-    val endpoint = if (root == 0L) "reply?sort=${if (newest) 0 else 1}" else "reply/reply?root=$root&sort=1"
-    return commentPage(read("/x/v2/$endpoint&type=$type&oid=$oid&pn=$page&ps=20"),page,thread = root != 0L)
+    if (root != 0L) {
+        val path = "/x/v2/reply/reply?oid=$oid&root=$root&pn=$page&type=$type&sort=1"
+        return commentPage(readWithCsrf(path),page,thread = true)
+    }
+    val sort = if (newest) 0 else 1
+    return commentPage(read("/x/v2/reply?oid=$oid&type=$type&sort=$sort&pn=$page&ps=20"),page,thread = false)
 }
 
 internal fun likeFields(oid: Long, type: Int, rpid: Long, like: Boolean): Map<String,String> {
@@ -65,8 +69,13 @@ internal fun likeFields(oid: Long, type: Int, rpid: Long, like: Boolean): Map<St
 
 internal fun commentFields(aid: Long, message: String, root: Long, parent: Long, type: Int = 1): Map<String,String> {
     require(aid > 0 && message.isNotBlank() && message.length <= 1000 && (parent == 0L) == (root == 0L))
-    return mapOf("type" to type.toString(), "oid" to aid.toString(), "message" to message.trim(),
-        "root" to root.toString(), "parent" to parent.toString(), "plat" to "1")
+    return buildMap {
+        put("type",type.toString())
+        put("oid",aid.toString())
+        if (root != 0L) put("root",root.toString())
+        if (parent != 0L) put("parent",parent.toString())
+        put("message",message.trim())
+    }
 }
 
 internal suspend fun Account.relation(mid: Long, act: Int) {
@@ -109,10 +118,10 @@ internal fun feedbackFields(clip: Clip,reason: Int): Map<String,String> {
         "track_id" to clip.recommendationTrack,"feedback_page" to "1","reason_id" to reason.toString())
 }
 
-internal fun recommendationFields(index: Int, more: Boolean) = mapOf(
+internal fun recommendationFields(index: Int) = mapOf(
     "version" to "1", "feed_version" to "V8", "homepage_ver" to "1", "ps" to "20",
     "fresh_idx" to index.toString(), "brush" to index.toString(),
-    "fresh_type" to when { more -> "4"; index == 0 -> "0"; else -> "3" }
+    "fresh_type" to "4"
 )
 
 internal suspend fun Account.recommendations(index: Int, more: Boolean) =
@@ -142,8 +151,9 @@ internal data class Submission(val clip: Clip, val published: Long, val descript
 internal suspend fun Account.submissions(mid: Long,page: Int,order: String): List<Submission> {
     val params = mapOf("mid" to mid.toString(),"pn" to page.toString(),"ps" to "30","order" to order,
         "tid" to "0","platform" to "web","web_location" to "333.1387","order_avoided" to "true")
-    val query = profileQuery(params)
-    val data = read("/x/space/wbi/arc/search?$query")
+    val owner = homeWeb
+    val query = owner.signedQuery(params)
+    val data = recommendationData("/x/space/wbi/arc/search?$query",owner)
     return data.optJSONObject("list")?.optJSONArray("vlist").objects().mapNotNull { v ->
         val bv = v.str("bvid").takeIf { it.startsWith("BV") } ?: return@mapNotNull null
         val clip = Clip(v.str("title"),v.str("author"),v.str("pic").secureUrl(),bv,aid = v.optLong("aid"),mid = mid,

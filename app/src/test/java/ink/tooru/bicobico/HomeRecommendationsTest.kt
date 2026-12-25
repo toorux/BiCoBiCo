@@ -21,7 +21,7 @@ class HomeRecommendationsTest {
             recommendationTrack = null)),2)
         val restored = requireNotNull(HomeRecommendations.decode(saved.encode()))
         assertEquals(saved,restored)
-        assertEquals("2",recommendationFields(restored.nextIndex,true)["fresh_idx"])
+        assertEquals("2",recommendationFields(restored.nextIndex)["fresh_idx"])
         assertEquals(saved.cards + card(4),mergePage(Channel.HOME,2,restored.cards,listOf(card(1),card(4))))
         assertEquals(listOf(card(4)) + saved.cards,mergePage(Channel.HOME,1,restored.cards,listOf(card(4))))
     }

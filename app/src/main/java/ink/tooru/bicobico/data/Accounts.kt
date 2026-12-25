@@ -28,7 +28,7 @@ internal fun webTarget(url: HttpUrl): Boolean {
             "/session_svr/v1/session_svr/get_sessions","/account/v1/user/cards",
             "/session_svr/v1/session_svr/single_unread") ||
             ChatAction.entries.any { path == "/"+it.path }
-        "message.bilibili.com" -> path == "/x/sys-msg/query_notify_list"
+        "message.bilibili.com" -> path == "/x/sys-msg/query_notify_list" || path == "/x/sys-msg/update_cursor"
         "passport.bilibili.com" -> path == "/login/exit/v2"
         else -> false
     }
