@@ -310,6 +310,15 @@ class WebRequestsTest {
         assertNull(laterPage(data,2).next)
     }
 
+    @Test fun liveGatewayStatusIsNotReclassifiedAsAConnectionFailure() = runBlocking {
+        for (stage in listOf(RequestStage.LIVE,RequestStage.CHAT)) {
+            val web = session("fake") { if (it == stage) Reply("",503) else null }
+            val failure = runCatching { web.read(stage,mapOf("id" to "42")) }.exceptionOrNull()
+            assertTrue(failure is ServiceError && failure.status == 503)
+            assertEquals(1,calls.count { it.url.encodedPath == stage.path })
+        }
+    }
+
     @Test fun liveSendAndPlayRefreshAndKeepTextOutOfQuery() = runBlocking {
         val web = session("fake; bili_jct=test") { if (it == RequestStage.SEND) Reply("""{"code":0}""") else null }
         web.verify()
@@ -325,7 +334,19 @@ class WebRequestsTest {
             assertNull(it.url.queryParameter("csrf"))
         }
         val body = okio.Buffer().also { calls.last().body!!.writeTo(it) }.readUtf8()
-        assertTrue("csrf_token=test" in body && "csrf=test" in body && "msg=private" in body)
+        assertTrue(calls.last().body!!.isOneShot())
+        assertEquals("form-data",calls.last().body!!.contentType()!!.subtype)
+        for ((key,value) in mapOf("csrf_token" to "test","csrf" to "test","msg" to "private","roomid" to "42")) {
+            assertTrue("name=\"$key\"" in body)
+            assertEquals(value,body.substringAfter("name=\"$key\"").substringAfter("\r\n\r\n").substringBefore("\r\n"))
+        }
+    }
+
+    @Test fun searchRefererCarriesTheSelectedTypeAndTerm() = runBlocking {
+        val web = session("fake") { null }
+        web.read(RequestStage.SEARCH,mapOf("search_type" to "video","keyword" to "a b"))
+        assertEquals("https://search.bilibili.com/video?keyword=a%20b",calls.last().header("Referer"))
+        assertEquals("https://search.bilibili.com",calls.last().header("Origin"))
     }
 
     @Test fun deniedOgvStopsBeforePgcOrHtml() = runBlocking {
@@ -391,6 +412,10 @@ class WebRequestsTest {
         web.submit(RequestStage.FAVORITE,folderFields(1,setOf(1),setOf(2)))
         val posts = calls.filter { it.method == "POST" }
         assertEquals(3,posts.size)
+        val favorite = posts.single { it.url.encodedPath == "/x/v3/fav/resource/batch-deal" }
+        assertEquals("https://www.bilibili.com/video/av1",favorite.header("Referer"))
+        assertEquals("resources=1%3A2&add_media_ids=2&del_media_ids=1&csrf=test",
+            okio.Buffer().also { favorite.body!!.writeTo(it) }.readUtf8())
         posts.forEach {
             assertTrue(it.body!!.isOneShot())
             assertNull(it.url.query)

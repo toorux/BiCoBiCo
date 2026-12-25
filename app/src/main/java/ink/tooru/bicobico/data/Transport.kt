@@ -146,6 +146,8 @@ internal class WireProgress {
 
 // One budget per logical read, including a disconnect while reading the body.
 // No cookies, signed queries or response bodies survive the last waiter.
+internal val readRetryDelays = listOf(500L,1000L)
+
 internal class ApiCalls {
     private class Key(val owner: Any, val url: HttpUrl, val headers: Headers) {
         override fun equals(other: Any?) = other is Key && owner === other.owner &&
@@ -182,13 +184,13 @@ internal class ApiCalls {
             } finally { synchronized(pending) { pending.remove(key) } }
         }
         return reads.run(Key(owner,request.url,request.headers)) {
-            val first = try { attempt() } catch (e: IOException) {
-                if (!retry || !e.transient()) throw e
-                null
+            // PiliPlus RetryInterceptor only replays failures without an HTTP response.
+            for (wait in readRetryDelays) {
+                try { return@run attempt() } catch (e: IOException) {
+                    if (!retry || !e.transient()) throw e
+                    delay(wait)
+                }
             }
-            if (first != null && (!retry || first.response.code !in setOf(502,503,504) ||
-                    first.response.header("Retry-After") != null)) return@run first
-            delay(kotlin.random.Random.nextLong(280,480))
             attempt()
         }.copy()
     }

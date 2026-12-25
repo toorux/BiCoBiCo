@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONException
@@ -39,7 +40,7 @@ internal enum class RequestStage(val id: Long, val label: String, val path: Stri
     PGC_HTML(26,"影视兼容媒体","/pgc/player/web/playurl/html5"),
     LIKE(27,"点赞","/x/web-interface/archive/like"),
     COIN(28,"投币","/x/web-interface/coin/add"),
-    FAVORITE(29,"收藏","/x/v3/fav/resource/deal");
+    FAVORITE(29,"收藏","/x/v3/fav/resource/batch-deal");
 
     val write get() = this == LIKE || this == COIN || this == FAVORITE || this == SEND
 
@@ -217,7 +218,13 @@ internal class WebRequests(
             val request = Request.Builder().url("$base${stage.path}$suffix")
                 .header("User-Agent",Bili.WEB_UA).header("Referer",page ?: "$origin/")
                 .header("Origin",origin).header("Accept","application/json, text/plain, */*")
-                .apply { if (body != null) post(formBody(body)) }
+                .apply {
+                    if (stage == RequestStage.SEND && body != null) {
+                        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+                        body.forEach { (name,value) -> form.addFormDataPart(name,value) }
+                        post(oneShot(form.build()))
+                    } else if (body != null) post(formBody(body))
+                }
                 .apply { if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; ")) }.build()
             checkSession()
             require(webTarget(request.url))
@@ -226,7 +233,7 @@ internal class WebRequests(
                     body != null -> writeHttp
                     stage == RequestStage.CONTEXT || stage == RequestStage.PLAYER -> contextHttp
                     else -> http
-                },request,retry = stage != RequestStage.CHAT && stage != RequestStage.LIVE,fields = body) {
+                },request,fields = body) {
                     checkSession()
                     if (sent != null && sent != auth) throw CancellationException()
                     checkWait(stage)
@@ -269,8 +276,6 @@ internal class WebRequests(
                             throw ServiceError("操作结果未知，请先确认状态，稍后再试",status)
                         throw wait.error(stage,time)
                     }
-                    if ((stage == RequestStage.CHAT || stage == RequestStage.LIVE) &&
-                        status in setOf(502,503,504) && retryAfter == null) throw IOException()
                     if (body != null && status >= 500) throw ServiceError("操作结果未知，请先确认状态再重试",status)
                     if (!response.isSuccessful) throw ServiceError("${stage.label}失败 · HTTP $status",status)
                     if (code == -101 && !guestNav) throw SignedOut()
@@ -423,13 +428,16 @@ internal class WebRequests(
             it.key + "=" + java.net.URLEncoder.encode(it.value,"UTF-8")
         } else cachedQuery(fields) ?: throw ServiceError("签名信息缺失，请稍后重试")
         val page = when (stage) {
+            RequestStage.SEARCH -> fields["search_type"]?.let { type ->
+                fields["keyword"]?.let { "https://search.bilibili.com/$type?keyword=" + encodePart(it) }
+            }
             RequestStage.ROOM,RequestStage.LIVE,RequestStage.CHAT,RequestStage.SEND ->
                 (fields["room_id"] ?: fields["id"] ?: body?.get("roomid"))?.toLongOrNull()?.let { "https://live.bilibili.com/$it" }
             RequestStage.PLAYER,RequestStage.PREVIEW,RequestStage.TAGS -> fields["bvid"]
                 ?.takeIf { it.matches(Regex("BV[a-zA-Z0-9]+")) }?.let { "https://www.bilibili.com/video/$it" }
                 ?: fields["aid"]?.toLongOrNull()?.let { "https://www.bilibili.com/video/av$it" }
             RequestStage.LIKE,RequestStage.COIN,RequestStage.FAVORITE ->
-                (body?.get("aid") ?: body?.get("rid"))?.toLongOrNull()?.let { "https://www.bilibili.com/video/av$it" }
+                (body?.get("aid") ?: body?.get("resources")?.substringBefore(':'))?.toLongOrNull()?.let { "https://www.bilibili.com/video/av$it" }
             else -> null
         }
         return try { request(stage,query,client,body,page) }

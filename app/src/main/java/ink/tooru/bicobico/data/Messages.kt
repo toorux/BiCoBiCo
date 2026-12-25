@@ -96,7 +96,9 @@ private fun timestamp(j: JSONObject, kind: Inbox): Long {
 internal fun inboxItems(data: JSONObject, kind: Inbox): List<Message> {
     val items = (data.optJSONArray("items") ?: data.optJSONObject("total")?.optJSONArray("items")
         ?: data.optJSONArray("system_notify_list")).objects()
-    return items.map { j ->
+    val latest = if (kind == Inbox.LIKE)
+        data.optJSONObject("latest")?.optJSONArray("items").objects() else emptyList()
+    return (latest + items).map { j ->
         val person = j.optJSONObject("user") ?: j.optJSONArray("users")?.optJSONObject(0)
         val item = j.optJSONObject("item")
         val content = j.optJSONObject("content") ?: j.str("content").json()
@@ -183,15 +185,37 @@ internal suspend fun Account.conversation(peer: Message, before: Long?): Message
     return chatPage(chatData("svr_sync/v1/svr_sync/fetch_session_msgs",fields),peer,me,before)
 }
 
-internal suspend fun Account.inbox(kind: Inbox, before: Long? = null): MessagePage {
+internal data class InboxCursor(val id: Long?, val time: Long? = null)
+internal data class InboxPage(val items: List<Message>, val next: InboxCursor? = null)
+
+internal fun notificationPath(kind: Inbox, cursor: InboxCursor?) = buildString {
+    append("/x/msgfeed/").append(kind.path)
+    append("?platform=web&mobi_app=web&build=0&web_location=333.40164")
+    cursor?.id?.let { append("&id=").append(it) }
+    cursor?.time?.let { append("&").append(kind.path).append("_time=").append(it) }
+}
+
+internal fun notificationPage(data: JSONObject, kind: Inbox, previous: InboxCursor?): InboxPage {
+    val source = if (kind == Inbox.LIKE) data.optJSONObject("total") else data
+    val cursor = source?.optJSONObject("cursor")
+    val next = cursor?.takeUnless { it.optBoolean("is_end") ||
+        (kind == Inbox.LIKE && source.optJSONArray("items").objects().isEmpty())
+    }?.let {
+        InboxCursor(it.str("id").toLongOrNull(),it.str("time").toLongOrNull())
+    }?.takeIf { it != previous && (it.id != null || it.time != null) }
+    return InboxPage(inboxItems(data,kind),next)
+}
+
+internal suspend fun Account.inbox(kind: Inbox, cursor: InboxCursor? = null): InboxPage {
+    val before = cursor?.id
     if (kind == Inbox.SYSTEM) {
-        val data = messageData("https://message.bilibili.com/x/sys-msg/query_notify_list?page_size=20"+
+        val data = messageData("https://message.bilibili.com/x/sys-msg/query_notify_list?page_size=20&mobi_app=web&build=0&web_location=333.40164"+
             (before?.let { "&cursor=$it" } ?: ""))
         val messages = inboxItems(data,kind)
         val next = data.optJSONArray("system_notify_list").objects().lastOrNull()?.optLong("cursor")
-        return MessagePage(messages,next?.takeIf { it > 0 && it != before && messages.size >= 20 })
+        return InboxPage(messages,next?.takeIf { it > 0 && it != before }?.let { InboxCursor(it) })
     }
-    if (kind != Inbox.PRIVATE) return MessagePage(inboxItems(get("/x/msgfeed/"+kind.path+"?platform=web&build=0&mobi_app=web"),kind))
+    if (kind != Inbox.PRIVATE) return notificationPage(get(notificationPath(kind,cursor)),kind,cursor)
     val me = user ?: throw SignedOut()
     val fields = mutableMapOf("session_type" to "1","group_fold" to "1","unfollow_fold" to "0",
         "sort_rule" to "2","size" to "20")
@@ -200,7 +224,7 @@ internal suspend fun Account.inbox(kind: Inbox, before: Long? = null): MessagePa
     val sessions = data.optJSONArray("session_list").objects().filter {
         it.optLong("talker_id") > 0 && it.optInt("session_type",1) == 1
     }
-    if (sessions.isEmpty()) return MessagePage(emptyList())
+    if (sessions.isEmpty()) return InboxPage(emptyList())
     val ids = sessions.joinToString(",") { it.optLong("talker_id").toString() }
     val people = try {
         chatData("account/v1/user/cards",mapOf("uids" to ids)).optJSONArray("items")
@@ -225,5 +249,5 @@ internal suspend fun Account.inbox(kind: Inbox, before: Long? = null): MessagePa
                 ?.let { listOf(Picture(it,16f/9)) }.orEmpty() })
     }
     val next = sessions.last().optLong("session_ts").takeIf { it > 0 && it != before && data.optInt("has_more",if (rows.size >= 20) 1 else 0) == 1 }
-    return MessagePage(rows,next)
+    return InboxPage(rows,next?.let { InboxCursor(it) })
 }

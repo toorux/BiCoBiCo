@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -70,7 +71,13 @@ internal fun commentFields(aid: Long, message: String, root: Long, parent: Long,
 
 internal suspend fun Account.relation(mid: Long, act: Int) {
     require(mid > 0 && mid != user?.id && act in setOf(1, 2, 5, 6))
-    submit("/x/relation/modify", mapOf("fid" to mid.toString(), "act" to act.toString(), "re_src" to "11"))
+    val url = "https://api.bilibili.com/x/relation/modify".toHttpUrl().newBuilder()
+        .addQueryParameter("statistics","""{"appId":100,"platform":5}""")
+        .addQueryParameter("x-bili-device-req-json","""{"platform":"web","device":"pc","spmid":"333.1387"}""")
+        .build()
+    val context = JSONObject().put("entity","user").put("entity_id",mid).put("fp",Bili.WEB_UA)
+    submit(url.encodedPath + "?" + url.encodedQuery, mapOf("fid" to mid.toString(), "act" to act.toString(),
+        "re_src" to "11","gaia_source" to "web_main","spmid" to "333.1387","extend_content" to context.toString()))
     if (act == 5 || act == 6) blocked(mid,act == 5)
 }
 
@@ -84,11 +91,13 @@ internal enum class Inbox(val label: String, val path: String) {
     REPLY("回复我的","reply"), AT("@我","at"), LIKE("收到的赞","like"), SYSTEM("系统通知","sys_msg"), PRIVATE("私信","private")
 }
 internal suspend fun Account.unread(): Int {
-    val j = get("/x/msgfeed/unread?platform=web&build=0&mobi_app=web")
-    val social = listOf("reply","at","like","sys_msg","up").sumOf { j.optInt(it).coerceAtLeast(0) }
+    val j = get("/x/msgfeed/unread?build=0&mobi_app=web&web_location=333.1365")
+    val social = listOf("reply","at","like","sys_msg").sumOf { j.optInt(it).coerceAtLeast(0) }
     val privateCount = try {
-        val d = messageData("https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread")
-        d.optInt("follow_unread") + d.optInt("unfollow_unread")
+        val d = messageData("https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread" +
+            "?build=0&mobi_app=web&unread_type=0&web_location=333.1365")
+        listOf("follow_unread","unfollow_unread","biz_msg_follow_unread","biz_msg_unfollow_unread",
+            "unfollow_push_msg","custom_unread").sumOf { d.optInt(it) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { 0 }
     return social + privateCount
 }

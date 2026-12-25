@@ -281,12 +281,14 @@ internal class Account(
                                 upload: MultipartBody? = null, session: WebRequests = web) =
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
-            val desktop = chat || "/heartbeat" in url || "/feedback/dislike" in url ||
+            val relation = url.startsWith("$API/x/relation/modify?")
+            val desktop = chat || relation || "/heartbeat" in url || "/feedback/dislike" in url ||
                 url.startsWith("$LIVE_API/") || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")
             val agent = if (desktop) Bili.WEB_UA else Bili.UA
             val request = Request.Builder().url(url).header("User-Agent", agent)
                 .header("Accept", "application/json, text/plain, */*")
                 .header("Referer", when {
+                    relation -> "https://space.bilibili.com/${fields?.get("fid")}/dynamic"
                     chat -> "https://message.bilibili.com/"
                     url.startsWith("$LIVE_API/") -> "https://live.bilibili.com/"
                     "/feed/space?" in url ->
@@ -298,7 +300,7 @@ internal class Account(
                 }).apply {
                     if (chat) header("Origin","https://message.bilibili.com")
                     if (upload != null) post(oneShot(upload))
-                    if ("/feed/space?" in url || "/space/wbi/arc/search?" in url)
+                    if (relation || "/feed/space?" in url || "/space/wbi/arc/search?" in url)
                         header("Origin","https://space.bilibili.com")
                     fields?.let { params -> post(formBody(params)) }
                     if (auth != null) {

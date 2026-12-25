@@ -21,7 +21,7 @@ try {
         }
         pico-cli app install app/build/outputs/apk/debug/app-debug.apk --device $serial --replace
         if ($LASTEXITCODE) { throw 'Installation failed' }
-        pico-cli app launch ink.tooru.bicobico --device $serial
+        pico-cli app launch ink.tooru.bicobico.debug --device $serial
         if ($LASTEXITCODE) { throw 'Launch failed' }
     }
 } finally {

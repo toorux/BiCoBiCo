@@ -25,7 +25,8 @@ internal fun webTarget(url: HttpUrl): Boolean {
         "api.live.bilibili.com" -> path in setOf(LIVE_PLAY,LIVE_CHAT_INFO,LIVE_INDEX,LIVE_FOLLOW,
             RequestStage.ROOM.path,RequestStage.SEND.path)
         "api.vc.bilibili.com" -> path in setOf("/svr_sync/v1/svr_sync/fetch_session_msgs",
-            "/session_svr/v1/session_svr/get_sessions","/account/v1/user/cards") ||
+            "/session_svr/v1/session_svr/get_sessions","/account/v1/user/cards",
+            "/session_svr/v1/session_svr/single_unread") ||
             ChatAction.entries.any { path == "/"+it.path }
         "message.bilibili.com" -> path == "/x/sys-msg/query_notify_list"
         "passport.bilibili.com" -> path == "/login/exit/v2"

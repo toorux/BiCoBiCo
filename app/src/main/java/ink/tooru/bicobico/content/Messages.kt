@@ -37,8 +37,8 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     val pageIndex = remember(kind) {
         PageIndex<Message,String> { it.inboxKey ?: "message:${it.mid}:${it.time}:${it.text}" }
     }
-    var next by remember(kind) { mutableStateOf<Long?>(null) }
-    var cursor by remember(kind,refresh) { mutableStateOf<Long?>(null) }
+    var next by remember(kind,refresh) { mutableStateOf<InboxCursor?>(null) }
+    var cursor by remember(kind,refresh) { mutableStateOf<InboxCursor?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var busy by remember(kind,refresh) { mutableStateOf(selected == null) }
     var error by remember { mutableStateOf("") }

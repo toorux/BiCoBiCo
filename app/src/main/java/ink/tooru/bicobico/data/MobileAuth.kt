@@ -197,7 +197,6 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     fun smsWait(submit: Boolean): Int = (if (submit) submitEndpoints else sendEndpoints)
         .maxOf(limits::remaining).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-    private val feedBackoff = longArrayOf(350,900)
 
     private enum class Transport { FEED_GET, QR_POST, FORM_POST }
     private fun Throwable.transientRead() =
@@ -432,10 +431,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val retry = e.transientRead() ||
-                    e is ServiceError && e.recoverable && e.status in setOf(502,503,504)
-                if (!retry || attempt++ >= 1) throw e
-                retryWait(feedBackoff[0])
+                if (!e.transientRead() || attempt >= readRetryDelays.size) throw e
+                retryWait(readRetryDelays[attempt++])
             }
         }
     }
@@ -519,10 +516,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val retry = e.transientRead() ||
-                    e is ServiceError && e.recoverable && e.status in setOf(502,503,504)
-                if (!retry || attempt >= feedBackoff.size) throw e
-                retryWait(feedBackoff[attempt++])
+                if (!e.transientRead() || attempt >= readRetryDelays.size) throw e
+                retryWait(readRetryDelays[attempt++])
             }
         }
     }

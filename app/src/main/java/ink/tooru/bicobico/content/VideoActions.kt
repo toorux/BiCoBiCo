@@ -75,7 +75,7 @@ internal class VideoActions(private val account: Account,private val aid: Long,p
         old.copy(coins = old.coins+amount)
     }
     fun collect(original: Set<Long>,chosen: Set<Long>) = change("收藏夹已更新") { old ->
-        account.submit("/x/v3/fav/resource/deal",folderFields(aid,original,chosen))
+        account.submit(RequestStage.FAVORITE.path,folderFields(aid,original,chosen))
         old.copy(favorite = chosen.isNotEmpty())
     }
 }

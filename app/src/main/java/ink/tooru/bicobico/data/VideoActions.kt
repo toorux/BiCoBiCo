@@ -38,7 +38,7 @@ internal fun coinFields(aid: Long, amount: Int, remaining: Int): Map<String,Stri
 
 internal fun folderFields(aid: Long, before: Set<Long>, after: Set<Long>): Map<String,String> {
     require(aid > 0 && before != after && (before + after).all { it > 0 })
-    return mapOf("rid" to aid.toString(),"type" to "2",
+    return mapOf("resources" to "$aid:2",
         "add_media_ids" to (after-before).sorted().joinToString(","),
         "del_media_ids" to (before-after).sorted().joinToString(","))
 }

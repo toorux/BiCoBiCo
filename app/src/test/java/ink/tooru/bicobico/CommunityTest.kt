@@ -8,6 +8,30 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 class CommunityTest {
+    @Test fun notificationCursorUsesBothFieldsAndRespectsEnd() {
+        for (kind in listOf(Inbox.AT, Inbox.REPLY, Inbox.LIKE)) {
+            val body = JSONObject("""{"cursor":{"id":12345678901,"time":987,"is_end":false},"items":[{"id":1}]}""")
+            val data = if (kind == Inbox.LIKE) JSONObject().put("total",body)
+                .put("latest",JSONObject("""{"items":[{"id":2}]}""")) else body
+            val path = "/x/msgfeed/"+kind.path+"?platform=web&mobi_app=web&build=0&web_location=333.40164"
+            assertEquals(path,notificationPath(kind,null))
+            val page = notificationPage(data,kind,null)
+            assertEquals(if (kind == Inbox.LIKE) listOf("2","1") else listOf("1"),page.items.map { it.key })
+            assertEquals(InboxCursor(12345678901L,987),page.next)
+            assertEquals(path+"&id=12345678901&"+kind.path+"_time=987",notificationPath(kind,page.next))
+            assertNull(notificationPage(data,kind,page.next).next)
+            body.getJSONObject("cursor").put("is_end",true)
+            assertNull(notificationPage(data,kind,null).next)
+        }
+    }
+
+    @Test fun latestLikesRemainVisibleWithoutTotal() {
+        val data = JSONObject("""{"latest":{"items":[{"id":42}]}}""")
+        val page = notificationPage(data,Inbox.LIKE,null)
+        assertEquals("42",page.items.single().key)
+        assertNull(page.next)
+    }
+
     @Test fun dashShowsPlayableTracksAndSelectsAvcWithSeparateAudio() {
         val data = JSONObject("""{"accept_quality":[127,120,80,64,32],
           "dash":{"video":[{"id":120,"baseUrl":"https://cdn/4k","codecid":12},

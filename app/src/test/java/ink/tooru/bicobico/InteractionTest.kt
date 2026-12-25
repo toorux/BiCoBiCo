@@ -88,6 +88,10 @@ class InteractionTest {
         assertEquals("BV1",fields["bvid"])
         val live = danmakuFields(clip.copy(room = 42),"文字",1000L,1234000)
         assertEquals("42",live["roomid"])
+        assertEquals("0",live["reply_attr"])
+        assertEquals("",live["replay_dmid"])
+        assertEquals("",live["reply_uname"])
+        assertEquals("""{"appId":100,"platform":5}""",live["statistics"])
         assertFalse("oid" in live || "progress" in live)
         assertThrows(IllegalArgumentException::class.java) { danmakuFields(clip,"   ",0L,1234000) }
     }

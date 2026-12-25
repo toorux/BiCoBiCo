@@ -165,7 +165,7 @@ class MobileRecommendationsTest {
         assertEquals(300L,queue.current!!.cid)
     }
 
-    @Test fun transientAndGatewayFailuresRetryWithFreshTimestampAndSignature() = runBlocking {
+    @Test fun transientFailuresRetryWithFreshTimestampAndSignature() = runBlocking {
         val requests = CopyOnWriteArrayList<Request>()
         val signed = CopyOnWriteArrayList<String>()
         var clock = 1700000000000L
@@ -176,7 +176,7 @@ class MobileRecommendationsTest {
             attempt++
             when (attempt) {
                 1 -> throw IOException("fixture disconnect")
-                2 -> response(request,503,"")
+                2 -> throw java.net.ConnectException("fixture connection failed")
                 else -> response(request,200,ok("""{"items":[{
                     "card_goto":"av","title":"retried","cover":"https://i0.hdslb.com/r.jpg",
                     "player_args":{"aid":2,"cid":300,"duration":60},"param":"2",
@@ -196,7 +196,7 @@ class MobileRecommendationsTest {
         }
         val cards = api.feed(0,token(clock),device,false)
         assertEquals("retried",cards.single().title)
-        assertEquals(listOf(350L,900L),waits)
+        assertEquals(listOf(500L,1000L),waits)
         assertEquals(3,requests.size)
         assertEquals(3,signed.size)
         assertEquals(3,requests.map { it.url.queryParameter("ts") }.toSet().size)
@@ -208,8 +208,8 @@ class MobileRecommendationsTest {
         }
     }
 
-    @Test fun gatewayRetriesAreFiniteAndRestrictionsAreNotRetried() = runBlocking {
-        for (status in listOf(502,503,504,400,403,429)) {
+    @Test fun httpResponsesAreNotRetried() = runBlocking {
+        for (status in listOf(502,503,504,400,403,412,429)) {
             val requests = CopyOnWriteArrayList<Request>()
             val http = OkHttpClient.Builder().addInterceptor { chain ->
                 requests += chain.request()
@@ -220,14 +220,9 @@ class MobileRecommendationsTest {
             api.retryWait = { waits += it }
             val failure = runCatching { api.feed(0,token(),device,false) }.exceptionOrNull()
             assertTrue(failure is ServiceError && failure.status == status)
-            if (status in setOf(502,503,504)) {
-                assertEquals(3,requests.size)
-                assertEquals(listOf(350L,900L),waits)
-            } else {
-                assertEquals(1,requests.size)
-                assertTrue(waits.isEmpty())
-                assertFalse((failure as ServiceError).recoverable)
-            }
+            assertEquals(1,requests.size)
+            assertTrue(waits.isEmpty())
+            assertEquals(status >= 500,(failure as ServiceError).recoverable)
         }
     }
 

@@ -363,7 +363,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
     val followed = live && feed.group == LIVE_FOLLOWED
     LaunchedEffect(feed,feed.refresh,feed.group) {
         if (live && feed.group == LIVE_HOME && account.user != null) {
-            try { feed.following = account.followedLive(1) } catch (e: Exception) { e.readable() }
+            try { feed.following = account.followedLive(1).items } catch (e: Exception) { e.readable() }
         }
     }
     val homePrefs = if (channel == Channel.HOME) {
@@ -387,11 +387,12 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 }
             }
             feed.loading = true
+            var liveCount: Int? = null
             val items = when {
                 channel == Channel.HOME -> account.recommendations(feed.recommendationIndex,feed.page > 1)
                     .also { feed.recommendationIndex++ }
                 cinema -> account.cinemaPage(feed.cinema,feed.filters,feed.page)
-                followed -> account.followedLive(feed.page)
+                followed -> account.followedLive(feed.page).also { liveCount = it.count }.items
                 live -> {
                     val groups = try { account.liveDirectory() } catch (e: Exception) {
                         e.readable()
@@ -407,7 +408,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             }
             val cards = mergePage(channel,feed.page,feed.cards,items,feed.pageIndex)
             feed.finished = items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
-                (live && (!followed || items.size < 30)) || (cinema && items.size < 24)
+                (live && (!followed || liveCount?.let { cards.size >= it } == true)) || (cinema && items.size < 24)
             if (feed.page == 1) feed.state.requestScrollToItem(0)
             feed.cards = cards
             feed.loaded = feed.page

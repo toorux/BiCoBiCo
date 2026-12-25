@@ -35,10 +35,17 @@ internal suspend fun Account.liveDirectory(): Map<String,List<Clip>> {
     }
 }
 
-internal suspend fun Account.followedLive(page: Int): List<Clip> {
+internal data class FollowedRooms(val items: List<Clip>,val count: Int?)
+
+internal fun followedRooms(data: JSONObject): FollowedRooms {
+    val live = data.optJSONArray("list").objects().filter { it.optInt("live_status") == 1 }
+    return FollowedRooms(rooms(JSONArray(live)).distinctBy { it.room },data.str("live_count").toIntOrNull())
+}
+
+internal suspend fun Account.followedLive(page: Int): FollowedRooms {
     if (user == null) throw ServiceError("登录后可查看正在直播的关注主播")
-    val data = liveRead(LIVE_FOLLOW,"page=$page&page_size=30&ignoreRecord=1&hit_ab=true")
-    return rooms(data.optJSONArray("list")).distinctBy { it.room }
+    val data = liveRead(LIVE_FOLLOW,"page=$page&page_size=9&ignoreRecord=1&hit_ab=true")
+    return followedRooms(data)
 }
 
 internal fun liveQualityLabel(q: Int) = when(q) {
@@ -47,7 +54,8 @@ internal fun liveQualityLabel(q: Int) = when(q) {
     250 -> "超清"
     400 -> "蓝光"
     10000 -> "原画"
-    15000 -> "蓝光 HDR"
+    15000 -> "2K"
+    25000 -> "4K 原画"
     20000 -> "4K"
     30000 -> "杜比"
     else -> "自动"
@@ -125,14 +133,12 @@ internal class LiveAudit {
         "badQuality=$qualities protected=$protected badAddress=$addresses accepted=$accepted"
 }
 
-internal fun liveStream(data: JSONObject, requested: Int = 0, preference: String? = null,
+internal fun liveStream(data: JSONObject, preference: String? = null,
                         audit: LiveAudit = LiveAudit(), supports: (String) -> Boolean = { true }): Stream? {
     val play = data.optJSONObject("playurl_info")?.optJSONObject("playurl") ?: return null
     val labels = play.optJSONArray("g_qn_desc").objects().associate { it.optInt("qn") to it.str("desc") }
     val choices = mutableListOf<Pair<Int,LiveLine>>()
     val options = mutableSetOf<Int>()
-    fun supported(q: Int) = q > 0 && q !in setOf(15000,30000) &&
-        !labels[q].orEmpty().contains(Regex("杜比|HDR|全景",RegexOption.IGNORE_CASE))
     for (stream in play.optJSONArray("stream").objects()) {
         audit.streams++
         for (format in stream.optJSONArray("format").objects()) {
@@ -158,7 +164,7 @@ internal fun liveStream(data: JSONObject, requested: Int = 0, preference: String
                 }
                 if (!supports(type)) { audit.incompatible++; continue }
                 val qn = codec.optInt("current_qn")
-                if (!supported(qn)) { audit.qualities++; continue }
+                if (qn <= 0) { audit.qualities++; continue }
                 val lines = codec.optJSONArray("url_info").objects().mapNotNull { info ->
                     val url = liveAddress(info.str("host"),codec.str("base_url"),info.str("extra"))
                     if (url == null) audit.addresses++
@@ -168,13 +174,12 @@ internal fun liveStream(data: JSONObject, requested: Int = 0, preference: String
                 lines.forEach { choices.add(qn to it) }
                 options.add(qn)
                 val accepted = codec.optJSONArray("accept_qn") ?: JSONArray()
-                for (i in 0 until accepted.length()) accepted.optInt(i).takeIf(::supported)?.let(options::add)
+                for (i in 0 until accepted.length()) accepted.optInt(i).takeIf { it > 0 }?.let(options::add)
             }
         }
     }
-    val ranked = choices.sortedWith(compareBy({ it.first != requested },{ it.second.preference != preference },
-        { listOf("avc","hevc","av1").indexOf(it.second.codec) },
-        { listOf("ts","fmp4","flv").indexOf(it.second.format) }))
+    // Keep server order among playable lines after applying the saved protocol/format/codec.
+    val ranked = choices.sortedBy { it.second.preference != preference }
     val qn = ranked.firstOrNull()?.first ?: return null
     val lines = ranked.filter { it.first == qn }.map { it.second }.distinctBy { it.url }
     audit.accepted = lines.size
@@ -187,7 +192,7 @@ internal fun liveFields(room: Long, quality: Int, compatible: Boolean) = buildMa
     put("protocol","0,1")
     put("format","0,1,2")
     put("codec",if (compatible) "0" else "0,1,2")
-    if (quality > 0 && !compatible) put("qn",if (quality in setOf(15000,30000)) "10000" else quality.toString())
+    if (quality > 0 && !compatible) put("qn",quality.toString())
     put("platform","web")
     put("ptype","8")
     put("web_location","444.8")
@@ -200,21 +205,16 @@ internal fun liveFields(room: Long, quality: Int, compatible: Boolean) = buildMa
 internal suspend fun Account.livePlayback(room: Long, quality: Int): Stream {
     val owner = web
     for (compatible in listOf(false,true)) {
-        val data = try { owner.read(RequestStage.LIVE,liveFields(room,quality,compatible)) }
-        catch (e: java.io.IOException) {
-            if (compatible || !e.transient()) throw e
-            kotlinx.coroutines.delay(350)
-            continue
-        }
+        val data = owner.read(RequestStage.LIVE,liveFields(room,quality,compatible))
         checkRoom(data)
         val audit = LiveAudit()
-        val result = liveStream(data,quality,livePreference,audit,::liveDecoder)
+        val result = liveStream(data,livePreference,audit,::liveDecoder)
         android.util.Log.i("BiCoBiCo","Live compatible=$compatible $audit")
         if (result != null) return result
         RequestStage.LIVE.record(200,invalid = true)
         if (audit.protected > 0) throw ServiceError("直播内容受保护")
         if (audit.streams == 0) throw ServiceError("直播间未返回媒体流，请稍后刷新")
-        if (!compatible) kotlinx.coroutines.delay(350)
+        if (audit.incompatible + audit.codecs + audit.formats == 0) break
     }
     throw ServiceError("直播间没有设备支持的线路，请稍后重试")
 }

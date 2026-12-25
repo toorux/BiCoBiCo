@@ -183,7 +183,9 @@ internal fun danmakuFields(clip: Clip, message: String, progress: Long, now: Lon
     require(body.isNotEmpty())
     val fields = mapOf("msg" to body,"mode" to "1","fontsize" to "25","color" to "16777215")
     if (clip.live) return fields + mapOf("roomid" to clip.room.toString(),"rnd" to (now/1000L).toString(),
-        "bubble" to "0","room_type" to "0","jumpfrom" to "0","reply_mid" to "0","reply_type" to "0")
+        "bubble" to "0","room_type" to "0","jumpfrom" to "0","reply_mid" to "0","reply_type" to "0",
+        "reply_attr" to "0","replay_dmid" to "","reply_uname" to "",
+        "statistics" to """{"appId":100,"platform":5}""")
     require(clip.cid > 0 && (clip.bvid.isNotBlank() || clip.aid > 0))
     val video = if (clip.bvid.isNotBlank()) "bvid" to clip.bvid else "aid" to clip.aid.toString()
     return fields + mapOf(video,"type" to "1","oid" to clip.cid.toString(),"pool" to "0",

@@ -160,11 +160,12 @@ internal suspend fun Account.library(target: Destination, cursor: String?, later
     fun next(size: Int) = if (size >= 20) (page + 1).toString() else null
     return when (target.shelf) {
         Shelf.HISTORY -> {
-            val data = get("/x/web-interface/history/cursor?ps=20" + cursor.orEmpty())
+            val data = get("/x/web-interface/history/cursor?type=all&ps=20" + (cursor ?: "&max=0&view_at=0"))
             val list = data.optJSONArray("list").objects()
-            val after = data.optJSONObject("cursor")
-            val token = if (after != null && list.isNotEmpty() && after.optLong("view_at") > 0)
-                "&max=${after.optLong("max")}&view_at=${after.optLong("view_at")}&business=${after.str("business")}" else null
+            val token = list.lastOrNull()?.let { last ->
+                val oid = last.optJSONObject("history")?.optLong("oid") ?: 0L
+                "&max=$oid&view_at=${last.optLong("view_at")}"
+            }
             Page(list.mapNotNull(::archive), token?.takeUnless { it == cursor })
         }
         Shelf.LATER -> laterPage(web.read(RequestStage.LATER,later.fields(page)),page)
@@ -194,9 +195,11 @@ internal suspend fun Account.library(target: Destination, cursor: String?, later
             }, next(series.size))
         }
         Shelf.FOLLOWING, Shelf.FANS, Shelf.BLOCKED -> {
-            val type = if (target.shelf == Shelf.FANS) "followers" else "followings"
-            val path = if (target.shelf == Shelf.BLOCKED) "/x/relation/blacks?pn=$page&ps=20&re_version=0"
-                else "/x/relation/$type?vmid=${me.id}&pn=$page&ps=20"
+            val path = when (target.shelf) {
+                Shelf.FANS -> "/x/relation/fans?vmid=${me.id}&pn=$page&ps=20&order=desc&order_type=attention"
+                Shelf.FOLLOWING -> "/x/relation/followings?vmid=${me.id}&pn=$page&ps=20&order=desc&order_type="
+                else -> "/x/relation/blacks?pn=$page&ps=20&re_version=0"
+            }
             val people = get(path).optJSONArray("list").objects()
             Page(people.map { person ->
                 val name = person.str("uname")

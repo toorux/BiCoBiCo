@@ -1,0 +1,59 @@
+# JVM 全量回归
+
+来自本次 dev.ps1 生成的 testDebugUnitTest XML。共 53 类、504 项。套件统计不表示对应功能已通过设备验收。
+
+测试类 | 用例 | 失败 | 错误 | 跳过
+---|---:|---:|---:|---:
+ink.tooru.bicobico.AudioModeTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.content.BodySelectionTest | 5 | 0 | 0 | 0
+ink.tooru.bicobico.content.CoverPreviewTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.content.EmoteAndCardTest | 5 | 0 | 0 | 0
+ink.tooru.bicobico.content.PanelSwipeTest | 4 | 0 | 0 | 0
+ink.tooru.bicobico.content.PhotoViewTest | 10 | 0 | 0 | 0
+ink.tooru.bicobico.content.TimelineReviewTest | 10 | 0 | 0 | 0
+ink.tooru.bicobico.content.VideoTimeTest | 12 | 0 | 0 | 0
+ink.tooru.bicobico.content.WebLinksTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.AccountIntegrationTest | 75 | 0 | 0 | 0
+ink.tooru.bicobico.data.AccountTest | 8 | 0 | 0 | 0
+ink.tooru.bicobico.data.CatalogTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.CommunitySourcesTest | 5 | 0 | 0 | 0
+ink.tooru.bicobico.data.CommunityTest | 13 | 0 | 0 | 0
+ink.tooru.bicobico.data.DiagnosticsTest | 7 | 0 | 0 | 0
+ink.tooru.bicobico.data.DiscoveryTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.FeedPreviewTest | 8 | 0 | 0 | 0
+ink.tooru.bicobico.data.FeedTimelineTest | 11 | 0 | 0 | 0
+ink.tooru.bicobico.data.InboxAndInputTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.InteractionR11Test | 8 | 0 | 0 | 0
+ink.tooru.bicobico.data.InteractionTest | 12 | 0 | 0 | 0
+ink.tooru.bicobico.data.ListPerformanceTest | 4 | 0 | 0 | 0
+ink.tooru.bicobico.data.MobileDanmakuTest | 5 | 0 | 0 | 0
+ink.tooru.bicobico.data.MobileLeaseTest | 6 | 0 | 0 | 0
+ink.tooru.bicobico.data.MobileRecommendationsTest | 7 | 0 | 0 | 0
+ink.tooru.bicobico.data.PlaybackQualityTest | 7 | 0 | 0 | 0
+ink.tooru.bicobico.data.PlayerSyncTest | 6 | 0 | 0 | 0
+ink.tooru.bicobico.data.PrivateChatTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.ProfileFeedTest | 10 | 0 | 0 | 0
+ink.tooru.bicobico.data.ProgressAndSpaceTest | 12 | 0 | 0 | 0
+ink.tooru.bicobico.data.RecoveryTest | 13 | 0 | 0 | 0
+ink.tooru.bicobico.data.SubtitlesTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.data.TimelineSettingsTest | 14 | 0 | 0 | 0
+ink.tooru.bicobico.data.VideoTimelineTest | 19 | 0 | 0 | 0
+ink.tooru.bicobico.data.ViewingHistoryTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.data.WatchQueueTest | 4 | 0 | 0 | 0
+ink.tooru.bicobico.data.WebRequestsTest | 27 | 0 | 0 | 0
+ink.tooru.bicobico.ExampleUnitTest | 1 | 0 | 0 | 0
+ink.tooru.bicobico.HomeRecommendationsTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.InputInteractionTest | 16 | 0 | 0 | 0
+ink.tooru.bicobico.platform.NetworkProbeTest | 9 | 0 | 0 | 0
+ink.tooru.bicobico.player.CdnPlaybackTest | 10 | 0 | 0 | 0
+ink.tooru.bicobico.player.DepthBudgetTest | 7 | 0 | 0 | 0
+ink.tooru.bicobico.player.DetailTimelineTest | 7 | 0 | 0 | 0
+ink.tooru.bicobico.player.ManualCdnTest | 11 | 0 | 0 | 0
+ink.tooru.bicobico.player.PlaybackInfoTest | 4 | 0 | 0 | 0
+ink.tooru.bicobico.player.StereoClockTest | 6 | 0 | 0 | 0
+ink.tooru.bicobico.player.StereoPlaneTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.player.StereoTuningTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.player.TrackRoutesTest | 3 | 0 | 0 | 0
+ink.tooru.bicobico.player.ZipDepthTest | 2 | 0 | 0 | 0
+ink.tooru.bicobico.PlayerSizeTest | 19 | 0 | 0 | 0
+ink.tooru.bicobico.VideoFormatTest | 4 | 0 | 0 | 0

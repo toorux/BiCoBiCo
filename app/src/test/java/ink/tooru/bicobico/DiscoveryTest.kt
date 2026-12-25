@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiscoveryTest {
+    @Test fun liveFollowUsesReportedCountAndOnlyOnlineRooms() {
+        val page = followedRooms(JSONObject("""{"live_count":12,"list":[{"roomid":1,"live_status":1},
+            {"roomid":2,"live_status":0},{"roomid":3},{"roomid":1,"live_status":1}]}"""))
+        assertEquals(12,page.count)
+        assertEquals(listOf(1L),page.items.map { it.room })
+        assertNull(followedRooms(JSONObject()).count)
+    }
+
     @Test fun roomDirectoryDeduplicatesAndSkipsOffline() {
         val groups = liveGroups(JSONObject("""{"recommend_room_list":[{"roomid":1,"title":"A"}],
             "room_list":[{"module_info":{"title":"推荐直播"},"list":[{"roomid":1}]},
@@ -94,15 +102,24 @@ class DiscoveryTest {
             {"codec_name":"avc","current_qn":400,"accept_qn":[15000,30000,80],"base_url":"/a",
             "url_info":[{"host":"//a.bilivideo.com","extra":"?a=one%2Btwo&b=x%3D"}]}]}]}
         ]}}}""")
-        val hls = liveStream(data,400)!!
-        assertEquals(listOf(400,80),hls.options)
+        val first = liveStream(data)!!
+        assertEquals("flv",first.liveLines.first().format)
+        val hls = liveStream(data,"http_hls/fmp4/avc")!!
+        assertEquals(listOf(30000,15000,400,80),hls.options)
+        assertEquals("2K",hls.labels[15000])
+        assertEquals("4K 原画",liveQualityLabel(25000))
+        for (qn in listOf(15000,25000,30000)) {
+            assertEquals(qn.toString(),liveFields(1,qn,false)["qn"])
+            val actual = JSONObject(data.toString().replace("\"current_qn\":400","\"current_qn\":$qn"))
+            assertEquals(qn,liveStream(actual)!!.quality)
+        }
         assertEquals("https://a.bilivideo.com/a?a=one%2Btwo&b=x%3D",hls.url)
         assertEquals(2,hls.liveLines.size)
         val flv = hls.liveLine(hls.nextLiveLine(emptySet())!!)
         assertEquals("https://b.bilivideo.com/ok.flv",flv.url)
         assertNull(flv.nextLiveLine(setOf(0)))
         assertEquals(hls.url,flv.liveLine(0).url)
-        assertNull(liveStream(data,400) { false })
+        assertNull(liveStream(data) { false })
     }
 
     @Test fun closedRoomsAndChatRefusalStopRetries() {

@@ -101,6 +101,13 @@ class AccountIntegrationTest {
         val path = req.url.encodedPath
         val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
         val body = when (path) {
+            "/x/web-interface/history/cursor" -> if (req.url.queryParameter("max") == "0")
+                ok("""{"list":[{"history":{"oid":123,"business":"archive"},"view_at":456}]}""")
+                else ok("""{"list":[]}""")
+            "/x/msgfeed/unread" -> ok("""{"reply":1,"at":2,"like":3,"sys_msg":4}""")
+            "/session_svr/v1/session_svr/single_unread" -> ok("""{"follow_unread":1,"unfollow_unread":2,
+                "biz_msg_follow_unread":3,"biz_msg_unfollow_unread":4,"unfollow_push_msg":5,"custom_unread":6,
+                "dustbin_unread":100}""")
             "/x/safecenter/captcha/pre" -> ok("""{"recaptcha_token":"test-pre","gee_gt":"test-gt-id","gee_challenge":"test-challenge"}""")
             "/x/passport-login/captcha" -> ok("""{"token":"test-web","geetest":{"gt":"test-gt-id","challenge":"test-challenge"}}""")
             "/x/passport-login/web/sms/send" -> ok("""{"captcha_key":"test-web-ticket"}""")
@@ -170,6 +177,44 @@ class AccountIntegrationTest {
     private fun account(client: MobileClient? = config) =
         Account(prefs,store,transport,device,client,now = { clock },elapsed = { clock })
     private suspend fun Account.loginDual() = assertEquals(ScanStatus.Done,poll(begin()))
+
+    @Test fun historyAndRelationsUseControllerParameters() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val history = Destination(Shelf.HISTORY)
+        val page = a.library(history,null)
+        assertEquals("&max=123&view_at=456",page.next)
+        assertNull(a.library(history,page.next).next)
+        val historyUrls = requests.filter { it.url.encodedPath.endsWith("/history/cursor") }.map { it.url.query }
+        assertEquals(listOf("type=all&ps=20&max=0&view_at=0","type=all&ps=20&max=123&view_at=456"),historyUrls)
+        a.library(Destination(Shelf.FANS),"2")
+        assertEquals("/x/relation/fans",requests.last().url.encodedPath)
+        assertEquals("vmid=11&pn=2&ps=20&order=desc&order_type=attention",requests.last().url.query)
+        a.library(Destination(Shelf.FOLLOWING),null)
+        assertEquals("vmid=11&pn=1&ps=20&order=desc&order_type=",requests.last().url.query)
+        a.relation(42,1)
+        val req = requests.last()
+        assertEquals("POST",req.method)
+        assertEquals("https://space.bilibili.com/42/dynamic",req.header("Referer"))
+        assertEquals("https://space.bilibili.com",req.header("Origin"))
+        assertEquals("333.1387",JSONObject(req.url.queryParameter("x-bili-device-req-json")!!).getString("spmid"))
+        assertEquals(100,JSONObject(req.url.queryParameter("statistics")!!).getInt("appId"))
+    }
+
+    @Test fun unreadCountsIncludePrivateMessagesOnTheExactAuthorizedRoute() = runBlocking {
+        val a = account()
+        a.loginDual()
+        assertEquals(31,a.unread())
+        val req = requests.single { it.url.encodedPath.endsWith("/single_unread") }
+        assertEquals("GET",req.method)
+        assertEquals("api.vc.bilibili.com",req.url.host)
+        assertEquals("0",req.url.queryParameter("unread_type"))
+        assertEquals("333.1365",req.url.queryParameter("web_location"))
+        assertEquals("https://message.bilibili.com",req.header("Origin"))
+        assertTrue(req.header("Cookie").orEmpty().contains("SESSDATA=test11"))
+        assertFalse(webTarget(req.url.newBuilder().addPathSegment("other").build()))
+        assertFalse(webTarget(req.url.newBuilder().host("example.invalid").build()))
+    }
 
     @Test fun incompleteAssetBlocksBothNewLoginsWithoutNetwork() = runBlocking {
         for (contents in listOf(null,"","APP_KEY=\nAPP_SECRET=\n",identity + "APP_KEY=local",
@@ -1424,8 +1469,10 @@ class AccountIntegrationTest {
         assertTrue(error.message!!.contains("验证码未提交"))
         assertTrue(a.canSubmitSms(ticket,"123456",false))
         val calls = startedCalls.filter { it.request().url.host == "passport.bilibili.com" }
-        assertEquals(3,calls.size)
-        assertEquals(3,calls.map { it.request().tag(WireProgress::class.java)!! }.distinct().size)
+        assertEquals(4,calls.size)
+        assertEquals(1,calls.count { it.request().url.encodedPath.endsWith("/sms/send") })
+        assertEquals(3,calls.count { it.request().url.encodedPath.endsWith("/web/key") })
+        assertEquals(4,calls.map { it.request().tag(WireProgress::class.java)!! }.distinct().size)
         assertFalse(requests.any { it.url.encodedPath.endsWith("/login/sms") })
     }
 

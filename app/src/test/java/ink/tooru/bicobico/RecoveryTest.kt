@@ -15,6 +15,20 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 class RecoveryTest {
+    @Test fun gatewayResponsesArePassedThroughOnce() = runBlocking {
+        for (status in listOf(403,412,429,502,503,504)) {
+            val count = AtomicInteger()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                count.incrementAndGet()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(status).message("fixture").body("".toResponseBody()).build()
+            }.build()
+            val request = Request.Builder().url("https://example.invalid/test").build()
+            ApiCalls().execute(client,request).use { assertEquals(status,it.code) }
+            assertEquals(1,count.get())
+        }
+    }
+
     @Test fun viewportUsesActualHeightAndOffsets() {
         assertFalse(fillsViewport(900,0,510,false))
         assertTrue(fillsViewport(500,0,510,false))
@@ -170,7 +184,7 @@ class RecoveryTest {
             {"codec_name":"avc","current_qn":400,"base_url":"/f","url_info":[{"host":"//a.bilivideo.com"}]}]}]}
         ]}}}""")
         val audit = LiveAudit()
-        val stream = requireNotNull(liveStream(input,10000,audit = audit))
+        val stream = requireNotNull(liveStream(input,audit = audit))
         assertEquals(400,stream.quality)
         assertEquals(1,audit.addresses)
         assertEquals(4,audit.accepted)
@@ -178,7 +192,7 @@ class RecoveryTest {
         assertEquals(2,stream.nextLiveLine(emptySet(),true))
         assertEquals(3,stream.nextLiveLine(setOf(1,2),true))
         assertNull(stream.nextLiveLine(setOf(1,2,3)))
-        val preferred = requireNotNull(liveStream(input,400,"http_stream/flv/avc") { it == "avc" })
+        val preferred = requireNotNull(liveStream(input,"http_stream/flv/avc") { it == "avc" })
         assertEquals("flv",preferred.liveLines.first().format)
         assertEquals(3,preferred.liveLines.size)
         assertEquals("0,1,2",liveFields(1,0,false)["codec"])
