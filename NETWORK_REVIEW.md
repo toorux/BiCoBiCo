@@ -122,7 +122,7 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 发码成功后若公钥或登录返回 Retry-After 180，过去 61 秒，旧 data/MobileAuth.kt:195–198 仍拦截发码 119 秒 | pages/login/view.dart:480–486、pages/login/controller.dart:517–533,604–614 将发码倒计时与登录分开 | data/MobileAuth.kt:195–198、content/SmsLogin.kt:50–55 各自计时。localLimitPreservesNewTicketWithoutKeyReadOrPost、keyWaitKeepsTicketAndBlocksLoginOnly、rateHeadersDoNotTurnErrorsIntoSuccessfulGrants 验证等待期间不请求被限端点。模拟时间和响应，未发真实短信。
 动态请求遭拒后旧 content/AccountPage.kt:342–355 自动等待一次并重发。data/DynamicPages.kt:30–45,108–124 没有等待头时推算 10–60 秒，1 秒头会延长到 1.5 秒 | http/retry_interceptor.dart:15–54、http/dynamics.dart:36–69、pages/dynamics_tab/controller.dart:42–55。HTTP 拒绝返回错误，成功响应 loadNext 才追加翻页 | content/AccountPage.kt:342、data/DynamicPages.kt:30–34,98–114、data/WebRequests.kt:106–110,269–274。保留拒绝和缓存，只记录明确的等待。FeedTimelineTest、ProgressAndSpaceTest 改为验证请求次数、等待边界和手动恢复。服务端等待及在途合并属于本地保留项。
 直播读取中断时旧 content/WatchPage.kt:357–358,419–425 在 300 毫秒后换线路，失败三次后不再自动切换 | plugin/pl_player/controller.dart:964–972,1124–1135 重开当前直播媒体，pages/live_room/controller.dart:225–243 和 widgets/header_control.dart:439–460 处理手选线路 | data/PlaybackQuality.kt:141–150、content/WatchPage.kt:242–246,357–360,421–432。Media3 连接及读取错误 3 秒后重建同一媒体，切换或退出销毁旧协程。拒绝及 HTTP 错误不循环重开。保留 Media3 解码和首帧适配，已失败候选不重复使用。RecoveryTest 检查错误分类和等待值，非实网断线验证。
-账号设置 | pages/setting/view.dart:182–282，http/login.dart:513–527，pages/login/controller.dart:695–839 | content/AccountSettings.kt、data/Session.kt:1020–1056。按用户要求只有统一选择，保留旧分配直到明确选择。退出成功后移除对应本地双授权，仅本机退出不发请求，未代用户真实退出。不会远程撤销移动令牌。
+账号设置 | pages/setting/view.dart:182–282，http/login.dart:513–527，pages/login/controller.dart:695–839 | content/AccountSettings.kt、data/Session.kt:1020–1056。按用户要求只有统一选择，仅保留旧视频分配直到明确选择。退出成功后移除对应本地双授权，仅本机退出不发请求，未代用户真实退出。不会远程撤销移动令牌。
 
 旧测试修改依据为上表对应源码。保留原测试覆盖的失败与恢复动作，补查等待结束前后请求数量、两份表单和错误分类。动态及短信异常响应均为有协议依据的模拟条件，不作为线上故障记录。
 
@@ -168,3 +168,11 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 - data/MobileAuth.kt:502–553 原默认推荐取设备 APK 版本，http/video.dart:137–187 和 common/constants.dart:23–27 明确使用另一组推荐版本。修正后断言请求头、统计、查询签名、无 Cookie。自定义客户端没有通用上游版本映射，保留其配置。
 - data/DeviceInfo.kt:57–97、MobileDanmaku.kt:101–120、MobileIm.kt:292 统一修正弹幕与私信的两个 protobuf 构建号和 UA，包括未配置移动授权的匿名弹幕。依据 utils/accounts/grpc_headers.dart:13–82。MobileDanmakuTest 原断言固定 APK 23，改为解码后检查 2001100 和 2.0.1，同时验证匿名不带令牌。保留 PICO 型号、系统版本和真实网络。
 - 移动推荐与 gRPC 差异均是源码和模拟请求确认，没有证据证明它们线上也返回 86853。浏览器、媒体、WebSocket 和图像加载仍使用对应传输栈。影视相关推荐、移动续期、空间代表作、AliDNS 未找到同路径活动实现。旧用途分配下的详情身份、空间空页回退与直播备用目录等差异仍见清单。未替用户发送短信、私信或执行账号写入。
+
+## 当前账号与历史、推荐
+
+按用户最新要求，覆盖 PiliPlus utils/accounts/api_type.dart:7–103 的独立用途分配。此前 data/Accounts.kt:104 优先取各用途保存值。旧 HOME 或 HISTORY 指向其他账号或匿名时，重启后 data/Session.kt:251–253、532 的请求会话及 content/HomePage.kt:170、265、375 的缓存都可能与主账号不同。现在 Accounts.kt:104–108 统一解析主账号，独立 VIDEO 仍有效。前文分用途记录以本节为准。
+
+AccountIntegrationTest 保留冲突的旧配置，核对重启后的 Cookie、移动推荐凭据、心跳 CSRF、切号后迟到响应及游客零写入。旧测试中历史和推荐单独生效的预期按上述用户要求更新。分支 562 项、含其他改动的集成快照 591 项全部通过。快照额外覆盖番剧、评论与回复在旧历史分配下使用主账号。
+
+B3110 独立测试版刷新后，当前账号缓存更新，18 个缓存标题在首页可见，另一账号和游客缓存均未改变。未代用户切换真实账号或上报播放进度。未在该设备证实此前推荐兴趣偏差由账号分配引起。
