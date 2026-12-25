@@ -80,16 +80,18 @@ internal class WebWait(val until: Long, val code: Int) {
 }
 
 // Public and legacy endpoints have no fixed stage. Never retain query parameters.
-internal class EndpointLimits {
+internal class EndpointWait(val seconds: Long, code: Int, val local: Boolean) :
+    ServiceError("请求受限（$code），请 $seconds 秒后重试",code,recoverable = false)
+
+internal class EndpointLimits(private val elapsed: () -> Long = { System.nanoTime()/1_000_000 }) {
     private val waits = mutableMapOf<String,WebWait>()
 
     @Synchronized fun check(url: okhttp3.HttpUrl) {
-        val now = System.currentTimeMillis()
+        val now = elapsed()
         val key = url.host + url.encodedPath
         val wait = waits[key] ?: return
         if (wait.until <= now) { waits.remove(key); return }
-        throw ServiceError("请求受限（${wait.code}），请 ${(wait.until-now-1)/1000+1} 秒后重试",wait.code,
-            recoverable = false)
+        throw EndpointWait((wait.until-now-1)/1000+1,wait.code,true)
     }
 
     @Synchronized fun record(url: okhttp3.HttpUrl, status: Int, after: String?, feed: Boolean = false) {
@@ -98,11 +100,11 @@ internal class EndpointLimits {
         val limit = feedLimit(status,after,time)
         if (feed && limit != null) throw limit
         val delay = limit?.waitMs ?: retryDelay(after,time) ?: return
-        val until = time + delay.coerceAtMost(Long.MAX_VALUE-time)
+        val start = elapsed()
+        val until = start + delay.coerceAtMost(Long.MAX_VALUE-start)
         val key = url.host + url.encodedPath
         if ((waits[key]?.until ?: 0) < until) waits[key] = WebWait(until,status)
-        val reason = if (status == -352) "需要验证" else "请求受限"
-        throw ServiceError("$reason（$status），请稍后重试",status,recoverable = false)
+        throw EndpointWait((delay-1)/1000+1,status,false)
     }
 }
 

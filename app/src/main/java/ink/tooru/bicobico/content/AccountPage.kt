@@ -45,16 +45,23 @@ private fun QrLogin(account: Account, cancel: () -> Unit) {
             status = "请用哔哩哔哩手机客户端扫码"
             val deadline = scan.deadline
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                delay(if (scan.mobile) 1000 else 2500)
+                delay(minOf(scan.retryMs,deadline-android.os.SystemClock.elapsedRealtime()))
                 when (account.poll(scan)) {
-                    ScanStatus.Waiting -> Unit
-                    ScanStatus.Confirm -> { qr = null; status = "已扫码，请在手机上确认登录" }
+                    ScanStatus.Waiting -> status = if (scan.interrupted) "连接中断，正在重试…" else "请用哔哩哔哩手机客户端扫码"
+                    ScanStatus.Confirm -> { qr = null; status = if (scan.interrupted) "已扫码，正在恢复连接…" else "已扫码，请在手机上确认登录" }
                     ScanStatus.Expired -> break
                     ScanStatus.Done -> return@LaunchedEffect
                 }
             }
             status = "二维码已过期"
-        } catch (e: Exception) { status = e.readable() }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            status = when (e) {
+                is AuthFailure, is EndpointWait -> e.message.orEmpty()
+                is ServiceError -> if (e.status == -105) "账号需要进一步验证" else "扫码登录失败，请重新获取二维码"
+                else -> "无法获取扫码授权，请稍后重试"
+            }
+        }
         finally { active?.let(account::cancelScan) }
         qr = null
         failed = true
@@ -97,10 +104,22 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
     if (loggingIn) { Login(account) { loggingIn = false }; return }
     @Composable
     fun loginPrompt() {
+        var choosing by remember { mutableStateOf(false) }
+        if (choosing) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Action("返回") { choosing = false }
+                AccountSettings(account) { loggingIn = true }
+            }
+            return
+        }
         Column(Modifier.fillMaxSize(),horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp,Alignment.CenterVertically)) {
             Icon(painterResource(R.drawable.ic_person_fill),null,Modifier.size(46.dp),tint = secondary)
-            Text("请先登录",color = primary,fontWeight = FontWeight.Bold,fontSize = 23.sp)
+            if (account.accounts.users.isNotEmpty()) {
+                Text("当前用途未登录，可选择已保存的账号或保持匿名",color = primary,fontSize = 20.sp)
+                Action("账号与用途",true) { choosing = true }
+            } else Text("请先登录",color = primary,fontWeight = FontWeight.Bold,fontSize = 23.sp)
             account.problem?.let { Text(it,color = secondary,fontSize = 16.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (account.problem != null) RefreshButton("重试登录") { scope.launch { account.restore() } }

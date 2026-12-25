@@ -63,13 +63,13 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
         for (purpose in Purpose.entries) {
             val selected = accounts.choices[purpose]
             val current = accounts.users[accounts.id(purpose)]
-            Text(purpose.title + " · " + (current?.profile?.name ?: "匿名"),color = primary,fontSize = 17.sp)
+            Text(purpose.title + " · " + (current?.profile?.name ?: if (purpose == Purpose.MAIN && selected == null) "未设置" else "匿名"),color = primary,fontSize = 17.sp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (purpose != Purpose.MAIN) Action("跟随主账号",selected == null) {
                     runAction { account.assign(purpose,null) }
                 }
-                Action("匿名",selected == 0L || purpose == Purpose.MAIN && selected == null) {
+                Action("匿名",selected == 0L) {
                     runAction { account.assign(purpose,0) }
                 }
                 for ((id,item) in accounts.users) {

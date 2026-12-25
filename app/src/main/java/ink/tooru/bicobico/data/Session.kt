@@ -77,6 +77,9 @@ internal class SignedOut : Exception()
 internal class Scan(val url: String, val key: String, val mobile: Boolean = false,
                     val owner: WebRequests? = null, val deadline: Long = Long.MAX_VALUE) {
     val polling = Mutex()
+    var confirmed = false
+    var retryMs = 1000L
+    var interrupted = false
 }
 internal enum class ScanStatus { Waiting, Confirm, Expired, Done }
 internal fun scanStatus(code: Int) = when (code) {
@@ -201,7 +204,7 @@ internal class Account(
     private val writeHttp = http.newBuilder().retryOnConnectionFailure(false).build()
     private val resumeHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
     private val mobile = config?.let {
-        MobileApi(it,http,now)
+        MobileApi(it,http,now,device,EndpointLimits(elapsed))
     }
     val supportsMobile get() = mobile != null
     var mobileFeed by mutableStateOf(supportsMobile && preferences.getBoolean("mobileFeed",false))
@@ -364,21 +367,32 @@ internal class Account(
     @Volatile private var currentScan: Scan? = null
     private fun loginApi() = mobile ?: throw ServiceError(LOGIN_UNAVAILABLE)
 
+    private var scanGeneration = 0L
     suspend fun begin(): Scan {
-        currentScan = null
+        val generation = synchronized(vault) {
+            currentScan = null
+            ++scanGeneration
+        }
         val owner = web
         val deadline = elapsed() + 180000
         val scan = loginApi().begin()
-        owner.checkSession()
-        return Scan(scan.url,scan.key,scan.mobile,owner,deadline).also { currentScan = it }
+        currentCoroutineContext().ensureActive()
+        return synchronized(vault) {
+            owner.checkSession()
+            if (generation != scanGeneration) throw CancellationException()
+            Scan(scan.url,scan.key,scan.mobile,owner,deadline).also { currentScan = it }
+        }
     }
 
     suspend fun poll(scan: Scan): ScanStatus {
-        if (!scan.polling.tryLock()) return ScanStatus.Waiting
+        if (!scan.polling.tryLock()) return if (scan.confirmed) ScanStatus.Confirm else ScanStatus.Waiting
         return try {
             if (currentScan !== scan) ScanStatus.Expired else pollOnce(scan).also {
                 if (it == ScanStatus.Expired || it == ScanStatus.Done) cancelScan(scan)
             }
+        } catch (e: Exception) {
+            cancelScan(scan)
+            throw e
         } finally { scan.polling.unlock() }
     }
 
@@ -390,9 +404,26 @@ internal class Account(
         val owner = requireNotNull(scan.owner)
         owner.checkSession()
         if (elapsed() >= scan.deadline) return ScanStatus.Expired
-        val result = loginApi().poll(scan)
+        val result = try { loginApi().poll(scan) }
+        catch (e: ServiceError) {
+            if (currentScan !== scan || elapsed() >= scan.deadline) return ScanStatus.Expired
+            val recover = when (e) {
+                is WireFailure -> (e.cause as? java.io.IOException)?.transient() == true
+                is EndpointWait -> e.status == 429 || e.status in 500..599
+                else -> e.recoverable && (e.status in 500..599 || e.status in 86000..86999)
+            }
+            if (!recover) throw e
+            scan.interrupted = true
+            scan.retryMs = if (e is EndpointWait) e.seconds.coerceAtMost(180)*1000
+                else (scan.retryMs*2).coerceAtMost(8000)
+            return if (scan.confirmed) ScanStatus.Confirm else ScanStatus.Waiting
+        }
+        if (currentScan !== scan || elapsed() >= scan.deadline) return ScanStatus.Expired
+        scan.interrupted = false
+        scan.retryMs = 1000
+        if (result.status == ScanStatus.Confirm) scan.confirmed = true
         result.issued?.let { signIn(it.cookies,owner,it.token,scan) }
-        return result.status
+        return if (result.status == ScanStatus.Waiting && scan.confirmed) ScanStatus.Confirm else result.status
     }
 
     private suspend fun verifiedLogin(owner: WebRequests, input: List<Cookie>, token: MobileToken?): Identity {
@@ -420,8 +451,7 @@ internal class Account(
             owner.checkSession()
             verifiedLogin(owner,input,token)
         } catch (e: Exception) {
-            if (sms != null) throw AuthFailure.wrap(AuthStage.ACCOUNT_CHECK,e)
-            throw e
+            throw AuthFailure.wrap(AuthStage.ACCOUNT_CHECK,e)
         }
         try {
             loginLock.withLock {
@@ -443,8 +473,7 @@ internal class Account(
                 }
             }
         } catch (e: Exception) {
-            if (sms != null) throw AuthFailure.wrap(AuthStage.ACCOUNT_SAVE,e)
-            throw e
+            throw AuthFailure.wrap(AuthStage.ACCOUNT_SAVE,e)
         }
     }
 
@@ -578,12 +607,20 @@ internal class Account(
     private val smsLock = Mutex()
     @Volatile private var activeSms: SmsTicket? = null
     @Volatile private var smsRetryAt = 0L
-    fun smsWaitSeconds() = ((smsRetryAt-elapsed()+999)/1000).coerceIn(0,60).toInt()
+    fun smsWaitSeconds() = ((smsRetryAt-elapsed()+999)/1000).coerceIn(0,Int.MAX_VALUE.toLong()).toInt()
     fun cancelSms() = synchronized(vault) { activeSms = null }
 
+    fun validSms(ticket: SmsTicket) =
+        ticket === activeSms && ticket.owner === web && elapsed() < ticket.deadline
+
+    fun canSubmitSms(ticket: SmsTicket?, code: String, busy: Boolean) =
+        !busy && ticket != null && !ticket.submitted && validSms(ticket) && code.matches(Regex("[0-9]{4,8}"))
+
     private fun checkSms(ticket: SmsTicket) {
-        if (ticket !== activeSms || ticket.owner !== web || elapsed() >= ticket.deadline)
-            throw ServiceError("短信验证已过期，请重新获取")
+        if (!validSms(ticket)) {
+            synchronized(vault) { if (activeSms === ticket) activeSms = null }
+            throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.STATE,"短信验证码已过期，请重新获取")
+        }
     }
 
     suspend fun requestSms(number: SmsNumber, verify: suspend (Challenge) -> Proof): SmsTicket {
@@ -614,22 +651,26 @@ internal class Account(
     }
 
     private suspend fun mobileSms(ticket: SmsTicket, api: MobileApi, verify: suspend (Challenge) -> Proof): String {
-        val sessionId = smsSessionId(api.config.buvid ?: api.config.localId,now())
+        var lastTimestamp = 0L
         val seen = mutableSetOf<String>()
         var proof: Proof? = null
         while (true) {
             currentCoroutineContext().ensureActive()
             checkSms(ticket)
-            // Keep a cooldown even if the network fails after the server received the request.
-            smsRetryAt = elapsed()+60_000
+            lastTimestamp = maxOf(lastTimestamp+1,now())
+            val sessionId = smsSessionId(api.config.buvid ?: api.config.localId,lastTimestamp)
             val reply = try {
-                api.sendSms(ticket.number,sessionId,proof,device) { checkSms(ticket) }
+                api.sendSms(ticket.number,sessionId,proof,device,
+                    dispatch = { smsRetryAt = elapsed()+60_000 },
+                    challenged = { smsRetryAt = 0L }) { checkSms(ticket) }
             } catch (e: Exception) {
+                if (e is WireFailure && e.phase == WirePhase.CONNECT) smsRetryAt = 0L
+                val wait = e as? EndpointWait ?: (e.cause as? EndpointWait)
+                if (wait != null) smsRetryAt = elapsed()+wait.seconds.coerceAtMost(Int.MAX_VALUE.toLong())*1000
                 throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
             }
             reply.key?.let { return it }
             val challenge = requireNotNull(reply.challenge)
-            smsRetryAt = 0L // A definite challenge is not an accepted SMS.
             if (seen.size >= 3 || !seen.add(challenge.challenge))
                 throw AuthFailure.create(AuthStage.HUMAN_VERIFY,AuthKind.STATE,
                     "安全验证重复，请稍后重新获取")

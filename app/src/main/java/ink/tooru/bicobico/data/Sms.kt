@@ -77,7 +77,7 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("buvid",config.buvid ?: config.localId)
     put("channel",config.channel ?: "master")
     config.appId?.let {
-        put("statistics",org.json.JSONObject().put("appId",it).put("platform","android")
+        put("statistics",org.json.JSONObject().put("appId",it).put("platform",3)
             .put("version",device.version).put("abtest","").toString())
     }
     put("mobi_app",config.mobiApp)
@@ -87,7 +87,7 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("s_locale",locale)
     put("disable_rcmd","0")
     if (login) {
-        put("device","phone")
+        put("device","headset")
         put("from_pv","main.my-information.my-login.0.click")
         put("from_url",encodePart("bilibili://user_center/mine"))
         put("device_id",deviceId)
@@ -99,6 +99,7 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
 
 internal fun loginRequest(device: DeviceInfo, config: MobileClient) = okhttp3.Request.Builder()
     .header("buvid",config.buvid ?: config.localId)
+    .header("Referer","https://www.bilibili.com/")
     .header("env","prod")
     .header("x-bili-aurora-eid","")
     .header("x-bili-aurora-zone","")

@@ -20,6 +20,7 @@ import ink.tooru.bicobico.data.SmsTicket
 import ink.tooru.bicobico.data.DialPrefix
 import ink.tooru.bicobico.data.dialPrefixes
 import ink.tooru.bicobico.platform.VerifyActivity
+import ink.tooru.bicobico.platform.verifyWithRetry
 import kotlinx.coroutines.*
 
 @Composable
@@ -32,6 +33,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf<SmsTicket?>(null) }
     var remaining by remember { mutableIntStateOf(account.smsWaitSeconds()) }
+    var retryVerification by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -42,6 +44,15 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         ticket = null
         code = ""
         message = ""
+    }
+    LaunchedEffect(ticket,busy) {
+        val current = ticket ?: return@LaunchedEffect
+        if (busy) return@LaunchedEffect
+        while (account.validSms(current)) delay(500)
+        if (ticket === current && !busy) {
+            reset()
+            message = "短信验证码已过期，请重新获取"
+        }
     }
     fun submit(stage: AuthStage, block: suspend () -> Unit) {
         if (busy) return
@@ -84,8 +95,16 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
                     reset()
                     message = "正在申请验证码…"
                     ticket = account.requestSms(requireNotNull(number)) { challenge ->
-                        message = "请完成安全验证"
-                        VerifyActivity.verify(context,challenge).also { message = "正在提交验证…" }
+                        verifyWithRetry(open = {
+                            message = "请完成安全验证"
+                            VerifyActivity.verify(context,challenge)
+                        },retry = {
+                            message = "验证加载失败，可重试当前验证"
+                            val choice = CompletableDeferred<Boolean>()
+                            retryVerification = choice
+                            try { withTimeoutOrNull(30_000) { choice.await() } == true }
+                            finally { retryVerification = null }
+                        }).also { message = "正在提交验证…" }
                     }
                     message = "验证码已发送，请在本机输入"
                 }
@@ -96,10 +115,11 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         if (status.isNotBlank()) Text(status, color = secondary, fontSize = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Action("取消", onClick = cancel)
-            Action("登录", true, !busy && ticket != null && code.length in 4..8) {
+            retryVerification?.let { choice -> Action("重新验证") { choice.complete(true) } }
+            Action("登录", true, account.canSubmitSms(ticket,code,busy)) {
                 ticket?.let { current -> submit(AuthStage.LOGIN_RESPONSE) {
                     try { account.login(current,code) }
-                    finally { if (current.submitted) { ticket = null; code = "" } }
+                    finally { if (current.submitted || !account.validSms(current)) { ticket = null; code = "" } }
                 } }
             }
         }

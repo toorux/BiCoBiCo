@@ -85,9 +85,12 @@ class AccountIntegrationTest {
     private val requests = CopyOnWriteArrayList<Request>()
     private val images = """{"img_url":"https://example.org/${"a".repeat(32)}.png","sub_url":"https://example.org/${"b".repeat(32)}.png"}"""
     private fun ok(data: String) = """{"code":0,"data":$data}"""
+    private var beforeRequest: (Request) -> Unit = {}
+    private var decorate: Response.Builder.(String) -> Unit = {}
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         val req = chain.request()
         requests.add(req)
+        beforeRequest(req)
         val path = req.url.encodedPath
         val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
         val body = when (path) {
@@ -142,6 +145,7 @@ class AccountIntegrationTest {
         else body
         Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("local")
             .body(reply.toResponseBody()).apply {
+                decorate(path)
                 if (path == "/x/passport-login/web/qrcode/poll" || path == "/x/passport-login/web/login/sms")
                     addHeader("Set-Cookie","SESSDATA=test$mid; Domain=bilibili.com; Path=/; Secure")
                 if (path == RequestStage.NAV.path) navCookie?.let { addHeader("Set-Cookie",it) }
@@ -235,6 +239,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        a.assign(Purpose.MAIN,22)
         a.assign(Purpose.HOME,11)
         assertEquals("BVtest",a.recommendations(0,false).single().bvid)
         assertTrue(requests.last().url.queryParameter("access_key") == "test-access-11")
@@ -469,10 +474,12 @@ class AccountIntegrationTest {
         code = 0
         assertEquals(ScanStatus.Done,a.poll(scan))
         assertEquals(11L,a.user!!.id)
-        assertTrue(requests.take(4).all { it.header("Cookie") == null && it.body!!.isOneShot() && it.url.queryParameter("sign") != null })
+        val qr = requests.filter { it.url.encodedPath.contains("/qrcode/") }
+        assertEquals(4,qr.size)
+        assertTrue(qr.all { it.header("Cookie")!!.contains("buvid3=test") && it.body!!.isOneShot() && it.url.queryParameter("sign") != null })
         // Independent vectors for the fixture's timestamp, sorted fields and synthetic key pair.
-        assertTrue(requests.first().url.queryParameter("sign") == "5110a18489c967de78f83cfd26a4faaa")
-        assertTrue(requests[1].url.queryParameter("sign") == "c70a71bb1ec14193dc8cb036b3acaaea")
+        assertTrue(qr.first().url.queryParameter("sign") == "5110a18489c967de78f83cfd26a4faaa")
+        assertTrue(qr[1].url.queryParameter("sign") == "c70a71bb1ec14193dc8cb036b3acaaea")
         assertFalse(disk!!.decodeToString().contains("test-access"))
         val restored = account()
         restored.restore()
@@ -501,7 +508,7 @@ class AccountIntegrationTest {
         }
     }
 
-    @Test fun smsContinuesDistinctChallengesWithOneSessionAndOneFinalSend() = runBlocking {
+    @Test fun smsRotatesSessionAfterEachChallengeAndSendsOnce() = runBlocking {
         var calls = 0
         onSend = { if (++calls <= 2) challengeReply(calls) else sentReply }
         keyFailures = 1
@@ -523,7 +530,8 @@ class AccountIntegrationTest {
         assertTrue(fields.first()["recaptcha_token"] == null)
         assertTrue(fields.last()["recaptcha_token"] == "fixture-2")
         assertTrue(fields.last()["gee_validate"] == "test-validate")
-        assertTrue(fields.all { it["login_session_id"] == smsSessionId(config.localId,clock-360_000) })
+        assertEquals((0..2).map { smsSessionId(config.localId,clock-360_000+it*180_000) },
+            fields.map { it["login_session_id"] })
         a.login(ticket,"123456")
         assertEquals(2,requests.count { it.url.encodedPath.endsWith("/web/key") })
         assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
@@ -613,7 +621,7 @@ class AccountIntegrationTest {
         val a = account()
         a.enableMobileFeed(true)
         val ticket = a.sendTestSms()
-        assertEquals(listOf(sendPath),requests.map { it.url.encodedPath })
+        assertEquals(listOf(RequestStage.CONTEXT.path,sendPath),requests.map { it.url.encodedPath })
         a.login(ticket,"123456")
         val login = requests.single { it.url.encodedPath.endsWith("/login/sms") }
         val dt = java.util.Base64.getDecoder().decode(java.net.URLDecoder.decode(login.fields().getValue("dt"),"UTF-8"))
@@ -639,7 +647,8 @@ class AccountIntegrationTest {
         val login = requests.single { it.url.encodedPath.endsWith("/login/sms") }
         val fields = login.fields()
         assertEquals("prod",login.header("env"))
-        assertEquals("phone",fields["device"])
+        assertEquals("headset",fields["device"])
+        assertEquals(3,JSONObject(fields.getValue("statistics")).get("platform"))
         assertEquals("bilibili%3A%2F%2Fuser_center%2Fmine",fields["from_url"])
         assertTrue(login.header("app-key") == config.mobiApp)
         assertTrue(login.header("buvid") == "fixture-local")
@@ -697,7 +706,7 @@ class AccountIntegrationTest {
             val a = account(client)
             assertTrue(a.supportsMobile)
             a.loginDual()
-            val qr = requests.first().url
+            val qr = requests.first { it.url.encodedPath.endsWith("/auth_code") }.url
             assertEquals(app,qr.queryParameter("mobi_app"))
             assertEquals(qrLocalId,qr.queryParameter("local_id"))
             val poll = requests.first { it.url.encodedPath.endsWith("/poll") }.url
@@ -833,7 +842,7 @@ class AccountIntegrationTest {
         val passport = requests.filter { it.url.host == "passport.bilibili.com" }
         assertEquals(listOf(sendPath,"/x/passport-login/web/key",
             "/x/passport-login/login/sms"),passport.map { it.url.encodedPath })
-        assertTrue(passport.all { it.url.query == null && it.header("Cookie") == null &&
+        assertTrue(passport.all { it.url.query == null && it.header("Cookie")!!.contains("buvid4=test") &&
             it.header("authorization") == null })
         fun body(request: Request): String {
             assertTrue(request.body!!.isOneShot())
@@ -889,6 +898,11 @@ class AccountIntegrationTest {
         val original = disk
         val owner = a.web
         val mutations = listOf<(org.json.JSONObject) -> Unit>(
+            { (it.optJSONObject("token_info") ?: it).put("access_token","") },
+            { (it.optJSONObject("token_info") ?: it).put("refresh_token","") },
+            { it.getJSONObject("cookie_info").getJSONArray("cookies").put(JSONObject().put("name","SESSDATA").put("value","other")) },
+            { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(1).put("domain","invalid.example") },
+            { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(0).put("value","22") },
             { (it.optJSONObject("token_info") ?: it).remove("access_token") },
             { (it.optJSONObject("token_info") ?: it).remove("refresh_token") },
             { (it.optJSONObject("token_info") ?: it).put("expires_in",0) },
@@ -1025,6 +1039,8 @@ class AccountIntegrationTest {
         val old = a.begin()
         a.loginDual()
         assertEquals(ScanStatus.Expired,a.poll(old))
+        assertEquals(11L,a.user!!.id)
+        a.assign(Purpose.MAIN,22)
         assertEquals(22L,a.user!!.id)
     }
 
@@ -1033,6 +1049,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        a.assign(Purpose.MAIN,22)
         a.assign(Purpose.HISTORY,11)
         a.assign(Purpose.HOME,0)
         a.assign(Purpose.VIDEO,11)
@@ -1101,14 +1118,14 @@ class AccountIntegrationTest {
         assertEquals(cookies,mergeCookies(cookies,listOf(hostOnly),clock))
         val remove = Cookie.parse(navUrl,"SESSDATA=; Max-Age=0; Domain=bilibili.com; Path=/")!!
         assertNull(mergeCookies(cookies,listOf(remove),clock).header(navUrl,clock))
-        var count = 0
+        val paths = mutableListOf<String>()
         val fake = OkHttpClient.Builder().addInterceptor {
-            count++
+            paths.add(it.request().url.encodedPath)
             Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(307).message("redirect")
                 .header("Location","https://example.org/").body("".toResponseBody()).build()
         }.build()
         assertTrue(runCatching { MobileApi(config,fake) { clock }.begin() }.isFailure)
-        assertEquals(1,count)
+        assertEquals(listOf(RequestStage.CONTEXT.path,"/x/passport-tv-login/qrcode/auth_code"),paths)
     }
     @Test fun sameCidRealRequestBuildersAndFakeWireResponses() = runBlocking {
         val a = account()
@@ -1345,5 +1362,233 @@ class AccountIntegrationTest {
         assertNotNull(other.videoWeb.auth)
         assertFalse(other.canRevoke(11))
         assertFalse(other.matches(other.accounts.users.getValue(11).mobile!!))
+    }
+
+    @Test fun connectionSendAndResponseFailuresNeverReplayOrLeak() = runBlocking {
+        for (phase in listOf(WirePhase.CONNECT,WirePhase.SEND,WirePhase.RECEIVE)) {
+            for (sending in listOf(true,false)) {
+                requests.clear()
+                val a = account()
+                val path = if (sending) sendPath else "/x/passport-login/login/sms"
+                beforeRequest = { request ->
+                    if (request.url.encodedPath == path) {
+                        val progress = request.tag(WireProgress::class.java)!!
+                        progress.phase = phase
+                        if (phase == WirePhase.CONNECT) throw java.net.ConnectException("private")
+                        throw java.net.SocketTimeoutException("private")
+                    }
+                }
+                val ticket = if (sending) null else a.sendTestSms()
+                val error = runCatching {
+                    if (ticket == null) a.sendTestSms() else a.login(ticket,"123456")
+                }.exceptionOrNull() as AuthFailure
+                assertFalse(error.message!!.contains("private"))
+                assertTrue(error.cause!!.cause is IOException)
+                assertTrue(error.message!!.contains(when (phase) {
+                    WirePhase.CONNECT -> "连接失败"
+                    WirePhase.SEND -> "发送超时"
+                    else -> "等待响应超时"
+                }))
+                if (phase != WirePhase.CONNECT) assertTrue(error.message!!.contains(if (sending) "先查看短信" else "结果不明"))
+                if (ticket != null) assertEquals(phase == WirePhase.CONNECT,a.canSubmitSms(ticket,"123456",false))
+                else assertEquals(if (phase == WirePhase.CONNECT) 0 else 60,a.smsWaitSeconds())
+                assertEquals(1,requests.count { it.url.encodedPath == path })
+            }
+        }
+    }
+
+    @Test fun expiryBeforeAndDuringKeyReadDisablesLogin() = runBlocking {
+        for (during in listOf(false,true)) {
+            requests.clear()
+            val a = account()
+            val ticket = a.sendTestSms()
+            clock += 299999
+            assertTrue(a.canSubmitSms(ticket,"123456",false))
+            assertFalse(a.canSubmitSms(ticket,"123456",true))
+            if (!during) clock++
+            beforeRequest = { if (it.url.encodedPath.endsWith("/web/key")) clock++ }
+            val error = runCatching { a.login(ticket,"123456") }.exceptionOrNull() as AuthFailure
+            assertTrue(error.message!!.contains("重新获取"))
+            assertFalse(a.canSubmitSms(ticket,"123456",false))
+            assertEquals(if (during) 1 else 0,requests.count { it.url.encodedPath.endsWith("/web/key") })
+            assertTrue(requests.none { it.url.encodedPath.endsWith("/login/sms") })
+            assertEquals(0,a.smsWaitSeconds())
+        }
+    }
+
+    @Test fun localLimitPreservesNewTicketWithoutKeyReadOrPost() = runBlocking {
+        val a = account()
+        decorate = { if (it.endsWith("/login/sms")) code(429).header("Retry-After","180") }
+        val first = a.sendTestSms()
+        assertTrue(runCatching { a.login(first,"123456") }.isFailure)
+        assertTrue(first.submitted)
+        clock += 60000
+        decorate = {}
+        val ticket = a.sendTestSms()
+        val count = requests.size
+        val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
+        assertTrue(failure!!.message!!.contains("120 秒"))
+        assertEquals(count,requests.size)
+        assertTrue(a.canSubmitSms(ticket,"123456",false))
+        clock += 120000
+        a.login(ticket,"123456")
+        assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+    }
+
+    @Test fun qrRecoversWithoutLosingConfirmationOrReplayingFinalGrant() = runBlocking {
+        val a = account()
+        val scan = a.begin()
+        val end = scan.deadline
+        code = 86039
+        assertEquals(ScanStatus.Waiting,a.poll(scan))
+        beforeRequest = { throw java.net.SocketTimeoutException() }
+        assertEquals(ScanStatus.Waiting,a.poll(scan))
+        assertEquals(2000L,scan.retryMs)
+        beforeRequest = {}
+        code = 86090
+        assertEquals(ScanStatus.Confirm,a.poll(scan))
+        decorate = { code(503).header("Retry-After","12") }
+        assertEquals(ScanStatus.Confirm,a.poll(scan))
+        assertEquals(12000L,scan.retryMs)
+        val count = requests.size
+        assertEquals(ScanStatus.Confirm,a.poll(scan))
+        assertEquals(count,requests.size)
+        clock += 12000
+        decorate = {}
+        code = 86099
+        assertEquals(ScanStatus.Confirm,a.poll(scan))
+        assertEquals(end,scan.deadline)
+        code = 0
+        assertEquals(ScanStatus.Done,a.poll(scan))
+        val late = a.begin()
+        beforeRequest = { a.cancelScan(late) }
+        assertEquals(ScanStatus.Expired,a.poll(late))
+        beforeRequest = {}
+        val terminal = a.begin()
+        missing = true
+        assertTrue(runCatching { a.poll(terminal) }.isFailure)
+        assertEquals(ScanStatus.Expired,a.poll(terminal))
+        assertEquals(1,requests.count { it.url.encodedPath == RequestStage.NAV.path })
+    }
+
+    @Test fun verificationFailureCloseAndTimeoutDoNotSendAgain() = runBlocking {
+        val a = account()
+        onSend = { """{"code":-105,"data":{}}""" }
+        beforeRequest = { if (it.url.encodedPath.endsWith("/pre")) throw IOException() }
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertEquals(0,a.smsWaitSeconds())
+        beforeRequest = {}
+        onSend = { challengeReply(1) }
+        for ((index,kind) in listOf(AuthKind.SERVICE,AuthKind.STATE,AuthKind.TIMEOUT).withIndex()) {
+            val error = runCatching {
+                a.requestSms(testNumber) {
+                    val verification = ink.tooru.bicobico.platform.Verification()
+                    if (index == 0) verification.failed()
+                    if (index == 1) verification.close()
+                    verification.await(10)
+                }
+            }.exceptionOrNull() as AuthFailure
+            assertEquals(kind,error.kind)
+            assertEquals(0,a.smsWaitSeconds())
+            assertEquals(index+2,requests.count { it.url.encodedPath == sendPath })
+        }
+    }
+
+    @Test fun challengeRegistrationRateLimitSurvivesReopening() = runBlocking {
+        val a = account()
+        onSend = { """{"code":-105,"data":{}}""" }
+        decorate = { if (it.endsWith("/captcha/pre")) code(429).header("Retry-After","135") }
+        val failure = runCatching { a.sendTestSms() }.exceptionOrNull() as AuthFailure
+        assertEquals(AuthStage.HUMAN_VERIFY,failure.stage)
+        assertEquals(AuthKind.RATE_LIMIT,failure.kind)
+        a.cancelSms()
+        assertEquals(135,a.smsWaitSeconds())
+        clock += 134999
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertEquals(1,requests.count { it.url.encodedPath == sendPath })
+        clock++
+        onSend = { sentReply }
+        a.sendTestSms()
+        assertEquals(60,a.smsWaitSeconds())
+    }
+
+    @Test fun retryWidgetKeepsChallengeAndOnlySubmitsCompletedProof() = runBlocking {
+        val a = account()
+        var calls = 0
+        var opened = 0
+        onSend = { if (++calls == 1) challengeReply(1) else sentReply }
+        a.requestSms(testNumber) { challenge ->
+            ink.tooru.bicobico.platform.verifyWithRetry(open = {
+                assertEquals(1,calls)
+                if (opened++ == 0) throw AuthFailure.create(AuthStage.HUMAN_VERIFY,AuthKind.SERVICE,"fixture")
+                proof(challenge)
+            },retry = { true })
+        }
+        assertEquals(2,opened)
+        assertEquals(2,calls)
+        val sends = requests.filter { it.url.encodedPath == sendPath }.map { it.fields() }
+        assertNotEquals(sends[0]["login_session_id"],sends[1]["login_session_id"])
+    }
+
+    @Test fun visitorContextIsScopedAndCannotAcquireAccountCookies() = runBlocking {
+        val a = account()
+        a.loginDual()
+        decorate = { if (it == sendPath) {
+            addHeader("Set-Cookie","b_lsid=visitor; Path=/x/passport-login/web; Secure")
+            addHeader("Set-Cookie","SESSDATA=poison; Path=/; Secure")
+            addHeader("Set-Cookie","buvid_fp=wrong; Domain=example.org; Path=/")
+        } }
+        a.login(a.sendTestSms(),"123456")
+        val login = requests.filter { it.url.host == "passport.bilibili.com" }
+        assertEquals(5,login.size)
+        for (r in login) {
+            assertEquals("https://www.bilibili.com/",r.header("Referer"))
+            assertEquals(config.mobiApp,r.header("app-key"))
+            val cookie = r.header("Cookie")!!
+            assertTrue(cookie.contains("b_nut=1700000000"))
+            assertEquals(r.url.encodedPath.endsWith("/web/key"),cookie.contains("visitor"))
+            assertFalse(cookie.contains("SESSDATA") || cookie.contains("wrong"))
+        }
+        // One login visitor plus a fresh Web context for each independent Nav check.
+        val contexts = requests.filter { it.url.encodedPath == RequestStage.CONTEXT.path }
+        assertEquals(3,contexts.size)
+        assertTrue(contexts.all { it.header("Cookie") == null })
+    }
+
+    @Test fun irrelevantExpiredDuplicatesDoNotPoisonEitherGrant() = runBlocking {
+        changeGrant = { grant ->
+            repeat(2) { grant.getJSONObject("cookie_info").getJSONArray("cookies")
+                .put(JSONObject().put("name","unused").put("expires",1)) }
+        }
+        val a = account()
+        a.loginDual()
+        a.login(a.sendTestSms(),"123456")
+        assertEquals(3,a.accounts.users.getValue(11).cookies.size)
+    }
+
+    @Test fun addingAndRenewingNeverTakesAssignedOrAnonymousRoles() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
+        a.assign(Purpose.VIDEO,22)
+        a.assign(Purpose.HISTORY,11)
+        a.assign(Purpose.HOME,0)
+        a.assign(Purpose.MAIN,0)
+        val choices = a.accounts.choices
+        a.loginDual()
+        mid = 33
+        a.loginDual()
+        val b = account()
+        b.restore()
+        assertNull(b.user)
+        assertEquals(choices,b.accounts.choices)
+        assertNull(b.homeWeb.auth)
+        assertEquals(11L,b.historyId)
+        assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
+        b.assign(Purpose.MAIN,33)
+        assertEquals(33L,b.user!!.id)
+        assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
     }
 }

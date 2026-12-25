@@ -170,9 +170,16 @@ internal fun OkHttpClient.Builder.mobileTransport() = apply {
     interceptors().add(0,Interceptor { chain -> chain.proceed(chain.request().mobileWire()) })
 }
 
-internal class MobileApi(val config: MobileClient, http: OkHttpClient, private val now: () -> Long) {
+internal class MobileApi(val config: MobileClient, http: OkHttpClient, private val now: () -> Long,
+                         private val loginDevice: DeviceInfo?, private val limits: EndpointLimits) {
+    constructor(config: MobileClient, http: OkHttpClient, now: () -> Long) :
+        this(config,http,now,null,EndpointLimits())
     private val client = http.newBuilder().singleAttempt().mobileTransport().callTimeout(10,TimeUnit.SECONDS).build()
-    private val limits = EndpointLimits()
+    private val guest = LoginGuest(http,now)
+    private val loginClient = client.newBuilder().apply {
+        interceptors().add(1,guest)
+        eventListenerFactory { it.request().tag(WireProgress::class.java) ?: EventListener.NONE }
+    }.build()
     private val calls = ApiCalls()
     internal var retryWait: suspend (Long) -> Unit = { delay(it) }
     private val qr = "https://passport.bilibili.com/x/passport-tv-login/qrcode/"
@@ -186,12 +193,14 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
 
     private suspend fun exchange(endpoint: String, fields: Map<String,String>, transport: Transport,
                                  check: () -> Unit = {}, device: DeviceInfo? = null,
+                                 dispatch: () -> Unit = {},
                                  configure: Request.Builder.() -> Unit = {}): JSONObject {
         val params = fields + mapOf("appkey" to config.appKey,"ts" to (now()/1000).toString())
         val query = params.toSortedMap().entries.joinToString("&") { encodePart(it.key)+"="+encodePart(it.value) }
         val signature = config.sign(query)
         require(signature.matches(Regex("[a-fA-F0-9]{32}")))
-        val builder = device?.let { loginRequest(it,config) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
+        val context = device ?: loginDevice.takeIf { transport == Transport.QR_POST }
+        val builder = context?.let { loginRequest(it,config) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
         builder.configure()
         when (transport) {
             // Phone, verification proof and SMS code must stay out of the URL.
@@ -199,14 +208,23 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             Transport.QR_POST -> builder.url("$endpoint?$query&sign=$signature").post(formBody(emptyMap()))
             Transport.FEED_GET -> builder.header("app-key",config.mobiApp).url("$endpoint?$query&sign=$signature")
         }
-        return execute(builder,check)
+        return execute(builder,check,dispatch)
     }
 
-    private suspend fun execute(builder: Request.Builder, check: () -> Unit = {}): JSONObject {
+    private suspend fun execute(builder: Request.Builder, check: () -> Unit = {}, dispatch: () -> Unit = {}): JSONObject {
         val request = builder.build()
         val base = request.url.newBuilder().query(null).build()
         limits.check(base)
-        return calls.execute(client,request.protectMobile(),owner = request,retry = false,check = check).use { response ->
+        val login = base.toString().let {
+            it.startsWith(qr) || it == passport+"sms/send" || it == passport+"login/sms" ||
+                it == passport+"web/key" || it == "https://passport.bilibili.com/x/safecenter/captcha/pre"
+        }
+        if (login) guest.prepare()
+        val wire = request.protectMobile().newBuilder().tag(WireProgress::class.java,WireProgress()).build()
+        return calls.execute(if (login) loginClient else client,wire,owner = request,retry = false,check = {
+            check()
+            dispatch()
+        }).use { response ->
             check()
             val after = response.header("Retry-After")
             if (after != null) {
@@ -246,7 +264,12 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             86038 -> Poll(ScanStatus.Expired)
             86039 -> Poll(ScanStatus.Waiting)
             86090 -> Poll(ScanStatus.Confirm)
-            0 -> Poll(ScanStatus.Done,issued(root.getJSONObject("data")))
+            0 -> try { Poll(ScanStatus.Done,issued(root.getJSONObject("data"))) }
+                catch (e: Exception) {
+                    if (e is ServiceError && e.status == -105) throw e
+                    throw AuthFailure.create(AuthStage.LOGIN_RESPONSE,AuthKind.INCOMPLETE,
+                        "扫码授权不完整，请重新获取二维码",cause = e)
+                }
             else -> throw ServiceError("请重新扫码")
         }
     }
@@ -271,9 +294,12 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         val token = readToken(data)
         val mid = token.mid
         val list = data.getJSONObject("cookie_info").getJSONArray("cookies")
-        val jar = List(list.length()) {
+        val jar = (0 until list.length()).mapNotNull {
             val item = list.getJSONObject(it)
             val name = item.get("name") as String
+            if (name !in loginCookieNames) return@mapNotNull null
+            if (item.has("domain")) require(item.getString("domain").removePrefix(".") == "bilibili.com")
+            if (item.has("path")) require(item.getString("path") == "/")
             val value = item.get("value") as String
             if (name in setOf("DedeUserID","SESSDATA","bili_jct")) value.credential()
             if (item.has("expires")) {
@@ -307,12 +333,13 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     }
 
     suspend fun sendSms(number: SmsNumber, sessionId: String, proof: Proof?, device: DeviceInfo,
+                        dispatch: () -> Unit = {}, challenged: () -> Unit = {},
                         check: () -> Unit): SmsReply {
         val fields = smsFields(number,device,config,false).toMutableMap()
         fields["login_session_id"] = sessionId
         if (proof != null) fields.putAll(mapOf("recaptcha_token" to proof.token,
             "gee_challenge" to proof.challenge,"gee_validate" to proof.validate,"gee_seccode" to proof.seccode))
-        val root = exchange(passport+"sms/send",fields,Transport.FORM_POST,check,device)
+        val root = exchange(passport+"sms/send",fields,Transport.FORM_POST,check,device,dispatch)
         val data = root.optJSONObject("data")
         val key = data?.str("captcha_key").orEmpty()
         val url = data?.str("recaptcha_url").orEmpty()
@@ -320,6 +347,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         if (key.isNotBlank() && code == 0 && url.isBlank()) return SmsReply(key = key.credential())
         if (key.isNotBlank() || (code != -105 && url.isBlank()))
             throw ServiceError("短信发送结果不明，请先查看手机，稍后再试")
+        challenged()
         val challenge = try {
             smsChallenge(url,device,check)
         } catch (e: Exception) {
@@ -329,6 +357,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     }
 
     suspend fun loginSms(ticket: SmsTicket, code: String, device: DeviceInfo, check: () -> Unit): Issued {
+        val endpoint = (passport+"login/sms").toHttpUrl()
+        limits.check(endpoint)
         val publicKey = smsNonceKey(device,check)
         val dt = try {
             withContext(Dispatchers.Default) {
@@ -349,10 +379,11 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         } catch (e: Exception) {
             throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
         }
-        ticket.submitted = true
         val root = try {
-            exchange(passport+"login/sms",fields,Transport.FORM_POST,check,device)
+            exchange(passport+"login/sms",fields,Transport.FORM_POST,check,device,
+                dispatch = { ticket.submitted = true })
         } catch (e: Exception) {
+            if (e is WireFailure && e.phase == WirePhase.CONNECT) ticket.submitted = false
             throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
         }
         val data = root.optJSONObject("data") ?: throw AuthFailure.create(

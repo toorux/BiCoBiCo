@@ -15,7 +15,7 @@ internal enum class Purpose(val title: String) {
 }
 
 internal val navUrl = "https://api.bilibili.com/x/web-interface/nav".toHttpUrl()
-private val allowed = setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","sid")
+internal val loginCookieNames = setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","sid")
 internal fun webTarget(url: HttpUrl): Boolean {
     if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
     val path = url.encodedPath
@@ -50,7 +50,7 @@ internal fun loginCookies(input: List<Cookie>, now: Long): List<Cookie> {
 internal fun mergeCookies(old: List<Cookie>, changes: List<Cookie>, now: Long): List<Cookie> {
     val next = old.toMutableList()
     for (c in changes) {
-        if (c.name !in allowed || c.domain != "bilibili.com" || c.hostOnly || c.path != "/") continue
+        if (c.name !in loginCookieNames || c.domain != "bilibili.com" || c.hostOnly || c.path != "/") continue
         require(c.value.none { it <= ' ' || it == ';' || it.code > 126 })
         next.removeAll { it.name == c.name }
         if (c.value.isNotEmpty() && c.expiresAt > now) next.add(c)
@@ -83,9 +83,8 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
     fun assign(p: Purpose, mid: Long?) = copy(choices = if (mid == null) choices - p else choices + (p to mid))
     fun replace(identity: Identity) = copy(users = users + (identity.id to identity))
     fun login(identity: Identity): Accounts {
-        val old = users[identity.id]
         val updated = replace(identity)
-        return if (old == null || id(Purpose.MAIN) == 0L) updated.assign(Purpose.MAIN,identity.id) else updated
+        return if (Purpose.MAIN !in choices && users.isEmpty()) updated.assign(Purpose.MAIN,identity.id) else updated
     }
     fun remove(mid: Long) = Accounts(users - mid,choices.mapValues { if (it.value == mid) 0L else it.value })
     override fun toString() = "Accounts(redacted)"

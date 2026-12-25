@@ -54,6 +54,22 @@ private class Packet(val response: Response, val bytes: ByteArray) {
     fun copy() = response.newBuilder().body(bytes.toResponseBody(response.body?.contentType())).build()
 }
 
+internal enum class WirePhase { CONNECT, SEND, RECEIVE, UNKNOWN }
+internal class WireFailure(val phase: WirePhase, cause: IOException) :
+    ServiceError("操作结果未知，请先确认状态再重试",cause = cause)
+
+// Application interceptors can fail without emitting OkHttp events. Treat that as ambiguous.
+internal class WireProgress : EventListener() {
+    @Volatile var phase = WirePhase.UNKNOWN
+    override fun dnsStart(call: Call, domainName: String) { phase = WirePhase.CONNECT }
+    override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+        phase = WirePhase.CONNECT
+    }
+    override fun requestHeadersStart(call: Call) { phase = WirePhase.SEND }
+    override fun requestBodyEnd(call: Call, byteCount: Long) { phase = WirePhase.RECEIVE }
+    override fun responseHeadersStart(call: Call) { phase = WirePhase.RECEIVE }
+}
+
 // One budget per logical read, including a disconnect while reading the body.
 // No cookies, signed queries or response bodies survive the last waiter.
 internal class ApiCalls {
@@ -83,7 +99,8 @@ internal class ApiCalls {
             if (!synchronized(pending) { pending.add(key) }) throw ServiceError("相同操作正在处理，请稍候")
             try { return attempt().copy() }
             catch (e: IOException) {
-                throw ServiceError("操作结果未知，请先确认状态再重试",cause = e)
+                val phase = request.tag(WireProgress::class.java)?.phase ?: WirePhase.UNKNOWN
+                throw WireFailure(phase,e)
             } finally { synchronized(pending) { pending.remove(key) } }
         }
         return reads.run(Key(owner,request.url,request.headers)) {

@@ -1,7 +1,6 @@
 package ink.tooru.bicobico.data
 
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
@@ -64,14 +63,29 @@ internal class AuthFailure(
         fun wrap(stage: AuthStage, error: Throwable, message: String? = null): AuthFailure {
             if (error is AuthFailure) return error
             if (error is CancellationException) throw error
-            val kind = kind(error)
+            val wire = error as? WireFailure
+            val kind = if (error is EndpointWait && error.status !in setOf(-412,-352,412))
+                AuthKind.RATE_LIMIT else kind(wire?.cause ?: error)
             val code = (error as? ServiceError)?.status?.takeIf { it != 0 }
-            return create(stage,kind,message ?: message(stage,kind),code,error)
+            val detail = when {
+                error is EndpointWait -> when {
+                    error.status == -352 -> "需要安全验证，请 ${error.seconds} 秒后重试"
+                    error.local && stage == AuthStage.LOGIN_RESPONSE -> "验证码未提交，请 ${error.seconds} 秒后重试"
+                    else -> error.message
+                }
+                wire?.phase == WirePhase.CONNECT ->
+                    (if (kind == AuthKind.TIMEOUT) "连接超时" else "连接失败") +
+                        (if (stage == AuthStage.SEND_SMS) "，未发出验证码请求" else "，验证码未提交")
+                wire != null && kind == AuthKind.TIMEOUT ->
+                    (if (wire.phase == WirePhase.SEND) "发送超时，" else "等待响应超时，") + message(stage,kind)
+                else -> null
+            }
+            return create(stage,kind,message ?: detail ?: message(stage,kind),code,error)
         }
 
         private fun kind(error: Throwable) = when (error) {
             is SmsKeyException -> error.kind
-            is SocketTimeoutException -> AuthKind.TIMEOUT
+            is java.io.InterruptedIOException -> AuthKind.TIMEOUT
             is UnknownHostException -> AuthKind.DNS
             is SSLException -> AuthKind.TLS
             is IOException -> AuthKind.NETWORK
@@ -91,7 +105,7 @@ internal class AuthFailure(
 
         private fun message(stage: AuthStage, kind: AuthKind) = when (stage) {
             AuthStage.SEND_SMS -> when (kind) {
-                AuthKind.NETWORK, AuthKind.TIMEOUT ->
+                AuthKind.NETWORK, AuthKind.TIMEOUT, AuthKind.SERVICE, AuthKind.RESPONSE, AuthKind.DNS, AuthKind.TLS ->
                     "验证码请求结果不明，请先查看短信，勿立即重试"
                 AuthKind.RATE_LIMIT, AuthKind.RESTRICTED ->
                     "验证码请求受限，请稍后重试或使用扫码登录"
@@ -108,7 +122,7 @@ internal class AuthFailure(
             AuthStage.LOGIN_REQUEST -> "生成短信登录请求失败，验证码未提交。请使用扫码登录"
             AuthStage.LOGIN_RESPONSE -> when (kind) {
                 AuthKind.INVALID_CODE -> "短信验证码不正确，可更正后重试"
-                AuthKind.NETWORK, AuthKind.TIMEOUT ->
+                AuthKind.NETWORK, AuthKind.TIMEOUT, AuthKind.SERVICE, AuthKind.RESPONSE, AuthKind.DNS, AuthKind.TLS ->
                     "登录请求结果不明，请先确认登录状态，勿重复提交"
                 AuthKind.VERIFICATION_REQUIRED, AuthKind.RESTRICTED ->
                     "账号需要进一步验证，请使用扫码登录"
