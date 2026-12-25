@@ -182,7 +182,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         if (!account.showBadge || account.user == null) return@LaunchedEffect
         var failures = 0
         while (true) {
-            try { account.unreadCount = account.unread(); failures = 0 }
+            try { account.inboxCounts = account.unreadByInbox(); failures = 0 }
             catch (e: Exception) {
                 e.readable()
                 if (e is SignedOut || e is ServiceError && e.cause !is java.io.IOException || ++failures >= 2) break

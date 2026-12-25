@@ -14,7 +14,40 @@ internal data class Message(val author: String, val mid: Long, val avatar: Strin
     val seq: Long = 0, val unread: Int = 0, val quote: String = "", val kind: Int = 0,
     val episode: Long = 0, val room: Long = 0, val key: String = "",
     val cards: List<MessageCard> = emptyList(), val acknowledged: Long = 0,
-    val pinned: Boolean = false, val muted: Boolean = false, val withdrawn: Boolean = false)
+    val pinned: Boolean = false, val muted: Boolean = false, val withdrawn: Boolean = false,
+    val noticeUnread: Boolean? = null)
+
+internal val Message.noticeKey get() = inboxKey ?: "message:$mid:$time:$text"
+
+// Fetching the first page can acknowledge the entire category. Keep the original
+// unread rows identifiable while switching tabs and loading subsequent pages.
+internal data class NoticeMarks(
+    val keys: Set<String> = emptySet(),
+    val remaining: Int = 0,
+    val opened: Set<String> = emptySet()
+) {
+    val count get() = keys.size + remaining
+
+    fun page(items: List<Message>,firstCount: Int?,more: Boolean): NoticeMarks {
+        val candidates = items.distinctBy { it.noticeKey }
+        val explicit = candidates.filter { it.noticeUnread == true }
+        val budget = ((firstCount ?: remaining) - explicit.size).coerceAtLeast(0)
+        val inferred = candidates.asSequence().filter { it.noticeUnread == null }.take(budget).toList()
+        val marked = (explicit + inferred).map { it.noticeKey }
+        val read = candidates.filter { it.noticeUnread == false }.map { it.noticeKey }
+        val pending = if (more) (budget - inferred.size).coerceAtLeast(0) else 0
+        return copy(keys = (keys + marked) - read - opened,
+            remaining = if (firstCount == null || !more) pending else maxOf(remaining,pending))
+    }
+
+    fun open(key: String) = copy(keys = keys - key,opened = opened + key)
+}
+
+private fun JSONObject.flag(name: String): Boolean? = when (opt(name)) {
+    true, 1, "1", "true" -> true
+    false, 0, "0", "false" -> false
+    else -> null
+}
 
 internal val Message.inboxKey: String? get() = when {
     conversation > 0 -> "chat:$conversation"
@@ -111,7 +144,9 @@ internal fun inboxItems(data: JSONObject, kind: Inbox): List<Message> {
         Message(person?.value("nickname","uname","name").orEmpty().ifBlank { kind.label },person?.optLong("mid") ?: 0,
             person?.value("avatar","face")?.secureUrl().orEmpty(),text.ifBlank { kind.label },timestamp(j,kind),
             videoId.find(uri)?.value.orEmpty(),pictures = messagePictures(item,content,j),
-            emotes = messageEmotes(data,j,item,content),quote = quote.takeUnless { it == text }.orEmpty(),key = j.str("id"))
+            emotes = messageEmotes(data,j,item,content),quote = quote.takeUnless { it == text }.orEmpty(),
+            key = j.str("id").ifEmpty { j.str("cursor") },
+            noticeUnread = j.flag("is_read")?.not() ?: j.flag("unread") ?: j.flag("is_unread"))
     }
 }
 

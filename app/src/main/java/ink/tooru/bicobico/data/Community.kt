@@ -100,16 +100,18 @@ internal suspend fun Account.later(aid: Long, remove: Boolean) {
 internal enum class Inbox(val label: String, val path: String) {
     REPLY("回复我的","reply"), AT("@我","at"), LIKE("收到的赞","like"), SYSTEM("系统通知","sys_msg"), PRIVATE("私信","private")
 }
-internal suspend fun Account.unread(): Int {
+internal suspend fun Account.unreadByInbox(): Map<Inbox,Int> {
     val j = get("/x/msgfeed/unread?build=0&mobi_app=web&web_location=333.1365")
-    val social = listOf("reply","at","like","sys_msg").sumOf { j.optInt(it).coerceAtLeast(0) }
     val privateCount = try {
         val d = messageData("https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread" +
             "?build=0&mobi_app=web&unread_type=0&web_location=333.1365")
         listOf("follow_unread","unfollow_unread","biz_msg_follow_unread","biz_msg_unfollow_unread",
-            "unfollow_push_msg","custom_unread").sumOf { d.optInt(it) }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { 0 }
-    return social + privateCount
+            "unfollow_push_msg","custom_unread").sumOf { d.optInt(it).coerceAtLeast(0) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+      catch (_: Exception) { inboxCounts[Inbox.PRIVATE] ?: 0 }
+    return Inbox.entries.associateWith { kind ->
+        if (kind == Inbox.PRIVATE) privateCount else j.optInt(kind.path).coerceAtLeast(0)
+    }
 }
 
 internal fun feedbackFields(clip: Clip,reason: Int): Map<String,String> {

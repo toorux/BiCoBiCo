@@ -174,11 +174,18 @@ internal class Account(
     }
     var showBadge by mutableStateOf(preferences.getBoolean("badge", true))
         private set
-    var unreadCount by mutableIntStateOf(0)
+    var inboxCounts by mutableStateOf(emptyMap<Inbox,Int>())
+    val noticeMarks = mutableStateMapOf<Inbox,NoticeMarks>()
+    fun unreadFor(kind: Inbox) = maxOf(inboxCounts[kind] ?: 0,noticeMarks[kind]?.count ?: 0)
+    val unreadCount get() = Inbox.entries.sumOf(::unreadFor)
     var inboxVersion by mutableIntStateOf(0)
     val receipts = ChatReceipts()
     fun setBadge(enabled: Boolean) {
         showBadge = enabled
+        if (!enabled) {
+            inboxCounts = emptyMap()
+            noticeMarks.clear()
+        }
         preferences.edit().putBoolean("badge",enabled).apply()
     }
     var syncProgress by mutableStateOf(preferences.getBoolean("syncProgress",true))
@@ -204,7 +211,8 @@ internal class Account(
         feedback = feedback + if (reason == 4) "mid:${clip.mid}" else clip.key
     }
     fun reloadPreferences() {
-        unreadCount = 0
+        inboxCounts = emptyMap()
+        noticeMarks.clear()
         progress.reset()
         syncIssue = null
         hidden = emptySet()
@@ -535,11 +543,12 @@ internal class Account(
         sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
         receipts.clear()
+        noticeMarks.clear()
         accounts = next
         assigned = Purpose.entries.associateWith(next::id)
         sessions = bindings
         user = next.users[next.id(Purpose.MAIN)]?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
-        unreadCount = 0
+        inboxCounts = emptyMap()
         hidden = emptySet()
         feedback = emptySet()
         inboxVersion = 0

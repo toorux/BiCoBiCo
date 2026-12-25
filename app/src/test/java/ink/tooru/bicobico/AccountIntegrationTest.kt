@@ -273,7 +273,22 @@ class AccountIntegrationTest {
     @Test fun unreadCountsIncludePrivateMessagesOnTheExactAuthorizedRoute() = runBlocking {
         val a = account()
         a.loginDual()
-        assertEquals(31,a.unread())
+        val counts = a.unreadByInbox()
+        assertEquals(mapOf(Inbox.REPLY to 1,Inbox.AT to 2,Inbox.LIKE to 3,
+            Inbox.SYSTEM to 4,Inbox.PRIVATE to 21),counts)
+        assertEquals(31,counts.values.sum())
+        a.inboxCounts = counts
+        val reply = Message("发送者",1,"","回复",1,key = "42")
+        val marks = NoticeMarks().page(listOf(reply),counts[Inbox.REPLY],false)
+        a.noticeMarks[Inbox.REPLY] = marks
+        assertEquals(31,a.unreadCount)
+        a.inboxCounts = counts + (Inbox.REPLY to 0)
+        assertEquals(31,a.unreadCount)
+        a.noticeMarks[Inbox.REPLY] = marks.open(reply.noticeKey)
+        assertEquals(30,a.unreadCount)
+        a.setBadge(false)
+        assertEquals(0,a.unreadCount)
+        assertTrue(a.noticeMarks.isEmpty())
         val req = requests.single { it.url.encodedPath.endsWith("/single_unread") }
         assertEquals("GET",req.method)
         assertEquals("api.vc.bilibili.com",req.url.host)

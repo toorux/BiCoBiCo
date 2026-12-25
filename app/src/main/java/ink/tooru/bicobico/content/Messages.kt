@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.menu.Menu
 import androidx.lifecycle.Lifecycle
@@ -29,13 +30,22 @@ import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.*
 
 @Composable
+internal fun UnreadBadge(count: Int,muted: Boolean = false) {
+    Text(if (count > 99) "99+" else count.toString(),color = Color.White,fontSize = 13.sp,
+        modifier = Modifier.semantics { contentDescription = "$count 条未读" }
+            .background(if (muted) secondary else PicoTheme.colorScheme.error,RoundedCornerShape(12.dp))
+            .padding(7.dp,2.dp))
+}
+
+@Composable
 internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync: () -> Unit) {
+    val marks = account.noticeMarks
     var kind by remember { mutableStateOf(Inbox.REPLY) }
     var selected by remember { mutableStateOf<Message?>(null) }
     val list = key(kind) { rememberLazyListState() }
     var rows by remember(kind) { mutableStateOf(emptyList<Message>()) }
     val pageIndex = remember(kind) {
-        PageIndex<Message,String> { it.inboxKey ?: "message:${it.mid}:${it.time}:${it.text}" }
+        PageIndex<Message,String> { it.noticeKey }
     }
     var next by remember(kind,refresh) { mutableStateOf<InboxCursor?>(null) }
     var cursor by remember(kind,refresh) { mutableStateOf<InboxCursor?>(null) }
@@ -95,8 +105,17 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
         busy = true
         error = ""
         try {
+            if (account.showBadge && account.inboxCounts.isEmpty()) {
+                try { account.inboxCounts = account.unreadByInbox() }
+                catch (e: Exception) { e.readable() }
+            }
+            val firstCount = if (cursor == null) account.inboxCounts[kind] ?: 0 else null
             val page = account.inbox(kind,cursor)
-            rows = pageIndex.append(if (cursor == null) emptyList() else rows,page.items)
+            val previous = if (cursor == null) emptyList() else rows
+            rows = pageIndex.append(previous,page.items)
+            if (kind != Inbox.PRIVATE && account.showBadge) {
+                marks[kind] = (marks[kind] ?: NoticeMarks()).page(rows.drop(previous.size),firstCount,page.next != null)
+            }
             next = page.next
             sync()
         } catch (e: Exception) { error = e.readable() }
@@ -105,7 +124,10 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
     Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Inbox.entries.forEach { k ->
-                PanelTab(k.label,k == kind,Modifier.width(110.dp)) { kind = k; selected = null; actionError = "" }
+                val unread = if (account.showBadge) account.unreadFor(k) else 0
+                PanelTab(k.label,k == kind,Modifier.width(134.dp),unread) {
+                    kind = k; selected = null; actionError = ""
+                }
             }
         }
         if (current == null && actionError.isNotBlank()) Text(actionError,color = pink)
@@ -121,9 +143,16 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                             val item = account.receipts.project(row)
                             val shape = RoundedCornerShape(20.dp)
                             val privateChat = item.conversation > 0
+                            val unread = !privateChat && marks[kind]?.keys?.contains(item.noticeKey) == true
                             Row(Modifier.fillMaxWidth().background(primary.copy(.05f),shape)
                                 .semantics { contentDescription = if (privateChat) "查看私信会话" else "查看消息详情" }
-                                .target(shape) { if (changing == 0L) { selected = item; actionError = "" } }.padding(16.dp,14.dp),
+                                .target(shape) {
+                                    if (changing == 0L) {
+                                        if (unread) marks[kind] = marks.getValue(kind).open(item.noticeKey)
+                                        selected = item
+                                        actionError = ""
+                                    }
+                                }.padding(16.dp,14.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Box(if (privateChat) Modifier else Modifier.avatarTarget(item.mid)) { Avatar(item.avatar,item.author) }
                                 Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -132,8 +161,9 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                                             fontSize = 18.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
                                         if (item.pinned) Text("置顶",color = secondary,fontSize = 13.sp)
                                         if (item.muted) Text("免打扰",color = secondary,fontSize = 13.sp)
-                                        if (item.unread > 0) Text(if (item.unread > 99) "99+" else item.unread.toString(),color = Color.White,fontSize = 13.sp,
-                                            modifier = Modifier.background(if (item.muted) secondary else pink,RoundedCornerShape(12.dp)).padding(7.dp,2.dp))
+                                        if (item.unread > 0) UnreadBadge(item.unread,item.muted)
+                                        if (unread) Spacer(Modifier.size(10.dp).semantics { contentDescription = "未读" }
+                                            .background(PicoTheme.colorScheme.error,RoundedCornerShape(5.dp)))
                                         Text(publishedAt(item.time),color = secondary,fontSize = 14.sp)
                                     }
                                     val draft = drafts[item.conversation]

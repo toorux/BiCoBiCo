@@ -210,12 +210,15 @@ internal fun PlayerTab(label: String, selected: Boolean, motion: PanelMotion, in
 }
 
 @Composable
-internal fun PanelTab(label: String, selected: Boolean, modifier: Modifier, select: () -> Unit) {
+internal fun PanelTab(label: String, selected: Boolean, modifier: Modifier, unread: Int = 0, select: () -> Unit) {
     Box(modifier.height(44.dp).semantics { this.selected = selected }
         .choiceTarget(selected,RoundedCornerShape(20.dp),select).padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center) {
-        Text(label,fontSize = 17.sp,fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) primary else secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label,fontSize = 17.sp,fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) primary else secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            if (unread > 0) UnreadBadge(unread)
+        }
     }
 }
 
