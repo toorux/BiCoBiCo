@@ -1026,7 +1026,7 @@ class AccountIntegrationTest {
         a.login(a.sendTestSms(),"123456")
         for (path in listOf("/sms/send","/login/sms")) {
             val req = requests.single { it.url.encodedPath.endsWith(path) }
-            assertEquals("android_hd",req.header("app-key"))
+            assertEquals(BASE_CLIENT,req.header("app-key"))
             assertEquals("cronet",req.header("bili-http-engine"))
             val agent = req.header("User-Agent")!!
             assertTrue(agent.contains("BiliDroid/2.0.1"))
@@ -1120,7 +1120,15 @@ class AccountIntegrationTest {
             a.login(a.sendTestSms(),"123456")
             val sms = requests.filter { it.url.encodedPath.startsWith("/x/passport-login/") }
             assertEquals(4,sms.size)
-            assertTrue(sms.all { it.header("app-key") == app })
+            val expectedHeader = if (app == "android_hd") BASE_CLIENT else app
+            assertTrue(sms.all { it.header("app-key") == expectedHeader })
+            if (app == "android_hd") {
+                val key = sms.single { it.url.encodedPath.endsWith("/web/key") }
+                assertEquals("Dart/3.6 (dart:io)",key.header("User-Agent"))
+                assertNull(key.header("buvid"))
+                assertNull(key.header("bili-http-engine"))
+                assertEquals("sh001",key.header("x-bili-aurora-zone"))
+            }
             for (request in sms.filter { it.method == "POST" }) {
                 val fields = request.fields()
                 assertEquals(app,fields["mobi_app"])
@@ -1134,10 +1142,17 @@ class AccountIntegrationTest {
             assertEquals("https://app.bilibili.com/x/v2/feed/index",feed.url.newBuilder().query(null).build().toString())
             assertEquals(listOf(feedApp),feed.url.queryParameterValues("mobi_app"))
             assertTrue(feed.url.queryParameter("appkey") == client.appKey)
-            assertEquals(app,feed.header("app-key"))
+            assertEquals(expectedHeader,feed.header("app-key"))
             assertNull(feed.header("Cookie"))
             assertEquals("0",feed.url.queryParameter("idx"))
-            assertEquals(device.build.toString(),feed.url.queryParameter("build"))
+            assertEquals(if (feedApp == "android_i") "8430300" else device.build.toString(),feed.url.queryParameter("build"))
+            if (feedApp == "android_i") {
+                val stats = JSONObject(feed.url.queryParameter("statistics")!!)
+                assertEquals(1,stats.getInt("appId"))
+                assertEquals("8.43.0",stats.getString("version"))
+                assertEquals("master",feed.url.queryParameter("channel"))
+                assertEquals("1".repeat(64),feed.header("fp_local"))
+            }
             assertEquals("2",feed.url.queryParameter("column"))
             assertEquals("phone",feed.url.queryParameter("device"))
             assertEquals("android",feed.url.queryParameter("device_name"))
@@ -1161,10 +1176,10 @@ class AccountIntegrationTest {
             assertFalse(feed.url.queryParameter("c_locale").isNullOrBlank())
             assertEquals("prod",feed.header("env"))
             assertEquals("",feed.header("x-bili-aurora-eid"))
-            assertEquals("",feed.header("x-bili-aurora-zone"))
+            assertEquals(if (app == "android_hd") "sh001" else "",feed.header("x-bili-aurora-zone"))
             assertTrue(feed.header("x-bili-trace-id")!!.matches(
                 Regex("[0-9a-f]{32}:[0-9a-f]{16}:0:0")))
-            assertTrue(feed.header("User-Agent")!!.contains("1.3.2"))
+            assertTrue(feed.header("User-Agent")!!.contains(if (app == "android_hd") "BiliDroid/2.0.1" else "1.3.2"))
             assertFalse(feed.header("Accept-Language").isNullOrBlank())
             for (url in listOf(qr,poll,feed.url)) {
                 assertTrue(client.sign(url.encodedQuery!!.substringBefore("&sign=")) == url.queryParameter("sign"))
@@ -1192,7 +1207,7 @@ class AccountIntegrationTest {
             restored.restore()
             assertEquals("BVtest",restored.recommendations(2,true).single().bvid)
             val request = requests.last()
-            assertEquals("android_hd",request.header("app-key"))
+            assertEquals(BASE_CLIENT,request.header("app-key"))
             assertEquals(expected,request.url.queryParameter("mobi_app"))
             val query = request.url.encodedQuery!!.substringBefore("&sign=")
             assertEquals(client.sign(query),request.url.queryParameter("sign"))

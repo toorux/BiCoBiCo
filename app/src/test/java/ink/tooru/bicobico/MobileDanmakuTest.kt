@@ -140,8 +140,8 @@ class MobileDanmakuTest {
         assertNull(request.header("Cookie"))
         assertTrue(request.header("x-bili-trace-id")!!.matches(
             Regex("[0-9a-f]{32}:[0-9a-f]{16}:0:0")))
-        assertTrue(request.header("User-Agent")!!.contains("1.3.2"))
-        assertTrue(request.header("User-Agent")!!.contains("Android 15"))
+        assertTrue(request.header("User-Agent")!!.contains("BiliDroid/2.0.1"))
+        assertTrue(request.header("User-Agent")!!.contains("osVer/15"))
         assertEquals("trailers",request.header("te"))
         assertEquals("gzip,identity",request.header("grpc-accept-encoding"))
         assertEquals("gzip,identity",request.header("gzip-accept-encoding"))
@@ -154,7 +154,7 @@ class MobileDanmakuTest {
         val device = texts(headerBytes(request,"x-bili-device-bin"))
         val deviceNumbers = numbers(headerBytes(request,"x-bili-device-bin"))
         assertEquals(42L,deviceNumbers[1])
-        assertEquals(23L,deviceNumbers[2])
+        assertEquals(2001100L,deviceNumbers[2])
         assertEquals("buvid-fixture",device[3])
         assertEquals("android_hd",device[4])
         assertEquals("android",device[5])
@@ -163,14 +163,14 @@ class MobileDanmakuTest {
         assertEquals("PICO",device[8])
         assertEquals("B3110",device[9])
         assertEquals("15",device[10])
-        assertEquals("1.3.2",device[13])
+        assertEquals("2.0.1",device[13])
 
         val metadata = texts(headerBytes(request,"x-bili-metadata-bin"))
         val metadataNumbers = numbers(headerBytes(request,"x-bili-metadata-bin"))
         assertEquals("fixture-access",metadata[1])
         assertEquals("android_hd",metadata[2])
         assertEquals("android",metadata[3])
-        assertEquals(23L,metadataNumbers[4])
+        assertEquals(2001100L,metadataNumbers[4])
         assertEquals("channel-fixture",metadata[5])
         assertEquals("buvid-fixture",metadata[6])
         assertEquals("android",metadata[7])
@@ -192,6 +192,15 @@ class MobileDanmakuTest {
         }
         assertEquals(TimeZone.getDefault().id,texts(localeBytes)[4])
 
+        val anonymous = mobileRequest(300,5,info).mobileWire()
+        assertNull(anonymous.header("authorization"))
+        val anonymousDevice = headerBytes(anonymous,"x-bili-device-bin")
+        assertEquals(5L,numbers(anonymousDevice)[1])
+        assertEquals(2001100L,numbers(anonymousDevice)[2])
+        assertEquals("android_hd",texts(anonymousDevice)[4])
+        assertEquals("master",texts(anonymousDevice)[7])
+        assertEquals("2.0.1",texts(anonymousDevice)[13])
+        assertFalse(texts(headerBytes(anonymous,"x-bili-metadata-bin")).containsKey(1))
         val guest = mobileRequest(
             300,5,info,"android_hd",null,"buvid-fixture","channel-fixture",42
         ).mobileWire()

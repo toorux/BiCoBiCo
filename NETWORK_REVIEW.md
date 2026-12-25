@@ -158,3 +158,13 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 - PiliPlus pages/login/controller.dart:675–693 在没有已登录主账号时打开账号切换。按用户最新要求，本项目在首次登录、添加账号和重新登录后均直接打开刚登录账号的“我的”主页。原先无主账号会弹出列表，已有主账号时新增账号仍停留在旧账号。
 - data/Session.kt:480–486,496–542 在双授权验证通过后一次保存账号和选择，其他已存账号保留。content/HomePage.kt:173–178,202,349–352 切到“我的”，content/AccountPage.kt:125–145 优先显示个人主页，消费一次跳转。只有主动切换才打开列表。
 - AccountIntegrationTest 的旧账号保持预期按此明确要求更新。涉及退出、手动切换的测试显式选回原账号，保留原断言。模拟扫码、短信、重复登录、迟到响应、保存失败及重启，真实登录后的头显页面仍需本人复验。
+
+## 2026-12-25 版本与请求头复审
+
+以 PiliPlus 72422c2 为参考。对测试分支、真机包隔离源码和主工作区分别扫描，均为 105 条路径、36 处独立传输位置。另搜 APK 版本来源、build、统计、User-Agent、gRPC 二进制字段和 URL 拼接。清单最后一列只表示版本字段核查，不能作为每项业务已通过验收的证据。
+
+- 头显登录阶段 4 在 22:05:39 记录业务码 86853，用户看到版本过低。诊断只存数字，无服务端原文。旧 data/Sms.kt:84–89,111 使用 APK 23 和 1.3.2，默认统计可能缺失。现按 http/login.dart:95–136,267–324、common/constants.dart:16–19 发码与提交。单独改哪个字段能解除拒绝尚未证实，须由本人完成短信验证。
+- http/login.dart:85–86、http/init.dart:215、utils/accounts/api_type.dart:113–123、utils/accounts/account_manager/account_mgr.dart:41–79,218–225、utils/accounts/account.dart:171、common/constants.dart:29–34。公钥与扫码沿用公共头，短信额外指定 HD UA。账号拦截器最后写入公共 app-key、env、区域。data/MobileProtocol.kt 与 MobileAuth.kt:215–225 分离这两类请求，签名参数和令牌归属不变。旧测试把表单客户端和最终头当成同一值，现分别断言。
+- data/MobileAuth.kt:502–553 原默认推荐取设备 APK 版本，http/video.dart:137–187 和 common/constants.dart:23–27 明确使用另一组推荐版本。修正后断言请求头、统计、查询签名、无 Cookie。自定义客户端没有通用上游版本映射，保留其配置。
+- data/DeviceInfo.kt:57–97、MobileDanmaku.kt:101–120、MobileIm.kt:292 统一修正弹幕与私信的两个 protobuf 构建号和 UA，包括未配置移动授权的匿名弹幕。依据 utils/accounts/grpc_headers.dart:13–82。MobileDanmakuTest 原断言固定 APK 23，改为解码后检查 2001100 和 2.0.1，同时验证匿名不带令牌。保留 PICO 型号、系统版本和真实网络。
+- 移动推荐与 gRPC 差异均是源码和模拟请求确认，没有证据证明它们线上也返回 86853。浏览器、媒体、WebSocket 和图像加载仍使用对应传输栈。影视相关推荐、移动续期、空间代表作、AliDNS 未找到同路径活动实现。旧用途分配下的详情身份、空间空页回退与直播备用目录等差异仍见清单。未替用户发送短信、私信或执行账号写入。

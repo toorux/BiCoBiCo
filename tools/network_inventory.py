@@ -185,8 +185,25 @@ findings = {
     "wss://{host}/sub":"tcp/live.dart:174,183-193,244-264,290-301，v3 Brotli 兼容 zlib，顺序建连、30 秒心跳。模拟器已收实时消息",
     "{server}/skipSegments":"使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护",
 }
+def protocol_check(path):
+    if path.startswith("/bilibili."):
+        return "默认 HD 2001100，两个 protobuf 版本字段和 UA 已核对，真实设备保留"
+    if path in ("/x/passport-login/login/sms","/x/passport-login/sms/send"):
+        return "HD 2001100，统计 2.0.1，待本人短信复测"
+    if path == "/x/v2/feed/index":
+        return "默认 android_i 8430300，统计 8.43.0，HD UA"
+    if path.startswith(("/x/passport-tv-login/","/x/safecenter/")) or path == "/x/passport-login/web/key":
+        return "默认公共请求头，不传 APK build"
+    if path == "/x/feed/dislike": return "移动反馈 build=1，http/video.dart:578"
+    if path.startswith(("/x/msgfeed/","/x/sys-msg/","/session_svr/","/svr_sync/","/web_im/","/link_setting/","/x/bplus/")):
+        return "Web 消息链路，build=0 或省略，参照 http/msg.dart"
+    if path == "/x/web-interface/wbi/index/top/feed/rcmd":
+        return "首页 V8，version=1 为接口参数，http/video.dart:78–89"
+    if path == "/x/passport-login/oauth2/refresh_token": return "未定位上游同路径，保留客户端归属"
+    return "未发现直接使用 APK 构建号，其他差异见审查状态"
+
 out = ["# 网络接口覆盖矩阵", "", "本项目位置相对 app/src/main/java/ink/tooru/bicobico，参考位置相对 PiliPlus lib。按路径聚合，包含探测和兼容分支。调用点为静态候选，页面只列首个命中。局部修复范围见 NETWORK_REVIEW.md。", "",
-       "方法 | 主机 | 路径 | 本项目 | http/api.dart | 参考调用或同功能候选 | 页面候选 | 审查状态","---|---|---|---|---|---|---|---"]
+       "方法 | 主机 | 路径 | 本项目 | http/api.dart | 参考调用或同功能候选 | 页面候选 | 审查状态 | 默认版本字段复查","---|---|---|---|---|---|---|---|---"]
 for path,sites in sorted(routes.items()):
     keys = refs[path]
     calls = [v for k,_ in keys for v in uses[k]]
@@ -201,7 +218,7 @@ for path,sites in sorted(routes.items()):
     method = "POST" if path in post else "GET"
     if path.startswith("/bilibili."): method = "gRPC"
     if path.startswith("wss:"): method = "WS"
-    out.append(" | ".join([method,host(path),path,", ".join(sites),", ".join(f"{k}:{n}" for k,n in keys) or "—",", ".join(calls) or "—",next(iter(pages),"—"),status]))
+    out.append(" | ".join([method,host(path),path,", ".join(sites),", ".join(f"{k}:{n}" for k,n in keys) or "—",", ".join(calls) or "—",next(iter(pages),"—"),status,protocol_check(path)]))
 print(len(routes),len(edges))
 out += ["","## 独立传输、WebView 和图像调用点","",*("- "+x for x in edges)]
 Path("NETWORK_INVENTORY.md").write_text("\n".join(out)+"\n", encoding="utf8")

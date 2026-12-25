@@ -73,12 +73,6 @@ private val deviceId by lazy {
     bytes.joinToString("") { "%02x".format(it) } + "%02x".format(bytes.sum() and 255)
 }
 
-// PiliPlus http/login.dart sendSmsCode/loginBySms and common/constants.dart.
-// The protocol version belongs to android_hd, independently of our APK version.
-private const val HD_SMS_BUILD = "2001100"
-private const val HD_SMS_VERSION = "2.0.1"
-private const val HD_SMS_AGENT = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2"
-
 internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClient, login: Boolean) = buildMap {
     val locale = Locale.getDefault().toLanguageTag().replace('-','_')
     put("cid",number.cid)
@@ -89,11 +83,11 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     val hd = config.mobiApp == "android_hd"
     (config.appId ?: if (hd) 5 else null)?.let {
         put("statistics",org.json.JSONObject().put("appId",it).put("platform",3)
-            .put("version",if (hd) HD_SMS_VERSION else device.version).put("abtest","").toString())
+            .put("version",if (hd) HD_VERSION else device.version).put("abtest","").toString())
     }
     put("mobi_app",config.mobiApp)
     put("platform","android")
-    put("build",if (hd) HD_SMS_BUILD else device.build.toString())
+    put("build",if (hd) HD_BUILD.toString() else device.build.toString())
     put("c_locale",locale)
     put("s_locale",locale)
     put("disable_rcmd","0")
@@ -107,20 +101,3 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
         put("device_platform","android")
     }
 }
-
-internal fun loginRequest(device: DeviceInfo, config: MobileClient, sms: Boolean = false) = okhttp3.Request.Builder()
-    .header("buvid",config.buvid ?: config.localId)
-    .header("Referer","https://www.bilibili.com/")
-    .header("env","prod")
-    .header("x-bili-aurora-eid","")
-    .header("x-bili-aurora-zone","")
-    .header("app-key",config.mobiApp)
-    .header("User-Agent","BiCoBiCo/${device.version} (Android ${device.os})")
-    .header("x-bili-trace-id",biliTraceId())
-    .header("Accept-Language",Locale.getDefault().toLanguageTag())
-    .apply {
-        if (sms && config.mobiApp == "android_hd") {
-            header("User-Agent",HD_SMS_AGENT)
-            header("bili-http-engine","cronet")
-        }
-    }
