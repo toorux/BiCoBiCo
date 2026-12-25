@@ -68,6 +68,9 @@ internal class AuthFailure(
                 AuthKind.RATE_LIMIT else kind(wire?.cause ?: error)
             val code = (error as? ServiceError)?.status?.takeIf { it != 0 }
             val detail = when {
+                stage == AuthStage.HUMAN_VERIFY && error is EndpointWait ->
+                    "安全验证注册受限，请 ${error.seconds} 秒后重试"
+                stage == AuthStage.HUMAN_VERIFY && wire != null -> "安全验证注册连接失败，请重新获取验证码"
                 stage == AuthStage.PUBLIC_KEY && error is EndpointWait ->
                     "获取短信登录公钥受限，验证码未提交。请 ${error.seconds} 秒后重试"
                 stage == AuthStage.PUBLIC_KEY && wire != null ->
@@ -117,7 +120,7 @@ internal class AuthFailure(
                     "验证码请求受限，请稍后重试或使用扫码登录"
                 else -> "获取验证码失败，请稍后重试或使用扫码登录"
             }
-            AuthStage.HUMAN_VERIFY -> "安全验证未完成或已过期，请重新验证"
+            AuthStage.HUMAN_VERIFY -> "安全验证注册失败，请重新获取验证码"
             AuthStage.PUBLIC_KEY -> when (kind) {
                 AuthKind.KEY_STRENGTH ->
                     "当前短信登录公钥低于应用安全要求，验证码未提交。请使用扫码登录"

@@ -7,7 +7,7 @@ import okhttp3.*
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-// A process-local visitor, never populated from WebRequests, Nav or a saved account.
+// A login-session visitor, never populated from WebRequests, Nav or a saved account.
 internal class LoginGuest(http: OkHttpClient, private val now: () -> Long) : Interceptor {
     private val bootstrap = http.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).singleAttempt().callTimeout(3,TimeUnit.SECONDS).build()
@@ -21,20 +21,21 @@ internal class LoginGuest(http: OkHttpClient, private val now: () -> Long) : Int
         val request = Request.Builder().url("https://api.bilibili.com/x/frontend/finger/spi")
             .header("Referer","https://www.bilibili.com/").build()
         try {
-            bootstrap.newCall(request).consume { response ->
-                if (!response.isSuccessful) return@consume
+            initialized = bootstrap.newCall(request).consume { response ->
+                if (!response.isSuccessful) return@consume false
                 val root = JSONObject(response.peekBody(65536).string())
-                if (root.optInt("code",-1) != 0) return@consume
+                if (root.optInt("code",-1) != 0) return@consume false
                 val fields = webClientCookies(root.getJSONObject("data"))
-                if (fields.isNotEmpty()) synchronized(jar) {
+                if (fields.isEmpty()) return@consume false
+                synchronized(jar) {
                     for (field in fields.split("; ") + "b_nut=${now()/1000}") {
                         jar.add(rootCookie(field.substringBefore('='),field.substringAfter('=')))
                     }
                 }
+                true
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* Optional visitor context. Never retry a login to obtain it. */ }
-        initialized = true
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {

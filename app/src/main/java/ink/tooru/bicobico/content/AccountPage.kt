@@ -102,6 +102,17 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
     if (account.checking) { Notice("正在检查登录状态…"); return }
     LaunchedEffect(account.revision) { loggingIn = false }
     if (loggingIn) { Login(account) { loggingIn = false }; return }
+    if (account.chooseLoginPurposes) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("登录成功，请确认账号用途",Modifier.weight(1f),color = primary,fontSize = 21.sp)
+                Action("完成",true) { account.finishChoosingPurposes() }
+            }
+            AccountSettings(account) { loggingIn = true }
+        }
+        return
+    }
     @Composable
     fun loginPrompt() {
         var choosing by remember { mutableStateOf(false) }

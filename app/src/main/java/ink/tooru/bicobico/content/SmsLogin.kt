@@ -16,6 +16,8 @@ import com.pico.spatial.ui.design.TextField
 import ink.tooru.bicobico.data.Account
 import ink.tooru.bicobico.data.AuthFailure
 import ink.tooru.bicobico.data.AuthStage
+import ink.tooru.bicobico.data.AuthKind
+import ink.tooru.bicobico.data.smsWaitHint
 import ink.tooru.bicobico.data.SmsTicket
 import ink.tooru.bicobico.data.DialPrefix
 import ink.tooru.bicobico.data.dialPrefixes
@@ -33,17 +35,29 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf<SmsTicket?>(null) }
     var remaining by remember { mutableIntStateOf(account.smsWaitSeconds()) }
+    var submitWait by remember { mutableIntStateOf(account.smsSubmitWaitSeconds()) }
+    var limitedStage by remember { mutableStateOf<AuthStage?>(null) }
     var retryVerification by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     DisposableEffect(account) { onDispose { account.cancelSms() } }
-    LaunchedEffect(remaining) { if (remaining > 0) { delay(1000); remaining = account.smsWaitSeconds() } }
+    fun updateWait() {
+        remaining = account.smsWaitSeconds()
+        submitWait = account.smsSubmitWaitSeconds()
+    }
+    LaunchedEffect(busy) {
+        while (!busy && remaining > 0) {
+            delay(1000)
+            updateWait()
+        }
+    }
     fun reset() {
         account.cancelSms()
         ticket = null
         code = ""
         message = ""
+        limitedStage = null
     }
     LaunchedEffect(ticket,busy) {
         val current = ticket ?: return@LaunchedEffect
@@ -57,15 +71,19 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     fun submit(stage: AuthStage, block: suspend () -> Unit) {
         if (busy) return
         busy = true
+        limitedStage = null
         scope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = AuthFailure.wrap(stage,e).message.orEmpty()
+                val failure = AuthFailure.wrap(stage,e)
+                limitedStage = failure.stage.takeIf { failure.kind == AuthKind.RATE_LIMIT }
+                message = failure.message.orEmpty()
+                if (ticket?.let(account::validSms) == false) { ticket = null; code = "" }
             }
-            finally { remaining = account.smsWaitSeconds(); busy = false }
+            finally { updateWait(); busy = false }
         }
     }
     Column(Modifier.width(560.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
@@ -92,7 +110,6 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
             Action(if (remaining > 0) "${remaining} 秒后重发" else "获取验证码",
                 enabled = !busy && remaining == 0 && number != null) {
                 submit(AuthStage.SEND_SMS) {
-                    reset()
                     message = "正在申请验证码…"
                     ticket = account.requestSms(requireNotNull(number)) { challenge ->
                         verifyWithRetry(open = {
@@ -106,17 +123,22 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
                             finally { retryVerification = null }
                         }).also { message = "正在提交验证…" }
                     }
+                    code = ""
                     message = "验证码已发送，请在本机输入"
                 }
             }
         }
-        val status = if (phone.isNotEmpty() && number == null)
-            "请填写${prefix.name}的有效手机号，无需输入区号" else message
+        val status = when {
+            phone.isNotEmpty() && number == null -> "请填写${prefix.name}的有效手机号，无需输入区号"
+            busy -> message
+            else -> smsWaitHint(limitedStage,remaining,submitWait,ticket != null) ?: message
+        }
         if (status.isNotBlank()) Text(status, color = secondary, fontSize = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Action("取消", onClick = cancel)
             retryVerification?.let { choice -> Action("重新验证") { choice.complete(true) } }
-            Action("登录", true, account.canSubmitSms(ticket,code,busy)) {
+            Action(if (submitWait > 0) "$submitWait 秒后登录" else "登录", true,
+                submitWait == 0 && account.canSubmitSms(ticket,code,busy)) {
                 ticket?.let { current -> submit(AuthStage.LOGIN_RESPONSE) {
                     try { account.login(current,code) }
                     finally { if (current.submitted || !account.validSms(current)) { ticket = null; code = "" } }

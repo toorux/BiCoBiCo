@@ -1483,15 +1483,16 @@ class AccountIntegrationTest {
         val first = a.sendTestSms()
         assertTrue(runCatching { a.login(first,"123456") }.isFailure)
         assertTrue(first.submitted)
-        clock += 60000
+        clock += 61000
         decorate = {}
-        val ticket = a.sendTestSms()
         val count = requests.size
-        val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
-        assertTrue(failure!!.message!!.contains("120 秒"))
+        assertEquals(119,a.smsWaitSeconds())
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
         assertEquals(count,requests.size)
+        clock += 119000
+        assertEquals(0,a.smsWaitSeconds())
+        val ticket = a.sendTestSms()
         assertTrue(a.canSubmitSms(ticket,"123456",false))
-        clock += 120000
         a.login(ticket,"123456")
         assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
     }
@@ -1563,8 +1564,14 @@ class AccountIntegrationTest {
         assertEquals(AuthStage.HUMAN_VERIFY,failure.stage)
         assertEquals(AuthKind.RATE_LIMIT,failure.kind)
         a.cancelSms()
+        assertTrue(failure.message!!.contains("验证") && failure.message!!.contains("135 秒"))
+        assertFalse(failure.message!!.contains("过期"))
         assertEquals(135,a.smsWaitSeconds())
+        assertEquals("安全验证注册受限，请 135 秒后重试",
+            smsWaitHint(failure.stage,a.smsWaitSeconds(),a.smsSubmitWaitSeconds(),false))
         clock += 134999
+        assertEquals("安全验证注册受限，请 1 秒后重试",
+            smsWaitHint(failure.stage,a.smsWaitSeconds(),a.smsSubmitWaitSeconds(),false))
         assertTrue(runCatching { a.sendTestSms() }.isFailure)
         assertEquals(1,requests.count { it.url.encodedPath == sendPath })
         clock++
@@ -1610,14 +1617,16 @@ class AccountIntegrationTest {
             assertEquals(r.url.encodedPath.endsWith("/web/key"),cookie.contains("visitor"))
             assertFalse(cookie.contains("SESSDATA") || cookie.contains("wrong"))
         }
-        // One login visitor plus a fresh Web context for each independent Nav check.
+        // Each completed login retires its visitor. Each Nav has a separate context.
         val contexts = requests.filter { it.url.encodedPath == RequestStage.CONTEXT.path }
-        assertEquals(3,contexts.size)
+        assertEquals(4,contexts.size)
         assertTrue(contexts.all { it.header("Cookie") == null })
     }
 
     @Test fun irrelevantExpiredDuplicatesDoNotPoisonEitherGrant() = runBlocking {
         changeGrant = { grant ->
+            for (name in listOf("sid","DedeUserID__ckMd5")) grant.getJSONObject("cookie_info")
+                .getJSONArray("cookies").put(JSONObject().put("name",name).put("value","expired").put("expires",1))
             repeat(2) { grant.getJSONObject("cookie_info").getJSONArray("cookies")
                 .put(JSONObject().put("name","unused").put("expires",1)) }
         }
@@ -1632,6 +1641,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        assertFalse(a.chooseLoginPurposes)
         assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
         a.assign(Purpose.VIDEO,22)
         a.assign(Purpose.HISTORY,11)
@@ -1639,6 +1649,7 @@ class AccountIntegrationTest {
         a.assign(Purpose.MAIN,0)
         val choices = a.accounts.choices
         a.loginDual()
+        assertTrue(a.chooseLoginPurposes)
         mid = 33
         a.loginDual()
         val b = account()
@@ -1651,5 +1662,201 @@ class AccountIntegrationTest {
         b.assign(Purpose.MAIN,33)
         assertEquals(33L,b.user!!.id)
         assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
+    }
+
+    @Test fun unsentResendPreservesOnlyTheSameLiveNumber() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        clock += 61000
+        beforeCall = { call ->
+            if (call.request().url.encodedPath == sendPath) {
+                call.request().tag(WireProgress::class.java)!!.listen(EventListener.NONE)
+                    .dnsStart(call,"passport.bilibili.com")
+                throw java.net.ConnectException()
+            }
+        }
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertTrue(a.canSubmitSms(ticket,"123456",false))
+        assertTrue(runCatching { a.requestSms(SmsNumber("86","13000000000"),::proof) }.isFailure)
+        assertFalse(a.validSms(ticket))
+        beforeCall = {}
+        val second = a.sendTestSms()
+        clock += 61000
+        onSend = { throw IOException() }
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertFalse(a.validSms(second))
+        assertEquals(5,requests.count { it.url.encodedPath == sendPath })
+    }
+
+    @Test fun keyWaitKeepsTicketButBlocksBothButtonsAndWire() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        decorate = { if (it.endsWith("/web/key")) code(503).header("Retry-After","180") }
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        val count = requests.size
+        clock += 61000
+        assertTrue(a.validSms(ticket))
+        assertFalse(a.canSubmitSms(ticket,"123456",false))
+        assertEquals(119,a.smsWaitSeconds())
+        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
+        assertTrue(failure!!.message!!.contains("119 秒"))
+        assertEquals(count,requests.size)
+        decorate = {}
+        clock += 119000
+        assertTrue(a.canSubmitSms(ticket,"123456",false))
+        a.login(ticket,"123456")
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+    }
+
+    @Test fun successWithRetryAfterIsConsumedOnceAndGatesFutureRequests() = runBlocking {
+        val a = account()
+        decorate = { when {
+            it == sendPath -> header("Retry-After","95")
+            it.endsWith("/login/sms") -> header("Retry-After","10")
+        } }
+        val ticket = a.sendTestSms()
+        assertEquals(95,a.smsWaitSeconds())
+        a.login(ticket,"123456")
+        assertEquals(11L,a.user!!.id)
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+        assertEquals(95,a.smsWaitSeconds())
+    }
+
+    @Test fun rateHeadersDoNotTurnErrorsIntoSuccessfulGrants() = runBlocking {
+        for (http in listOf(200,429,503)) {
+            val a = account()
+            val ticket = a.sendTestSms()
+            code = if (http == 200) 429 else 0
+            decorate = { if (it.endsWith("/login/sms")) code(http).header("Retry-After","135") }
+            val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull() as AuthFailure
+            assertEquals(if (http == 200) 429 else http,failure.status)
+            assertEquals(135,a.smsWaitSeconds())
+            assertNull(disk)
+        }
+    }
+
+    @Test fun guestBootstrapRecoversOnTheNextIndependentAttempt() = runBlocking {
+        val a = account()
+        decorate = { if (it == RequestStage.CONTEXT.path) code(503) }
+        val first = a.begin()
+        code = 86039
+        a.poll(first)
+        assertEquals(1,requests.count { it.url.encodedPath == RequestStage.CONTEXT.path })
+        decorate = {}
+        a.begin()
+        assertEquals(2,requests.count { it.url.encodedPath == RequestStage.CONTEXT.path })
+        assertTrue(requests.last().header("Cookie").orEmpty().contains("buvid3"))
+    }
+
+    @Test fun savedLoginRetiresVisitorEvenWhenAnOldReplyArrivesLate() = runBlocking {
+        val a = account()
+        val old = a.begin()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        beforeRequest = {
+            if (it.url.encodedPath.endsWith("/poll")) {
+                started.countDown()
+                release.await(10,TimeUnit.SECONDS)
+            }
+        }
+        decorate = { if (it.endsWith("/poll") || it.endsWith("/login/sms"))
+            addHeader("Set-Cookie","b_lsid=previous; Path=/; Secure") }
+        val late = async(Dispatchers.IO) { runCatching { a.poll(old) } }
+        assertTrue(started.await(5,TimeUnit.SECONDS))
+        try { a.login(a.sendTestSms(),"123456") } finally { release.countDown() }
+        late.await()
+        mid = 22
+        beforeRequest = {}
+        decorate = {}
+        val next = a.begin()
+        assertFalse(requests.last().header("Cookie").orEmpty().contains("previous"))
+        assertEquals(ScanStatus.Done,a.poll(next))
+        assertEquals(setOf(11L,22L),a.accounts.users.keys)
+        assertEquals(11L,a.user!!.id)
+    }
+
+    @Test fun qrDeadlineStartsAtIssueAndFirstLoginOpensPurposePicker() = runBlocking {
+        val a = account()
+        beforeRequest = { if (it.url.encodedPath.endsWith("/auth_code")) clock += 9000 }
+        val scan = a.begin()
+        assertEquals(clock+180000,scan.deadline)
+        clock += 179999
+        assertEquals(ScanStatus.Done,a.poll(scan))
+        assertTrue(a.chooseLoginPurposes)
+        a.assign(Purpose.MAIN,0)
+        assertTrue(a.chooseLoginPurposes)
+        a.finishChoosingPurposes()
+        assertFalse(a.chooseLoginPurposes)
+        assertNull(a.user)
+    }
+
+    @Test fun lateUnsentResendCannotUndoCancellationOrAccountSwitch() = runBlocking {
+        for (switch in listOf(false,true)) {
+            val a = account()
+            beforeCall = {}
+            val ticket = a.sendTestSms()
+            clock += 61000
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            beforeCall = { call ->
+                if (call.request().url.encodedPath == sendPath) {
+                    call.request().tag(WireProgress::class.java)!!.listen(EventListener.NONE)
+                        .dnsStart(call,"passport.bilibili.com")
+                    started.countDown()
+                    release.await(10,TimeUnit.SECONDS)
+                    throw java.net.ConnectException()
+                }
+            }
+            val resend = async(Dispatchers.IO) { runCatching { a.sendTestSms() } }
+            assertTrue(started.await(5,TimeUnit.SECONDS))
+            try {
+                assertTrue(runCatching { a.sendTestSms() }.isFailure)
+                if (switch) a.assign(Purpose.MAIN,0) else a.cancelSms()
+            } finally { release.countDown() }
+            assertTrue(resend.await().isFailure)
+            assertFalse(a.validSms(ticket))
+        }
+    }
+
+    @Test fun correctableLoginWithWaitRetainsTicketWithoutPrematurePost() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        code = 1006
+        decorate = { if (it.endsWith("/login/sms")) header("Retry-After","10") }
+        val error = runCatching { a.login(ticket,"123456") }.exceptionOrNull() as AuthFailure
+        assertEquals(AuthKind.INVALID_CODE,error.kind)
+        assertTrue(a.validSms(ticket))
+        assertFalse(a.canSubmitSms(ticket,"654321",false))
+        assertEquals(10,a.smsSubmitWaitSeconds())
+        assertEquals(60,a.smsWaitSeconds())
+        val initial = requests.size
+        assertTrue(runCatching { a.login(ticket,"654321") }.isFailure)
+        assertEquals(initial,requests.size)
+        clock += 10000
+        assertTrue(a.canSubmitSms(ticket,"654321",false))
+        assertEquals(50,a.smsWaitSeconds())
+        assertNull(smsWaitHint(null,a.smsWaitSeconds(),a.smsSubmitWaitSeconds(),true))
+        code = 0
+        decorate = {}
+        a.login(ticket,"654321")
+        assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+    }
+
+    @Test fun optionalCookiesExpiringDuringNavAreDiscardedButCoreExpiryFails() = runBlocking {
+        navDelay = 1500
+        val a = account()
+        changeGrant = { grant -> grant.getJSONObject("cookie_info").getJSONArray("cookies").put(
+            JSONObject().put("name","sid").put("value","stale").put("expires",clock/1000+1)) }
+        a.loginDual()
+        val saved = disk
+        assertFalse(Accounts.decode(store.load()!!).users.getValue(11).cookies.any { it.name == "sid" })
+        for (i in 0..2) {
+            changeGrant = { grant -> grant.getJSONObject("cookie_info").getJSONArray("cookies")
+                .getJSONObject(i).put("expires",clock/1000+1) }
+            assertTrue(runCatching { a.loginDual() }.isFailure)
+            assertSame(saved,disk)
+        }
     }
 }

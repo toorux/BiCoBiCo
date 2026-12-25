@@ -367,6 +367,10 @@ internal class Account(
     @Volatile private var currentScan: Scan? = null
     private fun loginApi() = mobile ?: throw ServiceError(LOGIN_UNAVAILABLE)
 
+    var chooseLoginPurposes by mutableStateOf(false)
+        private set
+    fun finishChoosingPurposes() { chooseLoginPurposes = false }
+
     private var scanGeneration = 0L
     suspend fun begin(): Scan {
         val generation = synchronized(vault) {
@@ -374,8 +378,8 @@ internal class Account(
             ++scanGeneration
         }
         val owner = web
-        val deadline = elapsed() + 180000
         val scan = loginApi().begin()
+        val deadline = elapsed() + 180000
         currentCoroutineContext().ensureActive()
         return synchronized(vault) {
             owner.checkSession()
@@ -466,9 +470,14 @@ internal class Account(
                                 "短信验证码已过期，请重新获取")
                         if (storageFailed) throw AuthFailure.create(AuthStage.ACCOUNT_SAVE,AuthKind.STORAGE,
                             "请先重试恢复或清除损坏的本机存储")
-                        if (token.expiresAt <= now() || identity.cookies.any { it.expiresAt <= now() })
+                        val savedAt = now()
+                        val fresh = identity.cookies.filter { it.expiresAt > savedAt }
+                        if (token.expiresAt <= savedAt || !fresh.map { it.name }.containsAll(requiredLoginCookies))
                             throw ServiceError("本次登录授权已过期，请重新登录")
-                        commit(accounts.login(identity))
+                        val guide = user == null
+                        commit(accounts.login(identity.copy(cookies = fresh)))
+                        mobile?.retireGuest()
+                        chooseLoginPurposes = guide
                     }
                 }
             }
@@ -510,6 +519,7 @@ internal class Account(
             }
         }
         currentScan = null
+        if (next.users.isEmpty()) chooseLoginPurposes = false
         activeSms = null
         sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
@@ -607,14 +617,17 @@ internal class Account(
     private val smsLock = Mutex()
     @Volatile private var activeSms: SmsTicket? = null
     @Volatile private var smsRetryAt = 0L
-    fun smsWaitSeconds() = ((smsRetryAt-elapsed()+999)/1000).coerceIn(0,Int.MAX_VALUE.toLong()).toInt()
+    fun smsSubmitWaitSeconds() = mobile?.smsWait(submit = true) ?: 0
+    fun smsWaitSeconds() = maxOf(mobile?.smsWait(submit = false) ?: 0,
+        ((smsRetryAt-elapsed()+999)/1000).coerceIn(0,Int.MAX_VALUE.toLong()).toInt())
     fun cancelSms() = synchronized(vault) { activeSms = null }
 
     fun validSms(ticket: SmsTicket) =
         ticket === activeSms && ticket.owner === web && elapsed() < ticket.deadline
 
     fun canSubmitSms(ticket: SmsTicket?, code: String, busy: Boolean) =
-        !busy && ticket != null && !ticket.submitted && validSms(ticket) && code.matches(Regex("[0-9]{4,8}"))
+        !busy && ticket != null && !ticket.submitted && validSms(ticket) && smsSubmitWaitSeconds() == 0 &&
+            code.matches(Regex("[0-9]{4,8}"))
 
     private fun checkSms(ticket: SmsTicket) {
         if (!validSms(ticket)) {
@@ -628,22 +641,41 @@ internal class Account(
             AuthStage.SEND_SMS,AuthKind.RESTRICTED,"正在处理短信验证，请稍候"
         )
         try {
-            if (smsWaitSeconds() > 0) throw AuthFailure.create(
-                AuthStage.SEND_SMS,AuthKind.RESTRICTED,"请等待倒计时结束后再试"
-            )
             val api = loginApi()
             val ticket = SmsTicket(number,web,Long.MAX_VALUE)
-            activeSms = ticket
+            val previous = synchronized(vault) {
+                ticket.owner.checkSession()
+                val old = activeSms?.takeIf {
+                    it.number.cid == number.cid && it.number.phone == number.phone &&
+                        !it.submitted && validSms(it)
+                }
+                activeSms = old
+                val wait = smsWaitSeconds()
+                if (wait > 0) throw AuthFailure.create(
+                    AuthStage.SEND_SMS,AuthKind.RATE_LIMIT,"请 $wait 秒后再获取验证码"
+                )
+                activeSms = ticket
+                old
+            }
             try {
                 val key = mobileSms(ticket,api,verify)
                 currentCoroutineContext().ensureActive()
-                checkSms(ticket)
-                ticket.key = key
-                ticket.deadline = elapsed()+300_000
-                smsRetryAt = elapsed()+60_000
+                synchronized(vault) {
+                    checkSms(ticket)
+                    ticket.key = key
+                    ticket.deadline = elapsed()+300_000
+                    smsRetryAt = elapsed()+60_000
+                }
                 return ticket
             } catch (e: Exception) {
-                synchronized(vault) { if (activeSms === ticket) activeSms = null }
+                val wire = e.cause as? WireFailure
+                val unsent = currentCoroutineContext().isActive && e is AuthFailure && e.stage == AuthStage.SEND_SMS &&
+                    (wire?.phase == WirePhase.CONNECT || (e.cause as? EndpointWait)?.local == true)
+                synchronized(vault) {
+                    if (activeSms === ticket) activeSms = previous?.takeIf {
+                        unsent && it.owner === web && elapsed() < it.deadline
+                    }
+                }
                 if (e is CancellationException || e is AuthFailure) throw e
                 throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
             }
@@ -665,8 +697,8 @@ internal class Account(
                     challenged = { smsRetryAt = 0L }) { checkSms(ticket) }
             } catch (e: Exception) {
                 if (e is WireFailure && e.phase == WirePhase.CONNECT) smsRetryAt = 0L
-                val wait = e as? EndpointWait ?: (e.cause as? EndpointWait)
-                if (wait != null) smsRetryAt = elapsed()+wait.seconds.coerceAtMost(Int.MAX_VALUE.toLong())*1000
+                // Actual endpoint limits are tracked independently of the ambiguous-send guard.
+                if (e is EndpointWait && e.status == 429) smsRetryAt = 0L
                 throw AuthFailure.wrap(AuthStage.SEND_SMS,e)
             }
             reply.key?.let { return it }

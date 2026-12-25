@@ -175,9 +175,13 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     constructor(config: MobileClient, http: OkHttpClient, now: () -> Long) :
         this(config,http,now,null,EndpointLimits())
     private val client = http.newBuilder().singleAttempt().mobileTransport().callTimeout(10,TimeUnit.SECONDS).build()
-    private val guest = LoginGuest(http,now)
+    private val visitorHttp = http
+    @Volatile private var guest = LoginGuest(visitorHttp,now)
+    fun retireGuest() { guest = LoginGuest(visitorHttp,now) }
     private val loginClient = client.newBuilder().apply {
-        interceptors().add(1,guest)
+        interceptors().add(1,Interceptor { chain ->
+            requireNotNull(chain.request().tag(LoginGuest::class.java)).intercept(chain)
+        })
         eventListenerFactory { call ->
             val original = client.eventListenerFactory.create(call)
             call.request().tag(WireProgress::class.java)?.listen(original) ?: original
@@ -187,6 +191,12 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     internal var retryWait: suspend (Long) -> Unit = { delay(it) }
     private val qr = "https://passport.bilibili.com/x/passport-tv-login/qrcode/"
     private val passport = "https://passport.bilibili.com/x/passport-login/"
+    private val registration = "https://passport.bilibili.com/x/safecenter/captcha/pre"
+    private val submitEndpoints = listOf(passport+"login/sms",passport+"web/key").map { it.toHttpUrl() }
+    private val sendEndpoints = submitEndpoints + listOf((passport+"sms/send").toHttpUrl(),registration.toHttpUrl())
+    fun smsWait(submit: Boolean): Int = (if (submit) submitEndpoints else sendEndpoints)
+        .maxOf(limits::remaining).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
     private val feedBackoff = longArrayOf(350,900)
 
     private enum class Transport { FEED_GET, QR_POST, FORM_POST }
@@ -197,7 +207,9 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     private suspend fun exchange(endpoint: String, fields: Map<String,String>, transport: Transport,
                                  check: () -> Unit = {}, device: DeviceInfo? = null,
                                  dispatch: () -> Unit = {},
+                                 initializeVisitor: Boolean = false,
                                  configure: Request.Builder.() -> Unit = {}): JSONObject {
+        val visitor = guest
         val params = fields + mapOf("appkey" to config.appKey,"ts" to (now()/1000).toString())
         val query = params.toSortedMap().entries.joinToString("&") { encodePart(it.key)+"="+encodePart(it.value) }
         val signature = config.sign(query)
@@ -211,40 +223,41 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             Transport.QR_POST -> builder.url("$endpoint?$query&sign=$signature").post(formBody(emptyMap()))
             Transport.FEED_GET -> builder.header("app-key",config.mobiApp).url("$endpoint?$query&sign=$signature")
         }
-        return execute(builder,check,dispatch)
+        return execute(builder,check,dispatch,initializeVisitor,visitor)
     }
 
-    private suspend fun execute(builder: Request.Builder, check: () -> Unit = {}, dispatch: () -> Unit = {}): JSONObject {
+    private suspend fun execute(builder: Request.Builder, check: () -> Unit = {}, dispatch: () -> Unit = {},
+                                initializeVisitor: Boolean = false, sessionGuest: LoginGuest = guest): JSONObject {
         val request = builder.build()
         val base = request.url.newBuilder().query(null).build()
         limits.check(base)
         val login = base.toString().let {
             it.startsWith(qr) || it == passport+"sms/send" || it == passport+"login/sms" ||
-                it == passport+"web/key" || it == "https://passport.bilibili.com/x/safecenter/captcha/pre"
+                it == passport+"web/key" || it == registration
         }
-        if (login) guest.prepare()
-        val wire = request.protectMobile()
+        // Bind before suspending. A retired visitor can only receive its own late responses.
+        val visitor = if (login) sessionGuest else null
+        if (initializeVisitor) visitor?.prepare()
+        val wire = request.protectMobile().newBuilder().tag(LoginGuest::class.java,visitor).build()
         return calls.execute(if (login) loginClient else client,wire,owner = request,retry = false,trackWire = login,check = {
             check()
+            if (login && visitor !== guest) throw CancellationException()
             dispatch()
         }).use { response ->
             check()
             val after = response.header("Retry-After")
-            if (after != null) {
-                limits.record(base,response.code,after)
-                throw ServiceError("移动请求失败（HTTP ${response.code}）",response.code,recoverable = false)
-            }
             if (!response.isSuccessful) {
-                limits.record(base,response.code,null)
+                limits.record(base,response.code,after)
                 val restricted = response.code in setOf(400,403,412,429,451)
                 throw ServiceError("移动请求失败（HTTP ${response.code}）",response.code,
-                    recoverable = !restricted)
+                    recoverable = !restricted && after == null)
             }
+            limits.record(base,0,after)
             val root = try { JSONObject(response.body!!.string()) }
                 catch (_: Exception) { throw ServiceError("移动响应无效") }
             val code = if (root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true) -352
                 else root.optInt("code",Int.MIN_VALUE)
-            limits.record(base,code,null)
+            limits.record(base,code,if (code in setOf(429,412,-412,-352)) after else null)
             if (code == -101) throw SignedOut()
             if (code == -105 && base.toString() == passport+"sms/send") return@use root
             if (code != 0 && !(base.toString() == qr+"poll" && code in setOf(86038,86039,86090)))
@@ -256,7 +269,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
 
     suspend fun begin(): Scan {
         val data = exchange(qr+"auth_code",mapOf("local_id" to config.qrLocalId,"platform" to "android",
-            "mobi_app" to config.mobiApp),Transport.QR_POST).getJSONObject("data")
+            "mobi_app" to config.mobiApp),Transport.QR_POST,initializeVisitor = true).getJSONObject("data")
         return Scan(qrAddress(data.getString("url")),data.getString("auth_code").credential(),true)
     }
 
@@ -304,9 +317,10 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             if (item.has("domain")) require(item.getString("domain").removePrefix(".") == "bilibili.com")
             if (item.has("path")) require(item.getString("path") == "/")
             val value = item.get("value") as String
-            if (name in setOf("DedeUserID","SESSDATA","bili_jct")) value.credential()
+            if (name in requiredLoginCookies) value.credential()
             if (item.has("expires")) {
                 val seconds = item.getLong("expires")
+                if (seconds <= now()/1000 && name !in requiredLoginCookies) return@mapNotNull null
                 require(seconds in 1..Long.MAX_VALUE/1000 && seconds*1000 > now())
                 Cookie.Builder().name(name).value(value).domain("bilibili.com")
                     .path("/").secure().expiresAt(seconds*1000).build()
@@ -329,7 +343,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         val keys = listOf("recaptcha_token","gee_gt","gee_challenge")
         val args = keys.map { uri?.queryParameter(it).orEmpty() }
         if (args.all { it.isNotBlank() }) return Challenge(args[0].credential(),args[1].credential(),args[2].credential())
-        val data = execute(loginRequest(device,config).url("https://passport.bilibili.com/x/safecenter/captcha/pre")
+        val data = execute(loginRequest(device,config).url(registration)
             .post(formBody(emptyMap())),check).getJSONObject("data")
         return Challenge(data.str("recaptcha_token").credential(),data.str("gee_gt").credential(),
             data.str("gee_challenge").credential())
@@ -342,7 +356,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         fields["login_session_id"] = sessionId
         if (proof != null) fields.putAll(mapOf("recaptcha_token" to proof.token,
             "gee_challenge" to proof.challenge,"gee_validate" to proof.validate,"gee_seccode" to proof.seccode))
-        val root = exchange(passport+"sms/send",fields,Transport.FORM_POST,check,device,dispatch)
+        val root = exchange(passport+"sms/send",fields,Transport.FORM_POST,check,device,dispatch,initializeVisitor = proof == null)
         val data = root.optJSONObject("data")
         val key = data?.str("captcha_key").orEmpty()
         val url = data?.str("recaptcha_url").orEmpty()

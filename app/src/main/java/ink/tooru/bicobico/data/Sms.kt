@@ -46,6 +46,17 @@ internal class SmsTicket(val number: SmsNumber, val owner: WebRequests, var dead
     var submitted = false
 }
 
+// Cooldowns have different scopes. A short key wait may end before the send cooldown.
+internal fun smsWaitHint(stage: AuthStage?, send: Int, submit: Int, hasTicket: Boolean): String? = when {
+    submit > 0 && stage == AuthStage.PUBLIC_KEY -> "获取短信登录公钥受限，验证码未提交。请 $submit 秒后重试"
+    submit > 0 -> "登录暂时受限，请 $submit 秒后再试"
+    stage == null -> null
+    hasTicket -> "可继续登录"
+    send == 0 -> "可重新获取验证码"
+    stage == AuthStage.HUMAN_VERIFY -> "安全验证注册受限，请 $send 秒后重试"
+    else -> "请 $send 秒后重新获取验证码"
+}
+
 internal class SmsReply(val key: String? = null, val challenge: Challenge? = null)
 
 private val random = SecureRandom()

@@ -15,7 +15,8 @@ internal enum class Purpose(val title: String) {
 }
 
 internal val navUrl = "https://api.bilibili.com/x/web-interface/nav".toHttpUrl()
-internal val loginCookieNames = setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","sid")
+internal val requiredLoginCookies = setOf("SESSDATA","bili_jct","DedeUserID")
+internal val loginCookieNames = requiredLoginCookies + setOf("DedeUserID__ckMd5","sid")
 internal fun webTarget(url: HttpUrl): Boolean {
     if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
     val path = url.encodedPath

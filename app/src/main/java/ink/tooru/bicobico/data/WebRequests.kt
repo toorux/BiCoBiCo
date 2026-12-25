@@ -86,16 +86,21 @@ internal class EndpointWait(val seconds: Long, code: Int, val local: Boolean) :
 internal class EndpointLimits(private val elapsed: () -> Long = { System.nanoTime()/1_000_000 }) {
     private val waits = mutableMapOf<String,WebWait>()
 
-    @Synchronized fun check(url: okhttp3.HttpUrl) {
-        val now = elapsed()
+    @Synchronized fun remaining(url: okhttp3.HttpUrl): Long {
         val key = url.host + url.encodedPath
-        val wait = waits[key] ?: return
-        if (wait.until <= now) { waits.remove(key); return }
-        throw EndpointWait((wait.until-now-1)/1000+1,wait.code,true)
+        val wait = waits[key] ?: return 0
+        val now = elapsed()
+        if (wait.until <= now) { waits.remove(key); return 0 }
+        return (wait.until-now-1)/1000+1
+    }
+
+    @Synchronized fun check(url: okhttp3.HttpUrl) {
+        val seconds = remaining(url)
+        if (seconds > 0) throw EndpointWait(seconds,waits.getValue(url.host + url.encodedPath).code,true)
     }
 
     @Synchronized fun record(url: okhttp3.HttpUrl, status: Int, after: String?, feed: Boolean = false) {
-        if (status == 0) return
+        if (status == 0 && after == null) return
         val time = System.currentTimeMillis()
         val limit = feedLimit(status,after,time)
         if (feed && limit != null) throw limit
@@ -103,8 +108,9 @@ internal class EndpointLimits(private val elapsed: () -> Long = { System.nanoTim
         val start = elapsed()
         val until = start + delay.coerceAtMost(Long.MAX_VALUE-start)
         val key = url.host + url.encodedPath
-        if ((waits[key]?.until ?: 0) < until) waits[key] = WebWait(until,status)
-        throw EndpointWait((delay-1)/1000+1,status,false)
+        if ((waits[key]?.until ?: 0) < until) waits[key] = WebWait(until,if (status == 0) 429 else status)
+        // A successful response may set a cooldown for future calls.
+        if (status != 0) throw EndpointWait(remaining(url).coerceAtLeast(1),status,false)
     }
 }
 
