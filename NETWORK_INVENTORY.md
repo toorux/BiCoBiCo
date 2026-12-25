@@ -6,7 +6,7 @@
 ---|---|---|---|---|---|---|---
 GET | api.vc.bilibili.com | /account/v1/user/cards | data/Messages.kt:253 | sessionAccountList:502 | http/msg.dart:508 | — | 私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话
 gRPC | app.bilibili.com | /bilibili.app.im.v1.im/SessionMain | data/MobileIm.kt:11 | — | grpc/im.dart:64, grpc/url.dart:36, pages/whisper/controller.dart:86-106 | — | 主账号移动授权，offsets 按类型保留 normal 与 top，仅展示私信。模拟测试
-gRPC | app.bilibili.com | /bilibili.community.service.dm.v1.DM/DmSegMobile | data/MobileDanmaku.kt:12 | — | grpc/dm.dart:9, grpc/url.dart:18 | — | oid、type、segmentIndex 同源，身份开关归视频用途，解析与分段见 MobileDanmakuTest
+gRPC | app.bilibili.com | /bilibili.community.service.dm.v1.DM/DmSegMobile | data/MobileDanmaku.kt:12 | — | grpc/dm.dart:9, grpc/url.dart:18 | — | oid、type、segmentIndex 同源，默认随视频账号，已保存的关闭偏好保留。成功包附带等待只限制下次请求
 gRPC | app.bilibili.com | /bilibili.im.interface.v1.ImInterface/SendMsg | data/MobileIm.kt:13 | — | grpc/im.dart:12, grpc/url.dart:34, pages/whisper_detail/controller.dart:116 | — | 主账号，文字、图片及撤回，新 UUID、单次写入。模拟测试，未实发
 gRPC | app.bilibili.com | /bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs | data/MobileIm.kt:12 | — | grpc/im.dart:45, grpc/url.dart:48, pages/whisper_detail/controller.dart:46-58,161 | — | 主账号，20 条，endSeqno 与 beginSeqno，保留末条游标后过滤撤回控制消息。模拟测试
 POST | api.vc.bilibili.com | /link_setting/v1/link_setting/set_msg_dnd | data/PrivateChat.kt:10 | setMsgDnd:820 | http/msg.dart:460 | pages/common/common_whisper_controller.dart:51 | 局部修复 · 免打扰表单
@@ -66,7 +66,7 @@ GET | message.bilibili.com | /x/sys-msg/query_notify_list | data/Messages.kt:220
 GET | message.bilibili.com | /x/sys-msg/update_cursor | data/Messages.kt:229 | msgSysUpdateCursor:482 | http/msg.dart:141 | pages/msg_feed_top/sys_msg/controller.dart:27 | 局部修复 · 系统通知分页
 POST | api.bilibili.com | /x/v2/dm/post | data/Session.kt:898 | shootDanmaku:425 | http/danmaku.dart:51 | pages/video/send_danmaku/view.dart:435 | 普通弹幕表单按分 P 发送，微秒时间戳，未实发
 GET | api.bilibili.com | /x/v2/dm/web/seg.so | data/WebRequests.kt:163 | — | grpc/dm.dart:9 | — | 本地 Web 分段备用，参考活动实现是 gRPC。模拟器弹幕列表可越过进度
-GET | app.bilibili.com | /x/v2/feed/index | data/MobileAuth.kt:529 | recommendListApp:5 | http/video.dart:170, utils/accounts/api_type.dart:68 | pages/rcmd/controller.dart:32 | 局部修复 · 传输重试
+GET | app.bilibili.com | /x/v2/feed/index | data/MobileAuth.kt:529 | recommendListApp:5 | http/video.dart:170, utils/accounts/api_type.dart:68 | pages/rcmd/controller.dart:32 | 局部修复 · 已授权推荐账号默认使用移动请求，保留既有偏好和传输重试
 POST | api.bilibili.com | /x/v2/history/toview/add | data/Community.kt:96 | toViewLater:391 | http/user.dart:177 | pages/common/common_intro_controller.dart:159 | aid 与 csrf 的表单，单次写入，未实发
 POST | api.bilibili.com | /x/v2/history/toview/v2/dels | data/Community.kt:95 | toViewDel:394 | http/user.dart:201 | pages/common/common_intro_controller.dart:158 | resources 与 csrf 的表单，单次写入，未实发
 GET | api.bilibili.com | /x/v2/history/toview/web | data/WebRequests.kt:29 | seeYouLater:238 | http/user.dart:67 | pages/later/controller.dart:100 | WBI 含 viewed、asc、need_split、web_location，页大小 20

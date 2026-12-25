@@ -310,7 +310,25 @@ class AccountIntegrationTest {
         assertNull(a.user)
     }
 
-    @Test fun qrGrantAloneDoesNotEnableFeedOrIdentifiedDm() = runBlocking {
+    @Test fun freshLoginUsesMobileRecommendationAndAssignedDmWithoutExtraSetup() = runBlocking {
+        val a = account()
+        assertNull(a.videoWeb.dmApp)
+        a.loginDual()
+        assertTrue(a.mobileFeed && a.mobileDm)
+        assertEquals("test-app",a.videoWeb.dmApp)
+        assertEquals("BVtest",a.recommendations(0,false).single().bvid)
+        assertEquals("/x/v2/feed/index",requests.last().url.encodedPath)
+        assertNull(requests.last().header("Cookie"))
+        assertNotNull(requests.last().url.queryParameter("access_key"))
+        a.assign(Purpose.VIDEO,0)
+        assertNull(a.videoWeb.dmApp)
+        assertNull(a.videoWeb.lease)
+        assertNotNull(a.homeWeb.lease)
+    }
+
+    @Test fun qrGrantRespectsExplicitlyDisabledFeedAndIdentifiedDm() = runBlocking {
+        flags["mobileFeed"] = false
+        flags["mobileDm"] = false
         val qr = requireNotNull(provider(credentials + identity).mobileClient)
         val a = account(qr)
         a.loginDual()
@@ -325,6 +343,8 @@ class AccountIntegrationTest {
     }
 
     @Test fun mobileSettingsPersistIndependentlyWithoutReplacingSessions() = runBlocking {
+        flags["mobileFeed"] = false
+        flags["mobileDm"] = false
         val a = account()
         a.loginDual()
         val owner = a.videoWeb
@@ -1507,6 +1527,27 @@ class AccountIntegrationTest {
         assertTrue(runCatching { MobileApi(config,fake) { clock }.begin() }.isFailure)
         assertEquals(listOf(RequestStage.CONTEXT.path,"/x/passport-tv-login/qrcode/auth_code"),paths)
     }
+    @Test fun successfulDmWithServerWaitIsConsumedBeforeBlockingTheNextSegment() = runBlocking {
+        for (trailer in listOf(false,true)) {
+            val a = account()
+            val clip = Clip("","","","BVtest",cid = 300,aid = 15)
+            var calls = 0
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                calls++
+                Response.Builder().request(chain.request()).code(200).message("OK").protocol(Protocol.HTTP_2)
+                    .header("Content-Type","application/grpc")
+                    .apply { if (!trailer) header("Retry-After","30") }
+                    .body(ByteArray(5).toResponseBody()).build()
+            }.build()
+            suspend fun segment(part: Long) = a.videoWeb.loadSegment(clip,part,false,client) {
+                Headers.Builder().add("grpc-status","0").apply { if (trailer) add("Retry-After","30") }.build()
+            }
+            assertEquals(0,segment(1).raw)
+            assertTrue(runCatching { segment(2) }.exceptionOrNull() is EndpointWait)
+            assertEquals(1,calls)
+        }
+    }
+
     @Test fun sameCidRealRequestBuildersAndFakeWireResponses() = runBlocking {
         val a = account()
         val clip = Clip("","","","BVtest",cid = 300,aid = 15)
@@ -1530,7 +1571,6 @@ class AccountIntegrationTest {
         suspend fun fetch() = a.videoWeb.loadSegment(clip,5,false,grpc) { Headers.Builder().add("grpc-status",status).build() }
         val guest = fetch()
         a.loginDual()
-        a.enableMobileDm(true)
         val authorized = fetch()
         val web = a.videoWeb.loadSegment(clip,5,true,service)
         val values = listOf(guest,authorized,web)

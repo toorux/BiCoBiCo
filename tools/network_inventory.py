@@ -114,7 +114,7 @@ changes = {
     "/x/web-interface/history/cursor":"历史游标", "/x/v3/fav/resource/batch-deal":"收藏表单",
     "/x/web-interface/wbi/search/type":"搜索来源页", "/xlive/web-ucenter/user/following":"直播关注分页",
     "/msg/send":"直播弹幕表单", "/xlive/web-room/v2/index/getRoomPlayInfo":"清晰度与线路",
-    "/x/v2/feed/index":"传输重试", "/x/passport-login/web/key":"传输重试",
+    "/x/v2/feed/index":"已授权推荐账号默认使用移动请求，保留既有偏好和传输重试", "/x/passport-login/web/key":"传输重试",
 }
 post = set("""/pgc/web/follow/add /pgc/web/follow/del /x/v2/view/like /x/v2/view/coin/add /x/dynamic/feed/draw/upload_bfs /x/web-interface/archive/like /x/web-interface/coin/add
 /x/v3/fav/resource/batch-deal /x/relation/modify /x/click-interface/web/heartbeat /x/v2/dm/post
@@ -132,7 +132,7 @@ findings = {
     "/pgc/web/follow/add":"主账号 season_id、csrf 表单，成功更新本地追番状态，未实发",
     "/pgc/web/follow/del":"主账号 season_id、csrf 表单，成功取消本地追番状态，未实发",
     "/account/v1/user/cards":"私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话",
-    "/bilibili.community.service.dm.v1.DM/DmSegMobile":"oid、type、segmentIndex 同源，身份开关归视频用途，解析与分段见 MobileDanmakuTest",
+    "/bilibili.community.service.dm.v1.DM/DmSegMobile":"oid、type、segmentIndex 同源，默认随视频账号，已保存的关闭偏好保留。成功包附带等待只限制下次请求",
     "/login/exit/v2":"按账号提交 biliCSRF，成功才移除本地双授权，另有仅本机退出。真实退出未执行",
     "/pgc/player/web/playurl/html5":"兼容媒体路径，参考为 PGC 播放接口，未证明等价",
     "/pgc/season/index/condition":"影视 index_type 与 type 传入筛选项解析，模拟器返回筛选菜单",

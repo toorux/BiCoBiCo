@@ -1,6 +1,6 @@
 # JVM 全量回归
 
-本轮 dev.ps1 的 testDebugUnitTest XML 共 54 类、527 项，失败、错误、跳过均为 0。仅表示 JVM 测试结果。
+本轮真机测试包通过 dev.ps1 构建。testDebugUnitTest XML 共 54 类、529 项，失败、错误、跳过均为 0。仅表示 JVM 测试结果。
 
 测试类 | 用例 | 失败 | 错误 | 跳过
 ---|---:|---:|---:|---:
@@ -18,7 +18,7 @@ ink.tooru.bicobico.content.PhotoViewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.TimelineReviewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.VideoTimeTest | 12 | 0 | 0 | 0
 ink.tooru.bicobico.content.WebLinksTest | 9 | 0 | 0 | 0
-ink.tooru.bicobico.data.AccountIntegrationTest | 89 | 0 | 0 | 0
+ink.tooru.bicobico.data.AccountIntegrationTest | 91 | 0 | 0 | 0
 ink.tooru.bicobico.data.AccountTest | 8 | 0 | 0 | 0
 ink.tooru.bicobico.data.CatalogTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.data.CommunitySourcesTest | 5 | 0 | 0 | 0

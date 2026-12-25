@@ -180,10 +180,11 @@ internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolea
         client.newCall(request).consume { response ->
             checkSession()
             val after = response.header("Retry-After")
-            if (!response.isSuccessful || after != null) {
+            if (!response.isSuccessful) {
                 dmLimits.record(request.url,response.code,after)
                 throw ServiceError("弹幕请求失败（HTTP ${response.code}）",response.code)
             }
+            if (after != null) dmLimits.record(request.url,0,after)
             fun status(trailers: Headers) {
                 try { checkGrpc(response.headers,trailers) }
                 catch (e: ServiceError) {
@@ -201,7 +202,7 @@ internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolea
             if (!web) {
                 val trailers = readTrailers(response)
                 val wait = trailers["Retry-After"]
-                if (wait != null) dmLimits.record(request.url,429,wait)
+                if (wait != null) dmLimits.record(request.url,0,wait)
                 status(trailers)
                 require(response.header("Content-Type").orEmpty().startsWith("application/grpc",true))
                 mobileReply(frame,response.header("grpc-encoding"))

@@ -213,9 +213,9 @@ internal class Account(
         MobileApi(it,http,now,device,EndpointLimits(elapsed))
     }
     val supportsMobile get() = mobile != null
-    var mobileFeed by mutableStateOf(supportsMobile && preferences.getBoolean("mobileFeed",false))
+    var mobileFeed by mutableStateOf(supportsMobile && preferences.getBoolean("mobileFeed",true))
         private set
-    var mobileDm by mutableStateOf(supportsMobile && preferences.getBoolean("mobileDm",false))
+    var mobileDm by mutableStateOf(supportsMobile && preferences.getBoolean("mobileDm",true))
         private set
     fun enableMobileFeed(enabled: Boolean) {
         if (!supportsMobile) return

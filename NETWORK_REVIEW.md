@@ -137,3 +137,11 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 
 - `app/build/outputs/apk/debug/app-debug.apk`，89474380 字节，SHA-256 `0fbd8d6316605976ee9746c4acbf289fb90343b2639cdee03893fa9f88f9293f`。
 - `.local/authcheck9/build/outputs/apk/debug/app-debug.apk`，89474915 字节，SHA-256 `d39a2c98008f638345115faaa62816715940788395e5b1663d8b3f921b222de0`。
+
+## 独立真机包与移动授权复核
+
+- 基线 fbfdc05。PiliPlus utils/storage_pref.dart:291–303、pages/rcmd/controller.dart:31–32、http/video.dart:137–189 默认使用 App 推荐。旧 data/Session.kt:216–218 在没有偏好时将移动推荐及弹幕身份设为关闭。移除界面开关后，新安装且完成双授权的账号仍请求 Web 推荐。现有偏好继续优先，未设置且有相应用途的有效移动授权时才默认使用该授权。游客推荐仍用原 Web 分支。
+- 参考 grpc/dm.dart:9–23、grpc/grpc_req.dart:59–78、utils/accounts/account_manager/account_mgr.dart:41–59,218–230、utils/accounts/grpc_headers.dart:55–56。登录后普通弹幕默认附账号身份。上游未单列的接口回到主账号，本项目按已有用途隔离使用视频账号。data/MobileDanmaku.kt:167–176 不向 Web 传移动令牌。AccountIntegrationTest.kt:313–356,1551 起覆盖默认值、旧版主动关闭、匿名隔离及实际序列化的请求头。旧用例补入显式关闭的前置条件，关闭时的隐私断言保留。
+- 模拟条件。旧 data/MobileDanmaku.kt:183–186,203–205 会把成功的弹幕帧因 Retry-After 直接丢弃，或把尾部等待头当作 429。参考 grpc/grpc_req.dart:65–77 按 gRPC 成功状态解析。本项目改为按当前响应状态解帧，等待只约束后续请求。AccountIntegrationTest.kt:1530–1550 验证响应头和尾部两种位置，未据此推断线上出现过对应组合。
+- 直播关注 http/live.dart:250–266、models_new/live/live_follow/data.dart 与 data/Discovery.kt:40–49 均使用 9 条分页、live_status 过滤及 live_count。直播推荐和分区仍有协议差异，见上文。http/live.dart:196–247,267 起使用移动签名、独立设备上下文和 card_list 模型，当前 Web 目录不等价。本轮未把现有移动凭据的发送范围扩展至新主机。
+- 独立 ARM64 测试包由本地构建配置调用 dev.ps1，保持项目正式包名与签名配置。已核验包名后缀 .pilitest9、Provider、签名、移动配置存在且与原配置一致。529 项 JVM 测试通过。构建不等于头显验收。
