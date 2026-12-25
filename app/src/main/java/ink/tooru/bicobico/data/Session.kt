@@ -373,9 +373,9 @@ internal class Account(
     @Volatile private var currentScan: Scan? = null
     private fun loginApi() = mobile ?: throw ServiceError(LOGIN_UNAVAILABLE)
 
-    var chooseLoginPurposes by mutableStateOf(false)
+    var openProfileAfterLogin by mutableStateOf(false)
         private set
-    fun finishChoosingPurposes() { chooseLoginPurposes = false }
+    fun profileOpened() { openProfileAfterLogin = false }
 
     private var scanGeneration = 0L
     suspend fun begin(): Scan {
@@ -480,10 +480,9 @@ internal class Account(
                         val fresh = identity.cookies.filter { it.expiresAt > savedAt }
                         if (token.expiresAt <= savedAt || !fresh.map { it.name }.containsAll(requiredLoginCookies))
                             throw ServiceError("本次登录授权已过期，请重新登录")
-                        val guide = user == null
-                        commit(accounts.login(identity.copy(cookies = fresh)))
+                        val updated = accounts.replace(identity.copy(cookies = fresh))
+                        commit(updated.copy(choices = mapOf(Purpose.MAIN to identity.id)),interactiveLogin = true)
                         mobile?.retireGuest()
-                        chooseLoginPurposes = guide
                     }
                 }
             }
@@ -494,7 +493,7 @@ internal class Account(
 
     // The file, all purpose bindings and the revision change together. Old owners never
     // resolve their UID through a new map, even if the same UID logs in again.
-    private fun commit(next: Accounts, save: Boolean = true) {
+    private fun commit(next: Accounts, save: Boolean = true, interactiveLogin: Boolean = false) {
         if (save) vault.save(next.encode())
         val bindings = (next.users.keys + 0L).associateWith { id ->
             val identity = next.users[id]
@@ -525,7 +524,6 @@ internal class Account(
             }
         }
         currentScan = null
-        if (next.users.isEmpty()) chooseLoginPurposes = false
         activeSms = null
         sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
@@ -538,6 +536,7 @@ internal class Account(
         hidden = emptySet()
         feedback = emptySet()
         inboxVersion = 0
+        openProfileAfterLogin = interactiveLogin
         revision++
         problem = null
         checking = false

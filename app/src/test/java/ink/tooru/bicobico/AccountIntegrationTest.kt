@@ -420,6 +420,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        a.assign(Purpose.MAIN,11)
         a.assign(Purpose.HOME,22)
         val start = requests.size
         beforeRequest = { req ->
@@ -475,6 +476,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        a.assign(Purpose.MAIN,11)
         val before = a.revision
         val initial = AccountSelection(a.accounts)
         assertTrue(initial.quick)
@@ -496,6 +498,7 @@ class AccountIntegrationTest {
         a.loginDual()
         mid = 22
         a.loginDual()
+        a.assign(Purpose.MAIN,11)
         val draft = AccountSelection(a.accounts).copy(quick = false)
             .select(Purpose.MAIN,22).select(Purpose.HISTORY,0)
         a.assign(draft)
@@ -1439,6 +1442,8 @@ class AccountIntegrationTest {
         val old = a.begin()
         a.loginDual()
         assertEquals(ScanStatus.Expired,a.poll(old))
+        assertEquals(22L,a.user!!.id)
+        a.assign(Purpose.MAIN,11)
         assertEquals(11L,a.user!!.id)
         a.assign(Purpose.MAIN,22)
         assertEquals(22L,a.user!!.id)
@@ -1851,6 +1856,7 @@ class AccountIntegrationTest {
         changeGrant = { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(1)
             .put("expires",clock/1000+1) }
         a.loginDual()
+        a.assign(Purpose.MAIN,11)
         val original = disk
         full = true
         val failure = runCatching { a.assign(Purpose.MAIN,22) }.exceptionOrNull()
@@ -2118,32 +2124,59 @@ class AccountIntegrationTest {
         assertEquals(3,a.accounts.users.getValue(11).cookies.size)
     }
 
-    @Test fun addingAndRenewingNeverTakesAssignedOrAnonymousRoles() = runBlocking {
+    @Test fun explicitLoginActivatesNewAccountAndRestoreKeepsManualBindings() = runBlocking {
         val a = account()
         a.loginDual()
+        a.profileOpened()
         mid = 22
         a.loginDual()
-        assertFalse(a.chooseLoginPurposes)
-        assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
+        assertTrue(a.openProfileAfterLogin)
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 22L })
+        assertEquals(22L,a.user!!.id)
+        a.profileOpened()
         a.assign(Purpose.VIDEO,22)
         a.assign(Purpose.HISTORY,11)
         a.assign(Purpose.HOME,0)
         a.assign(Purpose.MAIN,0)
         val choices = a.accounts.choices
-        a.loginDual()
-        assertTrue(a.chooseLoginPurposes)
-        mid = 33
-        a.loginDual()
         val b = account()
         b.restore()
+        assertFalse(b.openProfileAfterLogin)
         assertNull(b.user)
         assertEquals(choices,b.accounts.choices)
         assertNull(b.homeWeb.auth)
         assertEquals(11L,b.historyId)
         assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
-        b.assign(Purpose.MAIN,33)
+        b.loginDual()
+        assertTrue(b.openProfileAfterLogin)
+        assertTrue(Purpose.entries.all { b.accounts.id(it) == 22L })
+        b.profileOpened()
+        mid = 33
+        b.login(b.sendTestSms(),"123456")
+        assertTrue(b.openProfileAfterLogin)
         assertEquals(33L,b.user!!.id)
-        assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
+        assertEquals(setOf(11L,22L,33L),b.accounts.users.keys)
+        assertTrue(Purpose.entries.all { b.accounts.id(it) == 33L })
+        val restored = account()
+        restored.restore()
+        assertEquals(33L,restored.user!!.id)
+        assertFalse(restored.openProfileAfterLogin)
+        restored.assign(Purpose.VIDEO,22)
+        restored.assign(Purpose.MAIN,33)
+        assertEquals(33L,restored.user!!.id)
+        assertEquals(22L,restored.videoWeb.lease!!.acquire().mid)
+    }
+
+    @Test fun failedAccountSaveDoesNotSwitchOrOpenProfile() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.profileOpened()
+        mid = 22
+        full = true
+        assertTrue(runCatching { a.loginDual() }.isFailure)
+        assertFalse(a.openProfileAfterLogin)
+        assertEquals(11L,a.user!!.id)
+        assertEquals(setOf(11L),a.accounts.users.keys)
     }
 
     @Test fun unsentResendPreservesOnlyTheSameLiveNumber() = runBlocking {
@@ -2250,6 +2283,7 @@ class AccountIntegrationTest {
         assertTrue(started.await(5,TimeUnit.SECONDS))
         try { a.login(a.sendTestSms(),"123456") } finally { release.countDown() }
         late.await()
+        assertEquals(11L,a.user!!.id)
         mid = 22
         beforeRequest = {}
         decorate = {}
@@ -2257,21 +2291,22 @@ class AccountIntegrationTest {
         assertFalse(requests.last().header("Cookie").orEmpty().contains("previous"))
         assertEquals(ScanStatus.Done,a.poll(next))
         assertEquals(setOf(11L,22L),a.accounts.users.keys)
-        assertEquals(11L,a.user!!.id)
+        assertEquals(22L,a.user!!.id)
     }
 
-    @Test fun qrDeadlineStartsAtIssueAndFirstLoginOpensPurposePicker() = runBlocking {
+    @Test fun qrDeadlineStartsAtIssueAndFirstLoginOpensProfileOnce() = runBlocking {
         val a = account()
         beforeRequest = { if (it.url.encodedPath.endsWith("/auth_code")) clock += 9000 }
         val scan = a.begin()
         assertEquals(clock+180000,scan.deadline)
         clock += 179999
         assertEquals(ScanStatus.Done,a.poll(scan))
-        assertTrue(a.chooseLoginPurposes)
+        assertTrue(a.openProfileAfterLogin)
+        assertEquals(11L,a.user!!.id)
+        a.profileOpened()
+        assertFalse(a.openProfileAfterLogin)
         a.assign(Purpose.MAIN,0)
-        assertTrue(a.chooseLoginPurposes)
-        a.finishChoosingPurposes()
-        assertFalse(a.chooseLoginPurposes)
+        assertFalse(a.openProfileAfterLogin)
         assertNull(a.user)
     }
 

@@ -170,7 +170,12 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val storage = viewingPreferences(account.historyId)
     val prefs = remember(storage) { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
     val recent = remember(historyVersion, prefs) { prefs.localViewingHistory() }
-    var channel by remember { mutableStateOf(Channel.HOME) }
+    var selectedChannel by remember { mutableStateOf(Channel.HOME) }
+    val channel = if (account.openProfileAfterLogin) Channel.MINE else selectedChannel
+    if (account.openProfileAfterLogin) SideEffect {
+        selectedChannel = Channel.MINE
+        navigation.search = null
+    }
     LaunchedEffect(account) { if (account.checking) account.restore() }
     LaunchedEffect(account.revision, account.showBadge, account.inboxVersion) {
         if (!account.showBadge || account.user == null) return@LaunchedEffect
@@ -194,7 +199,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val section = if (channel == Channel.HOME) recommendationTab else channel
     val feed = feeds.getValue(section)
     val control = key(section,feed) { rememberRefreshControl() }
-    val search = navigation.search
+    val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
     // PICO anchors the whole navigation strip outside the content window.
     val navColor = selectedSurface
@@ -220,7 +225,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         tabs.forEach { tab ->
             val selected = !searching && channel == tab
             item(selected = false, modifier = Modifier.navSelection(selected), onClick = {
-                if (selected) control.reselect() else { navigation.search = null; channel = tab }
+                if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
             }, mainContent = { Text(tab.label,fontSize = 20.sp,color = primary) })
         }
     }
@@ -233,7 +238,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         Box(Modifier.size(64.dp),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().clip(CircleShape).windowMaterial().choiceTarget(mine,CircleShape) {
                 if (mine) control.reselect()
-                else { navigation.search = null; channel = Channel.MINE }
+                else { navigation.search = null; selectedChannel = Channel.MINE }
             },contentAlignment = Alignment.Center) {
                 val user = account.user
                 if (user == null) Icon(painterResource(R.drawable.ic_person_fill),"我的",Modifier.size(28.dp),tint = primary)

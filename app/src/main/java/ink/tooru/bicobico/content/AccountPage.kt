@@ -125,16 +125,22 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
     if (account.checking) { Notice("正在检查登录状态…"); return }
     LaunchedEffect(account.revision) { loggingIn = false }
     var target by remember(user?.id) {
-        mutableStateOf(Destination(if (settings) Shelf.SETTINGS else if (account.myPageHistory) Shelf.HISTORY else Shelf.PROFILE))
+        mutableStateOf(Destination(when {
+            account.openProfileAfterLogin -> Shelf.PROFILE
+            settings -> Shelf.SETTINGS
+            account.myPageHistory -> Shelf.HISTORY
+            else -> Shelf.PROFILE
+        }))
     }
     var back by remember(user?.id) { mutableStateOf<Destination?>(null) }
     if (loggingIn) { Login(account) { loggingIn = false }; return }
     var switching by remember { mutableStateOf(false) }
-    if (switching || account.chooseLoginPurposes) {
-        AccountSwitcher(account,close = {
-            switching = false
-            account.finishChoosingPurposes()
-        },login = { loggingIn = true })
+    if (account.openProfileAfterLogin) SideEffect {
+        showSettings(false)
+        account.profileOpened()
+    }
+    if (switching) {
+        AccountSwitcher(account,close = { switching = false },login = { loggingIn = true })
         return
     }
     @Composable
