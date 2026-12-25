@@ -104,8 +104,9 @@ GET | api.live.bilibili.com | /xlive/web-room/v1/index/getDanmuInfo | data/LiveC
 GET | api.live.bilibili.com | /xlive/web-room/v1/index/getH5InfoByRoom | data/WebRequests.kt:30 | liveRoomInfoH5:322 | http/live.dart:120, utils/accounts/api_type.dart:36 | pages/live_room/controller.dart:247 | H5 房间与主播、观看文案，和取流分别加载，状态由取流检查
 GET | api.live.bilibili.com | /xlive/web-room/v2/index/getRoomPlayInfo | data/Discovery.kt:10 | liveRoomInfo:316 | http/live.dart:90, utils/accounts/api_type.dart:35 | pages/live_room/controller.dart:143 | 局部修复 · 清晰度与线路
 GET | api.live.bilibili.com | /xlive/web-ucenter/user/following | data/Discovery.kt:9 | liveFollow:786 | http/live.dart:252 | pages/live_follow/controller.dart:34 | 局部修复 · 直播关注分页
+GET | api.geetest.com | https://api.geetest.com/gettype.php | platform/VerifyActivity.kt:114 | — | pages/login/geetest/geetest_webview_dialog.dart:31–53 | — | gt 与时间戳 JSONP 回调，双资源就绪后启动，待真人复验
 GET | dns.alidns.com | https://dns.alidns.com/resolve | platform/ProbeExtras.kt:32 | — | — | — | 暂未定位活动实现
-GET | static.geetest.com | https://static.geetest.com/static/tools/gt.js | platform/VerifyActivity.kt:101 | — | pages/login/geetest/geetest_webview_dialog.dart:30, http/login.dart:354 | — | Android 验证页加载 gt.js，参考加载 fullpage 和 gettype，待人工验证
+GET | static.geetest.com | https://static.geetest.com/static/js/fullpage.0.0.0.js | platform/VerifyActivity.kt:113 | — | pages/login/geetest/geetest_webview_dialog.dart:30–53 | — | bind 弹窗，主框架消息端口接收结果，待真人复验
 WS | {host} | wss://{host}/sub | data/LiveChat.kt:159 | — | pages/live_room/controller_mixin/dm_stream.dart:48 | — | tcp/live.dart:174,183-193,244-264,290-301，v3 Brotli 兼容 zlib，顺序建连、30 秒心跳。模拟器已收实时消息
 GET | {server} | {server}/skipSegments | content/PlaybackSettings.kt:297, content/PlaybackSettings.kt:334, data/CommunitySources.kt:32, data/CommunitySources.kt:33, data/CommunitySources.kt:34 | — | http/sponsor_block.dart:78 | — | 使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护
 
@@ -141,7 +142,7 @@ GET | {server} | {server}/skipSegments | content/PlaybackSettings.kt:297, conten
 - platform/ProbeExtras.kt:72
 - platform/ProbeExtras.kt:86
 - platform/SpatialApplication.kt:22
-- platform/VerifyActivity.kt:95
+- platform/VerifyActivity.kt:188
 - player/CdnTest.kt:76
 - player/CdnTest.kt:79
 - player/Playback.kt:62

@@ -33,7 +33,7 @@ for f in sorted(Path("app/src/main").rglob("*.kt")):
         if '/pgc/web/follow/$verb' in line: paths.extend("/pgc/web/follow/"+verb for verb in ("add","del"))
         if 'wss://' in line: paths.append("wss://{host}/sub")
         if '/skipSegments' in line: paths.append("{server}/skipSegments")
-        for external in ("https://static.geetest.com/static/tools/gt.js","https://dns.alidns.com/resolve"):
+        for external in ("https://static.geetest.com/static/js/fullpage.0.0.0.js","https://api.geetest.com/gettype.php","https://dns.alidns.com/resolve"):
             if external in line: paths.append(external)
         for path in paths:
             if path in ("login/sms","/login/sms") or path.endswith("/") or f.name=="Accounts.kt": continue
@@ -70,7 +70,8 @@ for f in sorted((lib/"pages").rglob("*.dart")):
 
 other = {
     "/x/frontend/finger/spi":"utils/accounts/account.dart:205",
-    "https://static.geetest.com/static/tools/gt.js":"pages/login/geetest/geetest_webview_dialog.dart:30, http/login.dart:354",
+    "https://static.geetest.com/static/js/fullpage.0.0.0.js":"pages/login/geetest/geetest_webview_dialog.dart:30–53",
+    "https://api.geetest.com/gettype.php":"pages/login/geetest/geetest_webview_dialog.dart:31–53",
     "/x/web-interface/archive/like":"http/video.dart:526",
     "/x/web-interface/coin/add":"http/video.dart:446",
     "/x/web-interface/feedback/dislike":"http/video.dart:572",
@@ -179,7 +180,8 @@ findings = {
     "/xlive/web-interface/v1/webMain/getList":"本地备用公开列表，参考移动推荐以 feed 返回，未等价",
     "/xlive/web-room/v1/dM/gethistory":"roomid 和直播来源页，历史仅作补充，当前走公开客户端",
     "/xlive/web-room/v1/index/getDanmuInfo":"WBI id、web_location，凭据与房间按主账号绑定",
-    "https://static.geetest.com/static/tools/gt.js":"Android 验证页加载 gt.js，参考加载 fullpage 和 gettype，待人工验证",
+    "https://static.geetest.com/static/js/fullpage.0.0.0.js":"bind 弹窗，主框架消息端口接收结果，待真人复验",
+    "https://api.geetest.com/gettype.php":"gt 与时间戳 JSONP 回调，双资源就绪后启动，待真人复验",
     "wss://{host}/sub":"tcp/live.dart:174,183-193,244-264,290-301，v3 Brotli 兼容 zlib，顺序建连、30 秒心跳。模拟器已收实时消息",
     "{server}/skipSegments":"使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护",
 }

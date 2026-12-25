@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
+import android.window.OnBackInvokedDispatcher
+import org.json.JSONObject
 import android.webkit.*
 import android.view.WindowManager
 import ink.tooru.bicobico.data.*
@@ -21,6 +24,25 @@ internal suspend fun verifyWithRetry(open: suspend () -> Proof, retry: suspend (
 
 internal class Verification {
     val result = CompletableDeferred<Proof?>()
+    fun receive(token: String, message: String) {
+        if (result.isCompleted) return
+        val event = runCatching { JSONObject(message) }.getOrNull() ?: return incomplete()
+        when (event.optString("type")) {
+            "success" -> {
+                val fields = listOf("geetest_challenge","geetest_validate","geetest_seccode").map {
+                    (event.opt(it) as? String)?.takeIf(String::isNotBlank) ?: return incomplete()
+                }
+                result.complete(Proof(token,fields[0],fields[1],fields[2]))
+            }
+            "close" -> close()
+            "error" -> failed()
+            else -> incomplete()
+        }
+    }
+    private fun incomplete() {
+        result.completeExceptionally(AuthFailure.create(AuthStage.HUMAN_VERIFY,AuthKind.INCOMPLETE,
+            "验证结果不完整，请重新验证"))
+    }
     fun close() { result.complete(null) }
     fun failed() {
         result.completeExceptionally(AuthFailure.create(AuthStage.HUMAN_VERIFY,AuthKind.SERVICE,
@@ -34,7 +56,66 @@ internal class Verification {
     }
 }
 
-/** The challenge runs in an isolated page with no login cookies, phone number or JS bridge. */
+// The main frame receives a single message port. No credential, phone or native object is exposed.
+private const val VERIFY_ORIGIN = "https://verify.bicobico.invalid"
+internal fun verificationPage(gt: String, challenge: String, timestamp: Long): String = """
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:20px sans-serif;text-align:center;padding-top:10vh}button{font-size:20px;padding:12px 24px}</style>
+</head><body><p id="hint">正在加载安全验证…</p><button id="cancel">取消</button>
+<script>
+window.addEventListener("message", function start(event) {
+  if (event.data !== "verify" || event.ports.length !== 1) return;
+  window.removeEventListener("message",start);
+  const port = event.ports[0];
+  let done = false, config, loaded = false, widget;
+  function send(type, data) {
+    if (done) return;
+    done = true;
+    port.postMessage(JSON.stringify({type:type,geetest_challenge:data?.geetest_challenge,
+      geetest_validate:data?.geetest_validate,geetest_seccode:data?.geetest_seccode}));
+  }
+  function failed() { send("error"); }
+  document.getElementById("cancel").onclick = () => send("close");
+  function startWidget() {
+    if (!loaded || !config || widget || done) return;
+    try {
+      widget = Geetest(config);
+      function deliver(closing) {
+        if (done) return;
+        try {
+          const result = widget.getValidate();
+          if (closing && !result) send("close");
+          else send("success",result);
+        } catch (_) { failed(); }
+      }
+      widget.onSuccess(() => deliver(false))
+        .onError(failed)
+        .onClose(() => deliver(true));
+      widget.onReady(() => {
+        document.getElementById("hint").textContent = "请完成安全验证";
+        widget.verify();
+      });
+    } catch (_) { failed(); }
+  }
+  window.geetest_$timestamp = response => {
+    if (!response || response.status !== "success") return failed();
+    config = Object.assign({gt:"$gt",challenge:"$challenge",offline:false,new_captcha:true,
+      product:"bind",width:"100%",https:true,protocol:"https://"},response.data);
+    startWidget();
+  };
+  function load(url,ready) {
+    const script = document.createElement("script");
+    script.onerror = failed;
+    script.onload = ready;
+    script.src = url;
+    document.head.appendChild(script);
+  }
+  load("https://static.geetest.com/static/js/fullpage.0.0.0.js",() => {loaded = true; startWidget();});
+  load("https://api.geetest.com/gettype.php?gt=$gt&callback=geetest_$timestamp",null);
+});
+</script></body></html>
+""".trimIndent()
+
 internal class VerifyActivity : Activity() {
     companion object {
         private class Attempt(val data: Challenge, val id: String = java.util.UUID.randomUUID().toString()) {
@@ -56,13 +137,14 @@ internal class VerifyActivity : Activity() {
     }
 
     private var view: WebView? = null
+    private var receiver: WebMessagePort? = null
     private val attempt by lazy { pending?.takeIf { it.id == intent.getStringExtra("attempt") } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(title.toString()).build())
         val request = attempt ?: return finish()
         val data = request.data
-        if (!listOf(data.gt,data.challenge).all { it.matches(Regex("[a-zA-Z0-9_-]{8,128}")) }) return finish()
+        if (!listOf(data.gt,data.challenge).all { it.matches(Regex("[a-zA-Z0-9_-]{8,128}")) }) { request.verification.failed(); return finish() }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val web = WebView(this)
         view = web
@@ -72,47 +154,46 @@ internal class VerifyActivity : Activity() {
             javaScriptEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            domStorageEnabled = true
+            domStorageEnabled = false
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+            request.verification.close()
         }
         web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                val url = r.url
-                if (r.isForMainFrame && url.scheme == "bicobico" && url.host == "proof") {
-                    val fields = listOf("challenge","validate","seccode").map { url.getQueryParameter(it).orEmpty() }
-                    if (fields.all { it.length in 1..512 })
-                        request.result.complete(Proof(data.token, fields[0], fields[1], fields[2]))
-                    finish()
-                }
-                if (r.isForMainFrame && url.scheme == "bicobico") {
-                    when (url.host) {
-                        "close" -> request.verification.close()
-                        "error" -> request.verification.failed()
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) =
+                r.isForMainFrame || r.url.scheme != "https"
+
+            override fun onPageFinished(v: WebView, url: String) {
+                if (v !== view || receiver != null || request.result.isCompleted ||
+                    url.trimEnd('/') != VERIFY_ORIGIN) return
+                val ports = v.createWebMessageChannel()
+                receiver = ports[0]
+                ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                    override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                        if (receiver !== ports[0] || pending !== request || request.result.isCompleted) return
+                        val payload = message.data.orEmpty()
+                        val event = runCatching { JSONObject(payload).optString("type") }.getOrNull()
+                        android.util.Log.d("SmsVerification",when (event) {
+                            "success" -> "widget success"
+                            "close" -> "widget closed"
+                            else -> "widget error"
+                        })
+                        request.verification.receive(data.token,payload)
                     }
-                }
-                return r.isForMainFrame || url.scheme != "https"
+                })
+                v.postWebMessage(WebMessage("verify",arrayOf(ports[1])),Uri.parse(VERIFY_ORIGIN))
             }
         }
-        web.loadDataWithBaseURL("https://verify.bicobico.invalid/", """
-            <meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>body{font:22px sans-serif;text-align:center;padding-top:10vh}button{font-size:20px;margin:20px;padding:14px 28px;border:0;border-radius:32px}</style>
-            <p id="hint">正在加载安全验证…</p><div id="gt"></div>
-            <button onclick="location.href='bicobico://close'">取消</button>
-            <script>function failed(){location.href='bicobico://error'} window.onerror=failed;</script>
-            <script src="https://static.geetest.com/static/tools/gt.js" onerror="failed()"></script>
-            <script>
-            initGeetest({gt:"${data.gt}",challenge:"${data.challenge}",offline:false,new_captcha:true,
-              product:"embed",https:true,lang:"zh-cn"}, function(cap){
-              cap.appendTo('#gt').onReady(function(){document.getElementById('hint').innerText="请完成安全验证"})
-                .onError(failed).onClose(function(){location.href="bicobico://close"})
-                .onSuccess(function(){var p=cap.getValidate(); if(p)location.href="bicobico://proof?challenge="+
-                encodeURIComponent(p.geetest_challenge)+"&validate="+encodeURIComponent(p.geetest_validate)+
-                "&seccode="+encodeURIComponent(p.geetest_seccode)});
-            });
-            </script>""", "text/html", "UTF-8", null)
+        web.loadDataWithBaseURL("$VERIFY_ORIGIN/",verificationPage(data.gt,data.challenge,System.currentTimeMillis()),
+            "text/html","UTF-8",null)
     }
     override fun onDestroy() {
-        if (!isChangingConfigurations) attempt?.verification?.close()
+        receiver?.close()
+        receiver = null
         view?.destroy()
+        view = null
+        if (!isChangingConfigurations && attempt?.result?.isCompleted == false) attempt?.verification?.failed()
         super.onDestroy()
     }
 }

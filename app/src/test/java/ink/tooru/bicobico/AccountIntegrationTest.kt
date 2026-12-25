@@ -1980,6 +1980,41 @@ class AccountIntegrationTest {
         assertEquals(1,requests.count { it.url.encodedPath == RequestStage.NAV.path })
     }
 
+    @Test fun sliderProofSurvivesCloseAndContinuesTheOriginalSendOnce() = runBlocking {
+        val a = account()
+        var sends = 0
+        onSend = { if (++sends == 1) challengeReply(1) else ok("""{"captcha_key":"ticket"}""") }
+        val ticket = a.requestSms(testNumber) { challenge ->
+            val verification = ink.tooru.bicobico.platform.Verification()
+            val value = "v".repeat(513)
+            verification.receive(challenge.token,JSONObject().put("type","success")
+                .put("geetest_challenge","updated-challenge").put("geetest_validate",value)
+                .put("geetest_seccode","test|jordan").toString())
+            verification.receive(challenge.token,"""{"type":"close"}""")
+            verification.await().also {
+                assertEquals(value,it.validate)
+                assertEquals("updated-challenge",it.challenge)
+                assertEquals("test|jordan",it.seccode)
+            }
+        }
+        assertEquals(2,sends)
+        assertTrue(a.validSms(ticket))
+        val fields = requests.last { it.url.encodedPath == sendPath }.fields()
+        assertEquals("updated-challenge",fields["gee_challenge"])
+        assertEquals("test|jordan",fields["gee_seccode"])
+    }
+
+    @Test fun invalidSliderResultAndExplicitCloseAreDifferent() = runBlocking {
+        for ((message,kind) in listOf("""{"type":"success"}""" to AuthKind.INCOMPLETE,
+            """{"type":"close"}""" to AuthKind.STATE, """{"type":"error"}""" to AuthKind.SERVICE)) {
+            val verification = ink.tooru.bicobico.platform.Verification()
+            verification.receive("fixture",message)
+            verification.close()
+            val error = runCatching { verification.await() }.exceptionOrNull() as AuthFailure
+            assertEquals(kind,error.kind)
+        }
+    }
+
     @Test fun verificationFailureCloseAndTimeoutDoNotSendAgain() = runBlocking {
         val a = account()
         onSend = { """{"code":-105,"data":{}}""" }

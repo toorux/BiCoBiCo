@@ -4,7 +4,7 @@
 
 ## 覆盖与结论
 
-[清单](NETWORK_INVENTORY.md) 按路径聚合 104 项，另列 36 个传输、加载与分发位置，包含同一请求的构建和入队位置。复扫补录 WatchPage.kt:1041 动态拼接的追番与取消追番，以及 VideoMarks.kt:153 和 CdnTest.kt:79 的入队调用。Danmaku.kt:3 的表情包路径只见于注释。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
+[清单](NETWORK_INVENTORY.md) 按路径聚合 105 项，另列 36 个传输、加载与分发位置，包含同一请求的构建和入队位置。复扫补录 WatchPage.kt:1041 动态拼接的追番与取消追番，以及 VideoMarks.kt:153 和 CdnTest.kt:79 的入队调用。Danmaku.kt:3 的表情包路径只见于注释。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
 
 本次没有在真实账号或设备上复现线上故障。下表为源码确认的可触发差异，测试为本地固定响应或请求捕获。网络样本另列。没有将模拟错误解释为线上故障。
 
@@ -96,10 +96,10 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 
 ## 保留项与未完成项
 
-- 授权和账号。参考 http/init.dart:40、utils/accounts/account_manager/account_mgr.dart:41-134、utils/accounts/api_type.dart、utils/accounts/account.dart:205。按明确要求保留双授权、账号用途、游客隔离和两个登录入口。data/Session.kt:377,435,724,847,917 与 data/MobileAuth.kt:444 的真实扫码、短信、国际区号、验证恢复、续期及重启需参与验收。区号表为 data/Sms.kt:27 本地快照。验证码脚本与参考 pages/login/geetest/geetest_webview_dialog.dart:30 所用资源不同。
+- 授权和账号。参考 http/init.dart:40、utils/accounts/account_manager/account_mgr.dart:41-134、utils/accounts/api_type.dart、utils/accounts/account.dart:205。按明确要求保留双授权、账号用途、游客隔离和两个登录入口。data/Session.kt:377,435,724,847,917 与 data/MobileAuth.kt:444 的真实扫码、短信、国际区号、验证恢复、续期及重启需参与验收。区号表为 data/Sms.kt:27 本地快照。验证码脚本已更新，见末节。
 - 尚未定位活动实现的四项为影视相关推荐、移动刷新令牌、空间代表作和 AliDNS 自检。未据此删改。登录凭据不向 CDN、外链或其它账号借用。写操作维持单次提交，避免不明确写入被重放。
 - 保留 Media3 解码、DRM 和可信地址校验。仅封装或编码不兼容时可尝试 AVC。直播媒体重连见最新复核，弹幕连接独立处理。网络实测未覆盖弱网、跨主机重定向、音轨、分 P、渐变、字幕和头显空间交互的全部分支。
-- 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态缓存和验证码脚本仍有差异。
+- 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态缓存仍有差异。
 - 旧会话没有移动租约时保留原 Web 私信。已派发的移动请求不会在同一次操作内重发。移动私信的真实授权、服务端兼容、不同会话类型与可见已读回执待本人验收。本轮没有新增登录入口或仅 Web 登录流程。
 - 第三轮后仍需验收短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。第三轮仅执行游客浏览及本地模拟。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。
 
@@ -145,3 +145,10 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 - 模拟条件。旧 data/MobileDanmaku.kt:183–186,203–205 会把成功的弹幕帧因 Retry-After 直接丢弃，或把尾部等待头当作 429。参考 grpc/grpc_req.dart:65–77 按 gRPC 成功状态解析。本项目改为按当前响应状态解帧，等待只约束后续请求。AccountIntegrationTest.kt:1530–1550 验证响应头和尾部两种位置，未据此推断线上出现过对应组合。
 - 直播关注 http/live.dart:250–266、models_new/live/live_follow/data.dart 与 data/Discovery.kt:40–49 均使用 9 条分页、live_status 过滤及 live_count。直播推荐和分区仍有协议差异，见上文。http/live.dart:196–247,267 起使用移动签名、独立设备上下文和 card_list 模型，当前 Web 目录不等价。本轮未把现有移动凭据的发送范围扩展至新主机。
 - 独立 ARM64 测试包由本地构建配置调用 dev.ps1，保持项目正式包名与签名配置。已核验包名后缀 .pilitest9、Provider、签名、移动配置存在且与原配置一致。529 项 JVM 测试通过。构建不等于头显验收。
+
+## B3110 短信滑块回调复核
+
+- 用户实测点击获取验证码，滑块通过后显示取消。设备事件显示 20:59:20 打开验证窗口，20:59:26 关闭。旧版本没有结果事件记录，无法据此判断具体回调顺序或字段长度。
+- 基线 fce527c 的 platform/VerifyActivity.kt:78–115 使用 embed 模式和 URL 跳转，成功字段超过 512 字符或缺失时直接关闭，onDestroy 再调用 close，导致未完成的结果被当作用户取消。该路径有源码依据，不能据此推断用户的字段确实超长。
+- 参考 pages/login/geetest/geetest_webview_dialog.dart:29–52,126–146 和 pages/login/controller.dart:163–184。当前 platform/VerifyActivity.kt:27–49,61–115,158–197 使用 fullpage 和 gettype，bind 模式就绪后打开验证。通过只投递给验证页主框架的消息端口返回三项结果。已取得结果时关闭事件不覆盖成功，缺字段、加载错误和用户取消分开处理，仍由应用持有原挑战令牌。未新增发码尝试或授权步骤。
+- AccountIntegrationTest.kt:1983–2017 覆盖成功后关闭、回传完整字段、一次后续请求、缺字段及明确取消。node tools/verify_slider.mjs 离线验证两种加载顺序下共 12 个回调场景。通过 dev.ps1 构建，531 项 JVM 测试通过。无线 ADB 更新 B3110 的独立包成功，已核验安装包哈希和启动。真实滑块、实际短信送达及后续双授权仍需用户复验。
