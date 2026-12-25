@@ -739,11 +739,7 @@ internal class Account(
             val issued = loginApi().loginSms(ticket,code,device) { checkSms(ticket) }
             signIn(issued.cookies,ticket.owner,issued.token,sms = ticket)
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            val failure = if (e is AuthFailure) e else AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
-            // Only a definite wrong-code response allows a corrected code with this ticket.
-            if (failure.stage == AuthStage.LOGIN_RESPONSE && failure.status == 1006) ticket.submitted = false
-            throw failure
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
         } finally { smsLock.unlock() }
     }
 

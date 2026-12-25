@@ -2338,6 +2338,27 @@ class AccountIntegrationTest {
         }
     }
 
+    @Test fun rejectedSmsShowsServerReasonAndAllowsManualCorrectionWithoutResending() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        decorate = { if (it.endsWith("/login/sms"))
+            body("""{"code":-400,"message":"请求参数错误"}""".toResponseBody()) }
+        val failure = runCatching { a.login(ticket,"123") }.exceptionOrNull() as AuthFailure
+        assertEquals(-400,failure.status)
+        assertEquals("请求参数错误",failure.message)
+        assertFalse(ticket.submitted)
+        assertTrue(a.validSms(ticket))
+        assertTrue(a.canSubmitSms(ticket,"654321",false))
+        assertEquals(60,a.smsWaitSeconds())
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+        assertNull(disk)
+        decorate = {}
+        a.login(ticket,"654321")
+        assertEquals(11L,a.user!!.id)
+        assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/sms/send") })
+    }
+
     @Test fun correctableLoginWithWaitRetainsTicketWithoutPrematurePost() = runBlocking {
         val a = account()
         val ticket = a.sendTestSms()

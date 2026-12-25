@@ -257,6 +257,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             val code = if (root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true) -352
                 else root.optInt("code",Int.MIN_VALUE)
             limits.record(base,code,if (code in setOf(429,412,-412,-352)) after else null)
+            if (base.toString() == passport+"login/sms" && code != Int.MIN_VALUE && root.optInt("code",0) == code)
+                return@use root
             if (code == -101) throw SignedOut()
             if (code == -105 && base.toString() == passport+"sms/send") return@use root
             if (code != 0 && !(base.toString() == qr+"poll" && code in setOf(86038,86039,86090)))
@@ -401,6 +403,18 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         } catch (e: Exception) {
             if (e is WireFailure && e.phase == WirePhase.CONNECT) ticket.submitted = false
             throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
+        }
+        val status = root.getInt("code")
+        if (status != 0) {
+            // A definite business rejection permits a manual retry with the same captcha_key.
+            ticket.submitted = false
+            val reason = root.str("message").takeIf { text ->
+                text.isNotBlank() && text != "0" && listOf("tel","captcha_key","code","dt").none { field ->
+                    fields[field]?.takeIf { it.isNotEmpty() }?.let { text.contains(it) } == true
+                }
+            }
+                ?: if (status == 1006) null else "短信登录失败（错误码 $status）"
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,ServiceError("",status),reason)
         }
         val data = root.optJSONObject("data") ?: throw AuthFailure.create(
             AuthStage.LOGIN_RESPONSE,AuthKind.RESPONSE,
