@@ -1758,6 +1758,35 @@ class AccountIntegrationTest {
         assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
     }
 
+    @Test fun qrRefreshRestartsTheCountdownAndRetiresTheOldCode() = runBlocking {
+        val a = account()
+        val old = a.begin()
+        assertEquals(180,old.secondsLeft(clock))
+        clock += 1001
+        assertEquals(179,old.secondsLeft(clock))
+        val fresh = a.begin()
+        assertEquals(180,fresh.secondsLeft(clock))
+        val start = requests.size
+        assertEquals(ScanStatus.Expired,a.poll(old))
+        assertEquals(start,requests.size)
+        assertNull(a.user)
+        code = 86038
+        assertEquals(ScanStatus.Expired,a.poll(fresh))
+        assertTrue(fresh.secondsLeft(clock) > 0)
+        val retired = requests.size
+        assertEquals(ScanStatus.Expired,a.poll(fresh))
+        assertEquals(retired,requests.size)
+        val next = a.begin()
+        clock = next.deadline - 1
+        assertEquals(1,next.secondsLeft(clock))
+        clock++
+        assertEquals(0,next.secondsLeft(clock))
+        val before = requests.size
+        assertEquals(ScanStatus.Expired,a.poll(next))
+        assertEquals(before,requests.size)
+        assertNull(a.user)
+    }
+
     @Test fun qrRecoversWithoutLosingConfirmationOrReplayingFinalGrant() = runBlocking {
         val a = account()
         val scan = a.begin()
@@ -1766,7 +1795,8 @@ class AccountIntegrationTest {
         assertEquals(ScanStatus.Waiting,a.poll(scan))
         beforeRequest = { throw java.net.SocketTimeoutException() }
         assertEquals(ScanStatus.Waiting,a.poll(scan))
-        assertEquals(2000L,scan.retryMs)
+        assertEquals(1000L,scan.retryMs)
+        assertEquals(end,scan.deadline)
         beforeRequest = {}
         code = 86090
         assertEquals(ScanStatus.Confirm,a.poll(scan))

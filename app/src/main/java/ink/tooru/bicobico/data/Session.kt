@@ -76,6 +76,11 @@ internal class Proof(val token: String, val challenge: String, val validate: Str
 internal class SignedOut : Exception()
 internal class Scan(val url: String, val key: String, val mobile: Boolean = false,
                     val owner: WebRequests? = null, val deadline: Long = Long.MAX_VALUE) {
+    fun secondsLeft(now: Long): Int {
+        val ms = (deadline - now).coerceIn(0L,180000L)
+        return ((ms + 999) / 1000).toInt()
+    }
+
     val polling = Mutex()
     var confirmed = false
     var retryMs = 1000L
@@ -420,7 +425,7 @@ internal class Account(
             if (!recover) throw e
             scan.interrupted = true
             scan.retryMs = if (e is EndpointWait) e.seconds.coerceAtMost(180)*1000
-                else (scan.retryMs*2).coerceAtMost(8000)
+                else 1000L
             return if (scan.confirmed) ScanStatus.Confirm else ScanStatus.Waiting
         }
         if (currentScan !== scan || elapsed() >= scan.deadline) return ScanStatus.Expired

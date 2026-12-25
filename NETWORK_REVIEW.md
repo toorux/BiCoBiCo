@@ -70,7 +70,7 @@ Web 首页首刷和刷新 | data/Community.kt:121-124 原按页码取 0、3 或 
 私信历史和撤回 | data/Messages.kt:173-191、MobileIm.kt:64-74,99-139 原 Web 每页 30 条 | grpc/im.dart:45-62、pages/whisper_detail/controller.dart:46-58,144-165、grpc/bilibili/im/interfaces/v1.pb.dart:1976,3559 | SyncFetchSessionMsgs 每页 20，旧页携带 beginSeqno=0 和 endSeqno，按末条取游标后过滤撤回控制帧。MobileImTest 检查请求字节、表情、撤回、长整型消息键
 私信文字、图片和撤回 | data/Session.kt:814-828、MobileIm.kt:75-94,267-310 原统一 Web 表单 | grpc/im.dart:12-36、pages/whisper_detail/controller.dart:116-136、grpc/bilibili/im/type.pb.dart:2304、im/interfaces/v1.pb.dart:1734,3388 | SendMsg 使用消息类型 1、2、5 和独立 UUID。图片上传仍单独进行。复用 MobileDanmaku.kt:90-119,142-157 的设备、帧、压缩及业务状态处理。AccountIntegrationTest:357,398 检查模拟成功、状态尾部 16、主账号隔离、无 Cookie、503 每接口单次，无 Web 重发。未实发
 
-### 最终包回归
+### 第三轮包回归
 
 通过工作树 .\dev.ps1 执行 assembleDebug、testDebugUnitTest。沿用已有 JDK 21 和进程内编译参数。首次构建离线缓存缺少 Brotli，已用临时 Gradle 任务预取解码库，未改原有离线配置。中途共用编码函数返回类型编译错误已修正。最终 BUILD SUCCESSFUL，1 分 11 秒，43 个任务。[XML 分类汇总](NETWORK_TESTS.md) 为 54 类 520 项，失败、错误、跳过均为 0。
 
@@ -101,4 +101,12 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 - 保留 Media3 解码、DRM 和可信地址校验。仅封装或编码不兼容时可尝试 AVC。content/WatchPage.kt:357-358,419-424 的直播媒体自动切线仍有本地次数限制，与已修正的弹幕连接策略分开。网络实测未覆盖弱网、跨主机重定向、音轨、分 P、渐变、字幕和头显空间交互的全部分支。
 - 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态冷却和验证码脚本仍有差异。
 - 旧会话没有移动租约时保留原 Web 私信。已派发的移动请求不会在同一次操作内重发。移动私信的真实授权、服务端兼容、不同会话类型与可见已读回执待本人验收。本轮没有新增登录入口或仅 Web 登录流程。
-- 真实账号待验收扫码和短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。仅执行游客浏览及本地模拟，未代用户操作。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。
+- 第三轮后仍需验收短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。第三轮仅执行游客浏览及本地模拟。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。
+
+
+## 扫码登录专项验收
+
+- 旧版 content/AccountPage.kt:31-76 在二维码失败后才提供重新获取，没有显示时间。PiliPlus pages/login/view.dart:52-71 常驻刷新按钮，pages/login/controller.dart:76-109 每秒倒计时，180 秒或 86038 终止，正在请求时跳过轮询。现版 AccountPage.kt:31-100 支持有效期内刷新，独立显示倒计时。data/Session.kt:79,381-435,473 保留单调时钟、旧请求隔离及提交前复核。data/MobileAuth.kt:262,277-287 处理服务端状态。保留明确的 Retry-After 等待。
+- AccountIntegrationTest.kt:1761-1819 检查换码、旧码失效、时间边界、86038、恢复与已确认状态。按上述 1000 ms 周期将原断线退避断言从 2000 改为 1000，增加期限不变断言。dev.ps1 构建成功，54 类 521 项全部通过。
+- 普通 debug 包被工作树本地 Gradle 规则排除移动授权文件，登录页实际提示配置不可用。沿用独立 authcheck9 验收脚本，以本地临时 Gradle 配置在 DSL 最终阶段固定专用后缀，未修改原配置。包名、签名、Provider、配置匹配及原文件未变均通过校验。
+- 用户在独立包亲自扫码，应用进入确认用途页，显示网页登录及移动授权已保存。更新独立包后重启，再次确认两项仍在。未改变账号用途。新版本在有效期内点击刷新，前后均有刷新按钮，实拍二维码区域发生变化，随后取消。新版本未再提交第二次登录。未验令牌自然续期或真实服务端 86038。截图与授权文件未提交。

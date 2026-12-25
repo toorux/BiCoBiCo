@@ -30,49 +30,72 @@ import kotlinx.coroutines.*
 @Composable
 private fun QrLogin(account: Account, cancel: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
-    var qr by remember { mutableStateOf<Bitmap?>(null) }
-    var status by remember { mutableStateOf("正在获取二维码…") }
-    var failed by remember { mutableStateOf(false) }
+    var qr by remember(attempt) { mutableStateOf<Bitmap?>(null) }
+    var status by remember(attempt) { mutableStateOf("正在获取二维码…") }
+    var remaining by remember(attempt) { mutableIntStateOf(0) }
+    var active by remember(attempt) { mutableStateOf<Scan?>(null) }
     LaunchedEffect(attempt) {
-        failed = false
-        qr = null
-        status = "正在获取二维码…"
-        var active: Scan? = null
         try {
             val scan = account.begin()
             active = scan
-            qr = withContext(Dispatchers.Default) { qrBitmap(scan.url) }
-            status = "请用哔哩哔哩手机客户端扫码"
-            val deadline = scan.deadline
-            while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                delay(minOf(scan.retryMs,deadline-android.os.SystemClock.elapsedRealtime()))
-                when (account.poll(scan)) {
-                    ScanStatus.Waiting -> status = if (scan.interrupted) "连接中断，正在重试…" else "请用哔哩哔哩手机客户端扫码"
-                    ScanStatus.Confirm -> { qr = null; status = if (scan.interrupted) "已扫码，正在恢复连接…" else "已扫码，请在手机上确认登录" }
-                    ScanStatus.Expired -> break
-                    ScanStatus.Done -> return@LaunchedEffect
+            val timer = launch {
+                while (true) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    remaining = scan.secondsLeft(now)
+                    if (remaining == 0) break
+                    delay((scan.deadline - now - 1) % 1000 + 1)
                 }
             }
-            status = "二维码已过期"
+            val done = try {
+                withTimeoutOrNull(scan.deadline - android.os.SystemClock.elapsedRealtime()) {
+                    qr = withContext(Dispatchers.Default) { qrBitmap(scan.url) }
+                    status = "请用哔哩哔哩手机客户端扫码"
+                    while (true) {
+                        val left = scan.deadline - android.os.SystemClock.elapsedRealtime()
+                        if (left <= 0) break
+                        // Skip ticks occupied by an in-flight poll. Respect explicit server waits.
+                        delay(if (scan.retryMs > 1000) scan.retryMs else (left - 1) % 1000 + 1)
+                        when (account.poll(scan)) {
+                            ScanStatus.Waiting -> status = if (scan.interrupted) "连接中断，正在重试…" else "请用哔哩哔哩手机客户端扫码"
+                            ScanStatus.Confirm -> {
+                                qr = null
+                                status = if (scan.interrupted) "已扫码，正在恢复连接…" else "已扫码，请在手机上确认登录"
+                            }
+                            ScanStatus.Expired -> break
+                            ScanStatus.Done -> return@withTimeoutOrNull true
+                        }
+                    }
+                    false
+                }
+            } finally { timer.cancel() }
+            if (done == true) return@LaunchedEffect
+            status = "二维码已过期，请刷新"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             status = when (e) {
                 is AuthFailure, is EndpointWait -> e.message.orEmpty()
-                is ServiceError -> if (e.status == -105) "账号需要进一步验证" else "扫码登录失败，请重新获取二维码"
+                is ServiceError -> if (e.status == -105) "账号需要进一步验证" else "扫码登录失败，请刷新二维码"
                 else -> "无法获取扫码授权，请稍后重试"
             }
+        } finally {
+            active?.let(account::cancelScan)
+            active = null
+            qr = null
+            remaining = 0
         }
-        finally { active?.let(account::cancelScan) }
-        qr = null
-        failed = true
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
         qr?.let { Image(it.asImageBitmap(), "哔哩哔哩登录二维码", Modifier.size(280.dp)) }
         Text(status, color = primary, fontSize = 21.sp)
+        Text("剩余有效时间 ${remaining} 秒", color = secondary, fontSize = 18.sp,
+            modifier = Modifier.semantics { contentDescription = "剩余有效时间 ${remaining} 秒" })
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Action("取消", onClick = cancel)
-            if (failed) RefreshButton("重新获取二维码") { attempt++ }
+            RefreshButton("刷新二维码") {
+                active?.let(account::cancelScan)
+                attempt++
+            }
         }
     }
 }
