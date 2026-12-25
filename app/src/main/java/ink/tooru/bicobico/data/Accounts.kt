@@ -10,8 +10,25 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal enum class Purpose(val title: String) {
-    MAIN("主账号 · 互动与直播"), HISTORY("观看历史与心跳"),
-    HOME("推荐与搜索"), VIDEO("视频取流与普通弹幕")
+    MAIN("主账号"), HISTORY("记录观看"), HOME("推荐"), VIDEO("视频取流")
+}
+
+internal data class AccountSelection(val ids: Map<Purpose, Long>,
+                                    val quick: Boolean = ids.values.distinct().size == 1) {
+    constructor(accounts: Accounts) : this(Purpose.entries.associateWith(accounts::id))
+
+    fun select(purpose: Purpose, id: Long) = copy(ids = if (quick) ids.mapValues { id } else ids + (purpose to id))
+
+    fun applyTo(accounts: Accounts): Accounts {
+        val main = ids.getValue(Purpose.MAIN)
+        var result = accounts
+        for (purpose in Purpose.entries) {
+            val id = if (quick) main else ids.getValue(purpose)
+            // Preserve existing implicit bindings when their effective account stays the same.
+            if (result.id(purpose) != id) result = result.assign(purpose,id)
+        }
+        return result
+    }
 }
 
 internal val navUrl = "https://api.bilibili.com/x/web-interface/nav".toHttpUrl()

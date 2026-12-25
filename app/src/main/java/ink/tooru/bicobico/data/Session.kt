@@ -969,13 +969,26 @@ internal class Account(
 
     fun needsWebLogin(id: Long) = id != 0L && accounts.users[id]?.cookies?.header(navUrl,now()) == null
 
-    suspend fun assign(purpose: Purpose, id: Long?) {
-        try {
-            change {
-                val next = it.assign(purpose,id)
-                if (needsWebLogin(next.id(purpose))) throw SignedOut()
-                next
+    suspend fun assign(selection: AccountSelection) {
+        if (selection.applyTo(accounts) == accounts) return
+        saveAssignments { current ->
+            val next = selection.applyTo(current)
+            for (purpose in Purpose.entries) {
+                if (next.id(purpose) != current.id(purpose) && needsWebLogin(next.id(purpose))) throw SignedOut()
             }
+            next
+        }
+    }
+
+    suspend fun assign(purpose: Purpose, id: Long?) = saveAssignments {
+        val next = it.assign(purpose,id)
+        if (needsWebLogin(next.id(purpose))) throw SignedOut()
+        next
+    }
+
+    private suspend fun saveAssignments(transform: (Accounts) -> Accounts) {
+        try {
+            change(transform)
         } catch (e: CancellationException) { throw e }
         catch (e: SignedOut) { throw e }
         catch (e: Exception) {

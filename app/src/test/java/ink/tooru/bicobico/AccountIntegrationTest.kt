@@ -395,6 +395,43 @@ class AccountIntegrationTest {
         }
     }
 
+    @Test fun quickSwitchStagesAllRolesAndCommitsOnlyOnce() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        val before = a.revision
+        val initial = AccountSelection(a.accounts)
+        assertTrue(initial.quick)
+        val draft = initial.select(Purpose.MAIN,22)
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
+        assertTrue(draft.ids.values.all { it == 22L })
+        a.assign(initial)
+        assertEquals(before,a.revision)
+        a.assign(draft)
+        assertEquals(before + 1,a.revision)
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 22L })
+        a.assign(draft.select(Purpose.MAIN,0))
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 0L })
+        assertEquals(2,a.accounts.users.size)
+    }
+
+    @Test fun detailedSwitchKeepsOtherRolesAndQuickConfirmUsesMain() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        val draft = AccountSelection(a.accounts).copy(quick = false)
+            .select(Purpose.MAIN,22).select(Purpose.HISTORY,0)
+        a.assign(draft)
+        val split = AccountSelection(a.accounts)
+        assertFalse(split.quick)
+        assertEquals(listOf(22L,0L,11L,11L),Purpose.entries.map(a.accounts::id))
+        assertEquals(split,split.copy(quick = true).copy(quick = false))
+        a.assign(split.copy(quick = true))
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 22L })
+    }
+
     @Test fun mobilePrivateCallsUseOnlyMainAndNeverReplayAsWeb() = runBlocking {
         val a = account()
         a.loginDual()

@@ -2,6 +2,7 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +17,7 @@ import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AccountSettings(account: Account, login: () -> Unit) {
+internal fun AccountSettings(account: Account, switch: () -> Unit, login: () -> Unit) {
     val accounts = account.accounts
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -32,12 +33,6 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
             finally { busy = false; confirm = null }
         }
     }
-    fun select(purpose: Purpose, id: Long?) {
-        runAction {
-            try { account.assign(purpose,id) }
-            catch (_: SignedOut) { login() }
-        }
-    }
     @Composable fun destructive(id: Long, label: String, action: suspend () -> Unit) {
         val key = id to label
         if (confirm == key) {
@@ -47,7 +42,8 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
     }
 
     Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("账号与用途",Modifier.weight(1f),color = secondary,fontSize = 16.sp)
+        Text("账号管理",Modifier.weight(1f),color = secondary,fontSize = 16.sp)
+        if (accounts.users.isNotEmpty()) Action("账号切换") { if (!busy) switch() }
         if (account.canClear) destructive(0,"清除本机账号") { account.clearBroken() }
         else Action("添加或重新登录",true) { if (!busy) login() }
     }
@@ -64,31 +60,6 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
         if (!account.supportsMobile) SettingHint(ink.tooru.bicobico.data.LOGIN_UNAVAILABLE)
     }
     if (accounts.users.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        for (purpose in Purpose.entries) {
-            val selected = accounts.choices[purpose]
-            val current = accounts.users[accounts.id(purpose)]
-            Text(purpose.title + " · " + (current?.profile?.name ?: if (purpose == Purpose.MAIN && selected == null) "未设置" else "匿名"),color = primary,fontSize = 17.sp)
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (purpose != Purpose.MAIN) Action("跟随主账号",selected == null) {
-                    select(purpose,null)
-                }
-                Action("匿名",selected == 0L) {
-                    select(purpose,0)
-                }
-                for ((id,item) in accounts.users) {
-                    val suffix = if (account.needsWebLogin(id)) " · 重新登录" else ""
-                    Action(item.profile.name.take(10) + " · " + id.toString().takeLast(4) + suffix,selected == id) {
-                        select(purpose,id)
-                    }
-                }
-            }
-        }
-        Text("切换用途会结束当前播放。历史账号决定本机进度。匿名不上传心跳。",color = secondary,fontSize = 14.sp)
-    }
-
     for ((id,item) in accounts.users) {
         Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -117,4 +88,66 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
     }
     Text("本机移除只删除登录凭据，保留本地观看记录。网页退出不撤销移动授权。未提供撤销入口时，请到官方账号设置管理授权。",
         color = secondary,fontSize = 14.sp)
+}
+
+@Composable
+internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> Unit) {
+    val accounts = account.accounts
+    var draft by remember(accounts.choices,accounts.users.keys) { mutableStateOf(AccountSelection(accounts)) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    @Composable fun option(purpose: Purpose, id: Long, label: String) {
+        val selected = draft.ids[purpose] == id
+        Action(label,selected,!busy,modifier = if (draft.quick) Modifier.fillMaxWidth() else Modifier) {
+            draft = draft.select(purpose,id)
+            error = null
+        }
+    }
+    @Composable fun options(purpose: Purpose) {
+        option(purpose,0,"匿名")
+        for ((id,item) in accounts.users) {
+            val name = item.profile.name
+            val label = if (accounts.users.values.count { it.profile.name == name } > 1) "$name · $id" else name
+            option(purpose,id,label + if (account.needsWebLogin(id)) " · 重新登录" else "")
+        }
+    }
+    Box(Modifier.fillMaxSize().padding(24.dp),contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(24.dp)).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("账号切换",Modifier.weight(1f),color = primary,fontSize = 21.sp)
+                Action(if (draft.quick) "详细" else "快速",enabled = !busy) { draft = draft.copy(quick = !draft.quick) }
+                Action("添加账号",enabled = !busy) { login() }
+            }
+            Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (draft.quick) options(Purpose.MAIN)
+                else for (purpose in Purpose.entries) {
+                    Text(purpose.title,color = secondary,fontSize = 16.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        options(purpose)
+                    }
+                }
+            }
+            error?.let { Text(it,color = pink,fontSize = 15.sp) }
+            Row(Modifier.align(Alignment.End),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Action("取消",enabled = !busy) { close() }
+                Action("确定",true,!busy) {
+                    if (!busy) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                account.assign(draft)
+                                close()
+                            } catch (_: SignedOut) { login() }
+                            catch (e: Exception) { error = e.readable() }
+                            finally { busy = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

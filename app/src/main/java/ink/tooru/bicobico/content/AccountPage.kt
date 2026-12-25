@@ -124,35 +124,27 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
     val scope = rememberCoroutineScope()
     if (account.checking) { Notice("正在检查登录状态…"); return }
     LaunchedEffect(account.revision) { loggingIn = false }
+    var target by remember(user?.id) {
+        mutableStateOf(Destination(if (settings) Shelf.SETTINGS else if (account.myPageHistory) Shelf.HISTORY else Shelf.PROFILE))
+    }
+    var back by remember(user?.id) { mutableStateOf<Destination?>(null) }
     if (loggingIn) { Login(account) { loggingIn = false }; return }
-    if (account.chooseLoginPurposes) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("登录成功，请确认账号用途",Modifier.weight(1f),color = primary,fontSize = 21.sp)
-                Action("完成",true) { account.finishChoosingPurposes() }
-            }
-            AccountSettings(account) { loggingIn = true }
-        }
+    var switching by remember { mutableStateOf(false) }
+    if (switching || account.chooseLoginPurposes) {
+        AccountSwitcher(account,close = {
+            switching = false
+            account.finishChoosingPurposes()
+        },login = { loggingIn = true })
         return
     }
     @Composable
     fun loginPrompt() {
-        var choosing by remember { mutableStateOf(false) }
-        if (choosing) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Action("返回") { choosing = false }
-                AccountSettings(account) { loggingIn = true }
-            }
-            return
-        }
         Column(Modifier.fillMaxSize(),horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp,Alignment.CenterVertically)) {
             Icon(painterResource(R.drawable.ic_person_fill),null,Modifier.size(46.dp),tint = secondary)
             if (account.accounts.users.isNotEmpty()) {
-                Text("当前用途未登录，可选择已保存的账号或保持匿名",color = primary,fontSize = 20.sp)
-                Action("账号与用途",true) { choosing = true }
+                Text("当前未登录",color = primary,fontSize = 20.sp)
+                Action("账号切换",true) { switching = true }
             } else Text("请先登录",color = primary,fontWeight = FontWeight.Bold,fontSize = 23.sp)
             account.problem?.let { Text(it,color = secondary,fontSize = 16.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -165,10 +157,6 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
         if (user == null) loginPrompt() else DynamicPage(account,user,open)
         return
     }
-    var target by remember(user?.id) {
-        mutableStateOf(Destination(if (settings) Shelf.SETTINGS else if (account.myPageHistory) Shelf.HISTORY else Shelf.PROFILE))
-    }
-    var back by remember(user?.id) { mutableStateOf<Destination?>(null) }
     val requiresLogin = (if (target.shelf == Shelf.HISTORY) account.historyUser else user) == null && target.shelf != Shelf.SETTINGS && target.shelf != Shelf.LOCAL
     fun select(shelf: Shelf) {
         about = false
@@ -195,6 +183,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text(if (user == null) "个人空间" else "UID ${user.id}",color = secondary,fontSize = 13.sp,maxLines = 1)
                 }
             }
+            if (user != null && target.shelf != Shelf.SETTINGS) Action("账号切换") { switching = true }
             @Composable fun row(shelf: Shelf,icon: Int) {
                 val active = target.shelf == shelf || shelf == Shelf.SETTINGS && target.shelf == Shelf.BLOCKED
                 val tint = if (active) pink else primary
@@ -277,7 +266,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text("黑名单",color = primary,fontSize = 17.sp,modifier = Modifier.weight(1f))
                     SettingHint("管理已拉黑的用户  ›")
                 }
-                AccountSettings(account) { loggingIn = true }
+                AccountSettings(account,{ switching = true }) { loggingIn = true }
                 Text("应用",color = secondary,fontSize = 16.sp)
                 AboutEntry { about = true }
             }
