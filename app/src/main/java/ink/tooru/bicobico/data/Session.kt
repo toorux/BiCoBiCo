@@ -633,7 +633,7 @@ internal class Account(
 
     fun canSubmitSms(ticket: SmsTicket?, code: String, busy: Boolean) =
         !busy && ticket != null && !ticket.submitted && validSms(ticket) && smsSubmitWaitSeconds() == 0 &&
-            code.matches(Regex("[0-9]{4,8}"))
+            validSmsCode(code)
 
     private fun checkSms(ticket: SmsTicket) {
         if (!validSms(ticket)) {
@@ -726,7 +726,7 @@ internal class Account(
     }
 
     suspend fun login(ticket: SmsTicket, code: String) {
-        if (!code.matches(Regex("[0-9]{4,8}"))) throw AuthFailure.create(
+        if (!validSmsCode(code)) throw AuthFailure.create(
             AuthStage.LOGIN_REQUEST,AuthKind.INVALID_CODE,"请检查短信验证码"
         )
         if (!smsLock.tryLock()) throw AuthFailure.create(

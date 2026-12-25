@@ -339,19 +339,7 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
             account.dynamicPages.load(target,cursor,refreshId > 0 || request > 0) { account.library(target,cursor) }
         } else account.library(target,cursor,later)
         try {
-            val page = if (!dynamic || target.shelf == Shelf.SPACE && entries.isNotEmpty()) fetch() else loadFeedWithRetry({ limit ->
-                if (entries.isEmpty()) entries = limit.preview?.entries.orEmpty()
-                val reason = if (limit.localWait) "上次请求返回 ${limit.code}" else limit.reason
-                val hint = if (entries.isEmpty()) reason else "$reason，正在显示已有内容"
-                var remaining = limit.waitMs
-                while (remaining > 0) {
-                    message = "$hint，${(remaining+999)/1000} 秒后自动重试"
-                    val step = minOf(remaining,1000L)
-                    delay(step)
-                    remaining -= step
-                }
-                message = null
-            },::fetch)
+            val page = fetch()
             message = page.notice
             val previous = if (cursor == null) emptyList() else entries
             entries = when (target.shelf) {

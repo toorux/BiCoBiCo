@@ -1183,13 +1183,35 @@ class AccountIntegrationTest {
         assertEquals(2,all.count { it.cid == "1" })
         val jp = all.single { it.name == "日本" }
         assertEquals("81",jp.cid)
-        assertTrue(jp.number("090-"+"0000-"+"0000")!!.phone == testNumber.phone)
+        assertEquals("090"+"0".repeat(8),jp.number("090-"+"0000-"+"0000")!!.phone)
         assertNull(jp.number("abc"))
-        assertNull(jp.number("090"))
+        assertEquals("090",jp.number("090")!!.phone)
+        assertNull(jp.number(""))
         assertNotNull(all.first().number("13"+"0".repeat(9)))
-        assertNull(all.first().number("11"+"0".repeat(9)))
+        assertEquals("11"+"0".repeat(9),all.first().number("11"+"0".repeat(9))!!.phone)
         assertTrue(dialPrefixes { throw IOException() }.contains(jp))
         assertEquals("86",dialPrefixes { "invalid".byteInputStream() }.first().cid)
+    }
+
+    @Test fun smsFormPreservesDigitsWithoutLocalLengthOrPrefixRules() = runBlocking {
+        val a = account()
+        val number = DialPrefix("81","日本").number("090-0000-0000")!!
+        val ticket = a.requestSms(number,::proof)
+        assertFalse(a.canSubmitSms(ticket,"",false))
+        assertFalse(a.canSubmitSms(ticket,"1a",false))
+        assertTrue(a.canSubmitSms(ticket,"123",false))
+        val digits = smsDigits("01 234-56789")
+        assertEquals("0123456789",digits)
+        assertTrue(a.canSubmitSms(ticket,digits,false))
+        a.login(ticket,digits)
+        val forms = requests.filter { it.url.encodedPath in listOf(sendPath,"/x/passport-login/login/sms") }
+        assertEquals(2,forms.size)
+        for (form in forms) {
+            val body = Buffer().also { form.body!!.writeTo(it) }.readUtf8().split('&')
+            assertTrue("cid=81" in body)
+            assertTrue("tel=09000000000" in body)
+            if (form.url.encodedPath != sendPath) assertTrue("code=$digits" in body)
+        }
     }
 
     @Test fun smsSendsOnceAndRestoresBothCredentials() = runBlocking {
@@ -1839,12 +1861,14 @@ class AccountIntegrationTest {
         clock += 61000
         decorate = {}
         val count = requests.size
-        assertEquals(119,a.smsWaitSeconds())
-        assertTrue(runCatching { a.sendTestSms() }.isFailure)
-        assertEquals(count,requests.size)
-        clock += 119000
+        assertEquals(119,a.smsSubmitWaitSeconds())
         assertEquals(0,a.smsWaitSeconds())
         val ticket = a.sendTestSms()
+        assertEquals(listOf(sendPath),requests.drop(count).map { it.url.encodedPath })
+        assertTrue(runCatching { a.login(ticket,"123456") }.isFailure)
+        assertEquals(count+1,requests.size)
+        clock += 119000
+        assertEquals(0,a.smsSubmitWaitSeconds())
         assertTrue(a.canSubmitSms(ticket,"123456",false))
         a.login(ticket,"123456")
         assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
@@ -2071,7 +2095,7 @@ class AccountIntegrationTest {
         assertEquals(5,requests.count { it.url.encodedPath == sendPath })
     }
 
-    @Test fun keyWaitKeepsTicketButBlocksBothButtonsAndWire() = runBlocking {
+    @Test fun keyWaitKeepsTicketAndBlocksLoginOnly() = runBlocking {
         val a = account()
         val ticket = a.sendTestSms()
         decorate = { if (it.endsWith("/web/key")) code(503).header("Retry-After","180") }
@@ -2080,8 +2104,8 @@ class AccountIntegrationTest {
         clock += 61000
         assertTrue(a.validSms(ticket))
         assertFalse(a.canSubmitSms(ticket,"123456",false))
-        assertEquals(119,a.smsWaitSeconds())
-        assertTrue(runCatching { a.sendTestSms() }.isFailure)
+        assertEquals(119,a.smsSubmitWaitSeconds())
+        assertEquals(0,a.smsWaitSeconds())
         val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull()
         assertTrue(failure!!.message!!.contains("119 秒"))
         assertEquals(count,requests.size)
@@ -2115,7 +2139,8 @@ class AccountIntegrationTest {
             decorate = { if (it.endsWith("/login/sms")) code(http).header("Retry-After","135") }
             val failure = runCatching { a.login(ticket,"123456") }.exceptionOrNull() as AuthFailure
             assertEquals(if (http == 200) 429 else http,failure.status)
-            assertEquals(135,a.smsWaitSeconds())
+            assertEquals(135,a.smsSubmitWaitSeconds())
+            assertEquals(60,a.smsWaitSeconds())
             assertNull(disk)
         }
     }

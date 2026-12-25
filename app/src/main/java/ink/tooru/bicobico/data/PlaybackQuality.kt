@@ -137,6 +137,17 @@ internal fun isNetworkFailure(code: Int, cause: Throwable?) = when (playbackFail
     else -> false
 }
 
+// PiliPlus pl_player/controller.dart:964–972,1124–1135 reopens the current live media.
+internal fun liveReconnectDelay(code: Int, cause: Throwable?, restricted: Boolean, changeFormat: Boolean): Long? {
+    if (restricted || changeFormat || !isNetworkFailure(code,cause)) return null
+    return when (code) {
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> 3000L
+        else -> null
+    }
+}
+
 // A URL refresh must not select the next lower rendition or switch codecs.
 internal fun refreshedTrack(previous: Stream, choices: List<Stream>): Stream? = choices.firstOrNull {
     it.quality == previous.quality && it.codecId == previous.codecId && it.audio != null

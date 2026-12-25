@@ -193,7 +193,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     private val passport = "https://passport.bilibili.com/x/passport-login/"
     private val registration = "https://passport.bilibili.com/x/safecenter/captcha/pre"
     private val submitEndpoints = listOf(passport+"login/sms",passport+"web/key").map { it.toHttpUrl() }
-    private val sendEndpoints = submitEndpoints + listOf((passport+"sms/send").toHttpUrl(),registration.toHttpUrl())
+    private val sendEndpoints = listOf((passport+"sms/send").toHttpUrl(),registration.toHttpUrl())
     fun smsWait(submit: Boolean): Int = (if (submit) submitEndpoints else sendEndpoints)
         .maxOf(limits::remaining).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 

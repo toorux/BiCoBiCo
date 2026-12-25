@@ -1,6 +1,6 @@
 # JVM 全量回归
 
-来自本次 dev.ps1 生成的 testDebugUnitTest XML。共 54 类、521 项。套件统计不表示对应功能已通过设备验收。
+本轮 dev.ps1 的 testDebugUnitTest XML 共 54 类、527 项，失败、错误、跳过均为 0。仅表示 JVM 测试结果。
 
 测试类 | 用例 | 失败 | 错误 | 跳过
 ---|---:|---:|---:|---:
@@ -18,7 +18,7 @@ ink.tooru.bicobico.content.PhotoViewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.TimelineReviewTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.content.VideoTimeTest | 12 | 0 | 0 | 0
 ink.tooru.bicobico.content.WebLinksTest | 9 | 0 | 0 | 0
-ink.tooru.bicobico.data.AccountIntegrationTest | 84 | 0 | 0 | 0
+ink.tooru.bicobico.data.AccountIntegrationTest | 89 | 0 | 0 | 0
 ink.tooru.bicobico.data.AccountTest | 8 | 0 | 0 | 0
 ink.tooru.bicobico.data.CatalogTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.data.CommunitySourcesTest | 5 | 0 | 0 | 0
@@ -40,7 +40,7 @@ ink.tooru.bicobico.data.PlayerSyncTest | 6 | 0 | 0 | 0
 ink.tooru.bicobico.data.PrivateChatTest | 9 | 0 | 0 | 0
 ink.tooru.bicobico.data.ProfileFeedTest | 10 | 0 | 0 | 0
 ink.tooru.bicobico.data.ProgressAndSpaceTest | 12 | 0 | 0 | 0
-ink.tooru.bicobico.data.RecoveryTest | 13 | 0 | 0 | 0
+ink.tooru.bicobico.data.RecoveryTest | 14 | 0 | 0 | 0
 ink.tooru.bicobico.data.SubtitlesTest | 3 | 0 | 0 | 0
 ink.tooru.bicobico.data.TimelineSettingsTest | 14 | 0 | 0 | 0
 ink.tooru.bicobico.data.VideoTimelineTest | 19 | 0 | 0 | 0

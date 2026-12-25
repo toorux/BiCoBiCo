@@ -107,7 +107,7 @@ class ProgressAndSpaceTest {
         runCatching { pages.load(creator,null,false) { throw feedLimit(412,null)!! } }
         val result = Page(emptyList())
         assertSame(result,pages.load(creator.copy(id=15),null,false) { result })
-        assertTrue(runCatching { pages.load(creator,null,true) { result } }.exceptionOrNull() is FeedLimited)
+        assertSame(result,pages.load(creator,null,true) { result })
     }
     @Test fun feedbackPreservesServerTrackingAndOnlyAcceptsValidReasons() {
         val clip = a.copy(recommendationTrack="example")

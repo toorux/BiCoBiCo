@@ -173,6 +173,16 @@ class RecoveryTest {
         assertNull(parse("/a?","x=1#fragment"))
     }
 
+    @Test fun liveNetworkRecoveryKeepsTheCurrentMediaAndExcludesDeniedAndCodecFailures() {
+        for (code in listOf(2000,2001,2002)) {
+            assertEquals(3000L,liveReconnectDelay(code,null,false,false))
+            assertNull(liveReconnectDelay(code,null,true,false))
+            assertNull(liveReconnectDelay(code,null,false,true))
+        }
+        for (code in listOf(2003,2004,2005,2006,2007,2008,3001,4003))
+            assertNull(liveReconnectDelay(code,null,false,false))
+    }
+
     @Test fun liveRoutePreferenceActualQualityAndSwitchReason() {
         val input = JSONObject("""{"playurl_info":{"playurl":{"stream":[
             {"protocol_name":"http_hls","format":[{"format_name":"TS","codec":[

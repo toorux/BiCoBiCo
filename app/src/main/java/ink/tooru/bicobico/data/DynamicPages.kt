@@ -30,23 +30,13 @@ internal fun retryDelay(retryAfter: String?, nowMs: Long): Long? = retryAfter?.t
 internal fun feedLimit(code: Int, retryAfter: String?, nowMs: Long = System.currentTimeMillis()): FeedLimited? {
     if (code != 412 && code != 429 && code != -412 && code != -352) return null
     val specified = retryDelay(retryAfter,nowMs)
-    val initial = if (code == 412 || code == -412) 10000L else 30000L
-    return FeedLimited(specified?.coerceAtLeast(1500L) ?: initial,code,serverDelay = specified != null)
+    return FeedLimited(specified ?: 0L,code,serverDelay = specified != null)
 }
 
-// Wait at most once per foreground load. A long server cooldown is left to manual refresh.
-internal suspend fun loadFeedWithRetry(wait: suspend (FeedLimited) -> Unit, fetch: suspend () -> Page): Page {
-    return try { fetch() } catch (limit: FeedLimited) {
-        if (limit.waitMs > 60000) throw limit
-        wait(limit)
-        fetch()
-    }
-}
-
-/** Session-local first pages. Honor global Retry-After and 429. An isolated 412 only delays the affected creator. */
+// Coalesce concurrent readers and retain only waits supplied by the service.
 internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private data class Cached(val page: Page,val loaded: Long)
-    private data class Cooldown(val until: Long,val code: Int,val failures: Int)
+    private data class Cooldown(val until: Long,val code: Int)
     private val pages = linkedMapOf<Destination,Cached>()
     private val limits = mutableMapOf<Destination,Cooldown>()
     private fun cooldownKey(target: Destination, cursor: String?): Destination {
@@ -109,13 +99,11 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
                     val delay = synchronized(this) {
                         if (generation != session) throw CancellationException()
                         val now = clock()
-                        val failures = if (prior != null && now-prior.until < 120000L) prior.failures+1 else 1
-                        val wait = if (limited.serverDelay || failures == 1) limited.waitMs
-                            else maxOf(limited.waitMs,if (failures == 2) 30000L else 60000L)
+                        val wait = limited.waitMs
                         val scope = if (limited.code == 429 || limited.serverDelay) Destination(target.shelf) else throttle
                         val until = now.coerceAtMost(Long.MAX_VALUE-wait)+wait
-                        if (until > (limits[scope]?.until ?: Long.MIN_VALUE))
-                            limits[scope] = Cooldown(until,limited.code,failures)
+                        if (wait > 0 && until > (limits[scope]?.until ?: Long.MIN_VALUE))
+                            limits[scope] = Cooldown(until,limited.code)
                         if (cursor == null && limited.preview != null) save(target,limited.preview)
                         wait
                     }

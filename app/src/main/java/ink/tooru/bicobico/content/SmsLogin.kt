@@ -21,6 +21,7 @@ import ink.tooru.bicobico.data.smsWaitHint
 import ink.tooru.bicobico.data.SmsTicket
 import ink.tooru.bicobico.data.DialPrefix
 import ink.tooru.bicobico.data.dialPrefixes
+import ink.tooru.bicobico.data.smsDigits
 import ink.tooru.bicobico.platform.VerifyActivity
 import ink.tooru.bicobico.platform.verifyWithRetry
 import kotlinx.coroutines.*
@@ -47,7 +48,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         submitWait = account.smsSubmitWaitSeconds()
     }
     LaunchedEffect(busy) {
-        while (!busy && remaining > 0) {
+        while (!busy && (remaining > 0 || submitWait > 0)) {
             delay(1000)
             updateWait()
         }
@@ -89,7 +90,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
     Column(Modifier.width(560.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
         if (picking) {
             PrefixList(prefixes,prefix) {
-                if (it != prefix) { prefix = it; phone = ""; reset() }
+                if (it != prefix) { prefix = it; reset() }
                 picking = false
             }
             return@Column
@@ -98,13 +99,14 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("+${prefix.cid} ▾",enabled = !busy) { picking = true }
             TextField(value = phone, onValueChange = {
-                if (it != phone && it.length <= 24) { phone = it; reset() }
+                val digits = smsDigits(it)
+                if (digits != phone) { phone = digits; reset() }
             }, modifier = Modifier.weight(1f), enabled = !busy,
                 placeholder = { Text("${prefix.name}手机号") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextField(value = code, onValueChange = { code = it.filter { c -> c in '0'..'9' }.take(8) },
+            TextField(value = code, onValueChange = { code = smsDigits(it) },
                 modifier = Modifier.weight(1f), enabled = !busy, placeholder = { Text("短信验证码") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
             Action(if (remaining > 0) "${remaining} 秒后重发" else "获取验证码",
@@ -128,11 +130,7 @@ internal fun SmsLogin(account: Account, cancel: () -> Unit) {
                 }
             }
         }
-        val status = when {
-            phone.isNotEmpty() && number == null -> "请填写${prefix.name}的有效手机号，无需输入区号"
-            busy -> message
-            else -> smsWaitHint(limitedStage,remaining,submitWait,ticket != null) ?: message
-        }
+        val status = if (busy) message else smsWaitHint(limitedStage,remaining,submitWait,ticket != null) ?: message
         if (status.isNotBlank()) Text(status, color = secondary, fontSize = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Action("取消", onClick = cancel)

@@ -8,19 +8,12 @@ import java.util.Calendar
 import java.util.Locale
 
 internal data class DialPrefix(val cid: String, val name: String) {
-    fun number(input: String): SmsNumber? {
-        val digits = input.filterNot { it == ' ' || it == '-' }
-        if (digits.any { it !in '0'..'9' }) return null
-        val national = if (cid == "81") digits.removePrefix("0") else digits
-        val valid = when (cid) {
-            "86" -> national.matches(Regex("1[3-9][0-9]{9}"))
-            "81" -> national.length in 9..10 && !national.startsWith("0")
-            "1" -> national.length == 10
-            else -> national.length in 4..(15-cid.length)
-        }
-        return if (valid && national.any { it != '0' }) SmsNumber(cid,national) else null
-    }
+    fun number(input: String): SmsNumber? =
+        smsDigits(input).takeIf { it.isNotEmpty() }?.let { SmsNumber(cid,it) }
 }
+
+internal fun smsDigits(input: String) = input.filter { it in '0'..'9' }
+internal fun validSmsCode(code: String) = code.isNotEmpty() && code.all { it in '0'..'9' }
 
 internal class SmsNumber(val cid: String, val phone: String)
 

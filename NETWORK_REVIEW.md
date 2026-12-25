@@ -1,6 +1,6 @@
 # PiliPlus 网络核对记录
 
-基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。首轮表格行号按 78fd139，第二轮表按 6b5c58f，第三轮按本轮工作树，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
+基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。首轮表格行号按 78fd139，第二轮表按 6b5c58f，第三轮按 0c19496，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
 
 ## 覆盖与结论
 
@@ -98,8 +98,8 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 
 - 授权和账号。参考 http/init.dart:40、utils/accounts/account_manager/account_mgr.dart:41-134、utils/accounts/api_type.dart、utils/accounts/account.dart:205。按明确要求保留双授权、账号用途、游客隔离和两个登录入口。data/Session.kt:377,435,724,847,917 与 data/MobileAuth.kt:444 的真实扫码、短信、国际区号、验证恢复、续期及重启需参与验收。区号表为 data/Sms.kt:27 本地快照。验证码脚本与参考 pages/login/geetest/geetest_webview_dialog.dart:30 所用资源不同。
 - 尚未定位活动实现的四项为影视相关推荐、移动刷新令牌、空间代表作和 AliDNS 自检。未据此删改。登录凭据不向 CDN、外链或其它账号借用。写操作维持单次提交，避免不明确写入被重放。
-- 保留 Media3 解码、DRM 和可信地址校验。仅封装或编码不兼容时可尝试 AVC。content/WatchPage.kt:357-358,419-424 的直播媒体自动切线仍有本地次数限制，与已修正的弹幕连接策略分开。网络实测未覆盖弱网、跨主机重定向、音轨、分 P、渐变、字幕和头显空间交互的全部分支。
-- 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态冷却和验证码脚本仍有差异。
+- 保留 Media3 解码、DRM 和可信地址校验。仅封装或编码不兼容时可尝试 AVC。直播媒体重连见最新复核，弹幕连接独立处理。网络实测未覆盖弱网、跨主机重定向、音轨、分 P、渐变、字幕和头显空间交互的全部分支。
+- 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态缓存和验证码脚本仍有差异。
 - 旧会话没有移动租约时保留原 Web 私信。已派发的移动请求不会在同一次操作内重发。移动私信的真实授权、服务端兼容、不同会话类型与可见已读回执待本人验收。本轮没有新增登录入口或仅 Web 登录流程。
 - 第三轮后仍需验收短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。第三轮仅执行游客浏览及本地模拟。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。
 
@@ -110,3 +110,30 @@ aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。
 - AccountIntegrationTest.kt:1761-1819 检查换码、旧码失效、时间边界、86038、恢复与已确认状态。按上述 1000 ms 周期将原断线退避断言从 2000 改为 1000，增加期限不变断言。dev.ps1 构建成功，54 类 521 项全部通过。
 - 普通 debug 包被工作树本地 Gradle 规则排除移动授权文件，登录页实际提示配置不可用。沿用独立 authcheck9 验收脚本，以本地临时 Gradle 配置在 DSL 最终阶段固定专用后缀，未修改原配置。包名、签名、Provider、配置匹配及原文件未变均通过校验。
 - 用户在独立包亲自扫码，应用进入确认用途页，显示网页登录及移动授权已保存。更新独立包后重启，再次确认两项仍在。未改变账号用途。新版本在有效期内点击刷新，前后均有刷新按钮，实拍二维码区域发生变化，随后取消。新版本未再提交第二次登录。未验令牌自然续期或真实服务端 86038。截图与授权文件未提交。
+
+
+## 账号、动态和直播复核
+
+本轮基线 d3416db，参考 72422c2。更新后的清单覆盖 104 条静态路径、36 个独立调用点。另查 Kotlin 以斜杠开头的路径字面量，补查结果为已有跳过片段地址、图片路径片段与本地系统路径。矩阵中的局部核对和候选均不能视作端到端通过。
+
+触发条件与旧行为 | 参考源码 | 当前实现及验证
+---|---|---
+输入日本国内号码时旧版截去首个 0，大陆和 +1 另有号段或长度限制，验证码截为 8 位。旧版 data/Sms.kt:11–21、content/SmsLogin.kt:92–108、data/Session.kt:634–636,729 | pages/login/view.dart:393–399,433–440,465–475 过滤数字，pages/login/controller.dart:504–533,546–550,594–595 按非空值原样提交 | data/Sms.kt:11–16、content/SmsLogin.kt:92–109、data/Session.kt:634–636,729。区号表 215 对名称和区号逐条比对。dialPrefixesPreserveSharedCodesValidateNumbersAndFallBack、smsFormPreservesDigitsWithoutLocalLengthOrPrefixRules 验证表单。仅证明输入行为差异，不断言服务端会接受任意长度。
+发码成功后若公钥或登录返回 Retry-After 180，过去 61 秒，旧 data/MobileAuth.kt:195–198 仍拦截发码 119 秒 | pages/login/view.dart:480–486、pages/login/controller.dart:517–533,604–614 将发码倒计时与登录分开 | data/MobileAuth.kt:195–198、content/SmsLogin.kt:50–55 各自计时。localLimitPreservesNewTicketWithoutKeyReadOrPost、keyWaitKeepsTicketAndBlocksLoginOnly、rateHeadersDoNotTurnErrorsIntoSuccessfulGrants 验证等待期间不请求被限端点。模拟时间和响应，未发真实短信。
+动态请求遭拒后旧 content/AccountPage.kt:342–355 自动等待一次并重发。data/DynamicPages.kt:30–45,108–124 没有等待头时推算 10–60 秒，1 秒头会延长到 1.5 秒 | http/retry_interceptor.dart:15–54、http/dynamics.dart:36–69、pages/dynamics_tab/controller.dart:42–55。HTTP 拒绝返回错误，成功响应 loadNext 才追加翻页 | content/AccountPage.kt:342、data/DynamicPages.kt:30–34,98–114、data/WebRequests.kt:106–110,269–274。保留拒绝和缓存，只记录明确的等待。FeedTimelineTest、ProgressAndSpaceTest 改为验证请求次数、等待边界和手动恢复。服务端等待及在途合并属于本地保留项。
+直播读取中断时旧 content/WatchPage.kt:357–358,419–425 在 300 毫秒后换线路，失败三次后不再自动切换 | plugin/pl_player/controller.dart:964–972,1124–1135 重开当前直播媒体，pages/live_room/controller.dart:225–243 和 widgets/header_control.dart:439–460 处理手选线路 | data/PlaybackQuality.kt:141–150、content/WatchPage.kt:242–246,357–360,421–432。Media3 连接及读取错误 3 秒后重建同一媒体，切换或退出销毁旧协程。拒绝及 HTTP 错误不循环重开。保留 Media3 解码和首帧适配，已失败候选不重复使用。RecoveryTest 检查错误分类和等待值，非实网断线验证。
+账号设置 | pages/setting/view.dart:182–282，http/login.dart:513–527，pages/login/controller.dart:695–839 | content/AccountSettings.kt、data/Session.kt:1020–1056。按用户要求只有统一选择，保留旧分配直到明确选择。退出成功后移除对应本地双授权，仅本机退出不发请求，未代用户真实退出。不会远程撤销移动令牌。
+
+旧测试修改依据为上表对应源码。保留原测试覆盖的失败与恢复动作，补查等待结束前后请求数量、两份表单和错误分类。动态及短信异常响应均为有协议依据的模拟条件，不作为线上故障记录。
+
+### 本轮构建与设备记录
+
+- 通过 dev.ps1 重新构建，54 类、527 项通过，失败、错误、跳过为 0。各套件计数见 NETWORK_TESTS.md。两种测试包均校验包名，独立登录包额外验证签名、Provider 和授权资源一致性。未更新正式版。
+- PICO 模拟器游客包首页加载，直播列表 76 个控件。打开房间，请求画质 10000、实际 250，2 组流、10 条可用线路，界面显示超清。未进行实网掉线注入，不能据此认定断线重连成功。
+- 已登录独立包更新后进入动态、观看历史、稍后再看、我的追番、我的关注、我的粉丝、我的收藏。查询到的页面控件数依次为 70、65、58、54、40、40、37。仅证明页面可达且有内容控件，未逐条核对用户数据、分页或持久化。切换账号 → 添加账号 → 手机验证码，确认只有扫码及手机验证码入口，默认 +86，取消后回到原页面。未发送短信、执行退出、点赞、投币或发送消息。
+- 待验收项仍包括真实短信和验证恢复、令牌续期与多账号、远程退出、写操作、直播网络故障及头显。清单内的同功能候选、协议差异和未定位项仍保留原状态。本轮未逐一重放所有路径，未验证所有错误码、并发与异常恢复组合。
+
+本轮 APK 记录（本地未提交构建产物）
+
+- `app/build/outputs/apk/debug/app-debug.apk`，89474380 字节，SHA-256 `0fbd8d6316605976ee9746c4acbf289fb90343b2639cdee03893fa9f88f9293f`。
+- `.local/authcheck9/build/outputs/apk/debug/app-debug.apk`，89474915 字节，SHA-256 `d39a2c98008f638345115faaa62816715940788395e5b1663d8b3f921b222de0`。

@@ -83,38 +83,43 @@ class FeedTimelineTest {
         assertSame(cached,pages.cached(Destination(Shelf.SPACE,9)))
     }
 
-    @Test fun rateLimitResponsesBackOffAndRetryExactlyOnce() = runBlocking {
+    @Test fun rateLimitResponsesRespectServerTimeWithoutReplay() = runBlocking {
         assertNull(feedLimit(200,null))
         assertNull(feedLimit(-101,null))
         assertEquals(2000L,feedLimit(-352,"2")?.waitMs)
-        assertEquals(10000L,feedLimit(-412,null)?.waitMs)
+        assertEquals(0L,feedLimit(-412,null)?.waitMs)
         assertEquals(90000L,feedLimit(429,"90")?.waitMs)
+        assertEquals(1000L,feedLimit(412,"1")?.waitMs)
         var now = 0L
         val pages = DynamicPages { now }
         var calls = 0
-        val result = loadFeedWithRetry({ now += it.waitMs }) {
-            pages.load(feed,null,true) {
-                if (++calls == 1) throw feedLimit(412,"45")!!
-                cached
-            }
+        suspend fun load(): Page = pages.load(feed,null,true) {
+            if (++calls == 1) throw feedLimit(412,"45")!!
+            cached
         }
-        assertSame(cached,result)
+        assertTrue(runCatching { load() }.exceptionOrNull() is FeedLimited)
+        assertEquals(1,calls)
+        now = 44999L
+        assertEquals(1L,(runCatching { load() }.exceptionOrNull() as FeedLimited).waitMs)
+        assertEquals(1,calls)
+        now++
+        assertSame(cached,load())
         assertEquals(2,calls)
         assertEquals(45000L,now)
     }
 
     @Test fun repeatedLimitsDoNotCreateARetryLoop() = runBlocking {
         var calls = 0
-        val failure = runCatching {
-            loadFeedWithRetry({}) { calls++; throw FeedLimited(30000) }
+        for (duration in listOf(30000L,120000L)) {
+            val pages = DynamicPages { 0L }
+            val before = calls
+            val failure = runCatching {
+                pages.load(feed,null,true) { calls++; throw FeedLimited(duration,429,serverDelay=true) }
+            }
+            assertEquals(duration,(failure.exceptionOrNull() as FeedLimited).waitMs)
+            assertEquals(before+1,calls)
         }
-        assertTrue(failure.exceptionOrNull() is FeedLimited)
         assertEquals(2,calls)
-        val longWait = runCatching {
-            loadFeedWithRetry({ error("must not sleep") }) { calls++; throw FeedLimited(120000) }
-        }
-        assertTrue(longWait.exceptionOrNull() is FeedLimited)
-        assertEquals(3,calls)
     }
 
     @Test fun cooldownOnCreatorFeedDoesNotBlockMainFeed() = runBlocking {
@@ -129,19 +134,22 @@ class FeedTimelineTest {
         assertSame(cached,pages.load(feed,null,true) { cached })
     }
 
-    @Test fun repeatedRejectionBacksOffAndSuccessResetsDelay() = runBlocking {
+    @Test fun repeatedRejectionWithoutHeaderDoesNotInventDelay() = runBlocking {
         var now = 0L
         val pages = DynamicPages { now }
-        suspend fun reject(): Long {
-            val failed = runCatching { pages.load(feed,null,true) { throw feedLimit(412,null)!! } }
-            return (failed.exceptionOrNull() as FeedLimited).waitMs.also { now += it }
+        var calls = 0
+        suspend fun reject() {
+            val failed = runCatching { pages.load(feed,null,true) { calls++; throw feedLimit(412,null)!! } }
+            val error = failed.exceptionOrNull() as FeedLimited
+            assertEquals(0L,error.waitMs)
+            assertFalse(error.localWait)
         }
-        assertEquals(10000L,reject())
-        assertEquals(30000L,reject())
-        assertEquals(60000L,reject())
-        pages.load(feed,null,true) { cached }
+        repeat(3) { reject() }
+        assertEquals(3,calls)
+        assertSame(cached,pages.load(feed,null,true) { cached })
         now += 2000
-        assertEquals(10000L,reject())
+        reject()
+        assertEquals(4,calls)
         assertEquals(45000L,feedLimit(412,"Thu, 1 Jan 1970 00:00:45 GMT",0L)?.waitMs)
     }
 

@@ -354,8 +354,10 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         isNetworkFailure(session.errorCode,session.errorCause)
     var exhausted by remember(session) { mutableStateOf(false) }
     var manualRefresh by remember(session) { mutableIntStateOf(0) }
-    val liveBackup = if (source.live && failedLines.size < 3 && !restricted)
-        input?.nextLiveLine(failedLines,session?.changeLiveFormat == true) else null
+    val reconnectDelay = if (source.live && session?.error != null)
+        liveReconnectDelay(session.errorCode,session.errorCause,restricted,session.changeLiveFormat) else null
+    val liveBackup = if (source.live && session?.changeLiveFormat == true && !restricted)
+        input?.nextLiveLine(failedLines,true) else null
     LaunchedEffect(session, session?.error, manualRefresh) {
         if (restricted) return@LaunchedEffect
         if (networkError) {
@@ -416,8 +418,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             }
             return@LaunchedEffect
         }
+        if (reconnectDelay != null) {
+            delay(reconnectDelay)
+            autoplay = true
+            refreshRevision++
+            return@LaunchedEffect
+        }
         if (session?.error != null && input != null && liveBackup != null) {
-            delay(300)
             failedLines = failedLines + input.liveIndex
             qualityNotice = "直播线路失败，已切换到线路 ${liveBackup+1}"
             stream = input.liveLine(liveBackup)
@@ -448,7 +455,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     // Recoverable errors are handled above. Never flash the terminal retry panel between players.
     val recovering = if (networkError) !exhausted else session?.error != null && !restricted && (session.audioMode != AudioMode.OFF || stereo ||
-        (input?.audio != null && !progressive) || !fallback || liveBackup != null)
+        (input?.audio != null && !progressive) || !fallback || reconnectDelay != null || liveBackup != null)
     val failure = infoError ?: streamError ?: if (networkError && exhausted) "当前线路无法稳定播放，请重试或选择较低画质"
         else session?.error?.takeUnless { recovering }
     val active = session?.ready == true && !recovering && failure == null
