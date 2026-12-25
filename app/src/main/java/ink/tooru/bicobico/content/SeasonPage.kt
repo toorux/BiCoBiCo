@@ -1,6 +1,11 @@
 package ink.tooru.bicobico.content
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.PagerDefaults
@@ -30,13 +35,23 @@ import androidx.compose.ui.res.painterResource
 import com.pico.spatial.ui.design.Icon
 import ink.tooru.bicobico.R
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.core.platform.SpatialBuild
+import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.tween as hoverTween
+import com.pico.spatial.ui.foundation.tooltip
 import com.pico.spatial.ui.foundation.layout.zOffset
 import ink.tooru.bicobico.data.*
 
@@ -127,6 +142,33 @@ private fun Modifier.seasonCoverInput(open: () -> Unit): Modifier {
 }
 
 @Composable
+private fun HeroPlayButton(enabled: Boolean, click: () -> Unit,
+                       content: @Composable BoxScope.(highlight: Modifier) -> Unit) {
+    val group = remember { SpatialHoverEffectGroup.obtain() }
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
+    val spatial = remember { SpatialBuild.isSpatialPlatform() }
+    // Gaze is resolved by the spatial compositor, independently of pointer hover.
+    val highlight = when {
+        !enabled -> Modifier.graphicsLayer { alpha = 0f }
+        hovered || focused -> Modifier
+        spatial -> Modifier.spatialHoverEffectGroup(group.behavior(SpatialHoverEffectGroup.Behavior.Responder))
+            .spatialHoverEffect { hover -> alpha(if (hover.isActive) 1f else 0f) }
+        else -> Modifier.graphicsLayer { alpha = 0f }
+    }
+    val target = if (enabled) Modifier
+        .spatialHoverEffectGroup(group.behavior(SpatialHoverEffectGroup.Behavior.Trigger))
+        .spatialHoverEffect()
+        .clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = click)
+    else Modifier
+    Box(Modifier.widthIn(max = 355.dp).clip(CircleShape).then(target)
+        .background(Color.White.copy(if (enabled) 1f else .65f),CircleShape),contentAlignment = Alignment.Center) {
+        content(highlight)
+    }
+}
+
+@Composable
 private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: () -> Unit,
                        play: () -> Unit, onScrollDown: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     val first = data.groups.firstOrNull()?.second?.firstOrNull()
@@ -147,8 +189,24 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
             .12f to Color.Transparent,.53f to Color.Black.copy(.14f),
             .83f to Color.Black.copy(.72f),1f to Color.Black.copy(.91f)
         )))
-        Box(Modifier.padding(52.dp).then(foreground).clip(CircleShape).background(if (primary.red < .5f) Color.White.copy(.86f)
-            else Color.Black.copy(.52f),CircleShape)) { BackButton(back) }
+        val backSource = remember { MutableInteractionSource() }
+        val backHovered by backSource.collectIsHoveredAsState()
+        val backFocused by backSource.collectIsFocusedAsState()
+        val backActive = backHovered || backFocused
+        val backTint = if (primary.red < .5f) Color.White.copy(.86f) else Color.Black.copy(.52f)
+        Box(Modifier.padding(52.dp).then(foreground).size(38.dp).clip(CircleShape)
+            .tooltip(text = "返回",direction = LocalToolTipDirection.current)
+            .spatialHoverEffect { hover ->
+                val active = hover.isActive || backActive
+                animation(hoverTween(durationMillis = if (active) 140 else 100)) {
+                    scale(if (active) 1.16f else 1f)
+                }
+            }
+            .drawBehind { drawCircle(backTint) }
+            .clickable(interactionSource = backSource,indication = null,role = Role.Button,onClick = back),
+            contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_arrow_left),"返回",Modifier.size(20.dp),tint = primary)
+        }
         Column(Modifier.align(Alignment.BottomStart).padding(start = inset,end = inset,bottom = maxHeight * .055f)) {
             val season = data.seasons.firstOrNull { it.first == data.id }?.second
             if (data.seasons.size > 1 && !season.isNullOrBlank() && !data.title.contains(season)) {
@@ -179,15 +237,23 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (clip != null) {
                     val enabled = clip.cid > 0 && opening == null
-                    Row(Modifier.widthIn(max = 355.dp).then(if (enabled) Modifier.target(CircleShape,play) else Modifier.clip(CircleShape))
-                        .background(Color.White.copy(if (enabled) 1f else .65f)).padding(30.dp,16.dp),
-                        verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(painterResource(R.drawable.ic_player_play),null,Modifier.size(22.dp),tint = Color.Black)
-                        Text(when {
-                            clip.cid <= 0 -> "暂不可播放"
-                            opening == clip.key -> "加载中…"
-                            else -> "播放  " + clip.title
-                        },color = Color.Black,fontSize = 21.sp,fontWeight = FontWeight.Bold,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                    HeroPlayButton(enabled,play) { highlight ->
+                        Row(Modifier.padding(30.dp,16.dp),verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(painterResource(R.drawable.ic_player_play),null,Modifier.size(22.dp),tint = Color.Black)
+                            val label = when {
+                                clip.cid <= 0 -> "暂不可播放"
+                                opening == clip.key -> "加载中…"
+                                else -> "播放  " + clip.title
+                            }
+                            Box {
+                                Text(label,color = Color.Black,fontSize = 21.sp,fontWeight = FontWeight.Bold,
+                                    maxLines = 1,overflow = TextOverflow.Ellipsis)
+                                if (enabled) Text(label,highlight.clearAndSetSemantics {}.background(Color.White),
+                                    color = Color(0xFFB92E61),fontSize = 21.sp,fontWeight = FontWeight.Bold,
+                                    maxLines = 1,overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
                 actions()
