@@ -18,6 +18,10 @@ import com.pico.spatial.ui.design.menu.Menu
 import com.pico.spatial.ui.design.menu.rememberMenuPositionProvider
 import com.pico.spatial.ui.design.windows.popup.*
 import ink.tooru.bicobico.data.Stream
+import ink.tooru.bicobico.data.AudioQuality
+import ink.tooru.bicobico.data.audioOptions
+import ink.tooru.bicobico.data.audioSelection
+import ink.tooru.bicobico.data.audioStatus
 import ink.tooru.bicobico.data.VideoMark
 import ink.tooru.bicobico.data.chapterAt
 import ink.tooru.bicobico.data.qualityLabel
@@ -593,7 +597,8 @@ internal fun Choice(label: String, selected: Boolean, compact: Boolean = false, 
 }
 
 @Composable
-internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stackedInset: Dp?, change: (Int) -> Unit) {
+internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stackedInset: Dp?,
+                         preferredAudio: AudioQuality, changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit) {
     var expanded by remember(input) { mutableStateOf(false) }
     val quality = input?.quality ?: 0
     Box {
@@ -610,7 +615,7 @@ internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stacked
             quality == 74 -> "720P60"
             else -> qualityLabel(quality)
         }
-        Box(Modifier.height(48.dp).widthIn(min = 62.dp).tooltip(text = "画质",direction = LocalToolTipDirection.current)
+        Box(Modifier.height(48.dp).widthIn(min = 62.dp).tooltip(text = if (live) "画质" else "画质与音质",direction = LocalToolTipDirection.current)
             .then(if (active) Modifier.target(CircleShape) { expanded = true } else Modifier).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center) {
             Text(resolution,fontSize = 14.sp,fontWeight = FontWeight.Bold,color = if (expanded) pink else primary,maxLines = 1)
@@ -618,17 +623,43 @@ internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stacked
         if (expanded && input != null) PlayerPopup {
             PlayerMenu(positionProvider = LocalPlayerMenuPosition.current ?: aboveBar(stackedInset),
                 onDismissRequest = { expanded = false }) {
-                Column(Modifier.width(176.dp).heightIn(max = 332.dp).verticalScroll(rememberScrollState())) {
-                    Text("自动",Modifier.padding(10.dp,6.dp),color = secondary,fontSize = 14.sp)
-                    input.options.sortedDescending().forEach { q ->
-                        Choice(input.labels[q] ?: if (live) liveQualityLabel(q) else qualityLabel(q),q == quality,compact = true) {
-                            expanded = false
-                            if (q != quality) change(q)
+                Row(Modifier.heightIn(max = 332.dp).height(IntrinsicSize.Min)) {
+                    QualityColumn("画质") {
+                        input.options.sortedDescending().forEach { q ->
+                            Choice(input.labels[q] ?: if (live) liveQualityLabel(q) else qualityLabel(q),q == quality,compact = true) {
+                                expanded = false
+                                if (q != quality) change(q)
+                            }
+                        }
+                    }
+                    if (!live) {
+                        Spacer(Modifier.padding(horizontal = 6.dp,vertical = 8.dp).width(1.dp)
+                            .fillMaxHeight().background(Color.White.copy(alpha = .16f)))
+                        QualityColumn("音质") {
+                            if (input.audioTracks.isNotEmpty()) {
+                                val selected = input.audioSelection(preferredAudio)
+                                input.audioOptions.forEach { q ->
+                                    Choice(q.label,q == selected,compact = true) {
+                                        expanded = false
+                                        if (q != preferredAudio || q != selected) changeAudio(q)
+                                    }
+                                }
+                            }
+                            Text(input.audioStatus(preferredAudio,active),Modifier.padding(10.dp,8.dp),
+                                color = secondary,fontSize = 13.sp)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QualityColumn(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.width(176.dp)) {
+        Text(title,Modifier.padding(10.dp,6.dp),color = secondary,fontSize = 14.sp,fontWeight = FontWeight.Bold)
+        Column(Modifier.verticalScroll(rememberScrollState())) { content() }
     }
 }
 

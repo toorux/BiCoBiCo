@@ -7,6 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.pico.spatial.audio.SpatialAudioTrackExtension
@@ -16,9 +20,10 @@ import com.pico.spatial.core.ecs.Entity
 /** Media3 owns the tracks. Only the main thread may attach or release the PICO child entity. */
 internal class PanelAudio(
     context: Context,
-    private val panel: Entity,
+    private val panel: Entity?,
     private val mode: AudioMode,
     private val processor: PlayerAudioProcessor,
+    private val softwareDolby: Boolean,
     private val unavailable: () -> Unit
 ) : DefaultRenderersFactory(context) {
     private val spatialMode = if (processor.theater) SpatialAudioMode.AMBIENT else when (mode) {
@@ -29,6 +34,18 @@ internal class PanelAudio(
     private val main = Handler(Looper.getMainLooper())
     private var binding: SpatialAudioTrackExtension? = null
     private var closed = false
+
+    // Only prefer FFmpeg for the selected Dolby stream. Share the Media3 sink so
+    // decoded channels go through the same gain, cinema and tracking path as AAC.
+    override fun buildAudioRenderers(
+        context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
+        eventListener: AudioRendererEventListener, out: ArrayList<Renderer>
+    ) {
+        if (softwareDolby) out.add(FfmpegAudioRenderer(eventHandler,eventListener,audioSink))
+        super.buildAudioRenderers(context,extensionRendererMode,mediaCodecSelector,enableDecoderFallback,
+            audioSink,eventHandler,eventListener,out)
+    }
 
     override fun buildAudioSink(context: Context, floatOutput: Boolean, playbackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
@@ -59,7 +76,7 @@ internal class PanelAudio(
         binding?.release()
         binding = extension
         try {
-            extension.attachToEntityWithAudioTrack(panel, track)
+            extension.attachToEntityWithAudioTrack(requireNotNull(panel), track)
             Log.i("BiCoBiCo", "Panel audio mode=$spatialMode cinema=${processor.theater} channels=${track.channelCount}")
             if (processor.theater && track.channelCount != 4) {
                 unavailable()
@@ -77,7 +94,7 @@ internal class PanelAudio(
         unavailable()
     }
 
-    private val placement by lazy { CinemaPlacement(panel,mode,processor,main) }
+    private val placement by lazy { CinemaPlacement(requireNotNull(panel),mode,processor,main) }
     private var active = true
     fun visibility(visible: Boolean) {
         active = visible

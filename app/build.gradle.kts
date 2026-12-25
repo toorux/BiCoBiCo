@@ -79,8 +79,9 @@ dependencies {
     }
     implementation("com.qualcomm.qti:qnn-runtime:2.53.0")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("androidx.media3:media3-exoplayer:1.6.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
+    implementation("androidx.media3:media3-exoplayer:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.7.1")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2")
     implementation("org.brotli:dec:0.1.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
@@ -112,7 +113,7 @@ configurations.all {
     }
 }
 
-// Media3 1.6.1 HevcConfig.parseImpl assumes a nonempty VPS layer list when a
+// Media3 HevcConfig.parseImpl assumes a nonempty VPS layer list when a
 // 3D reference display SEI is present. Single-layer streams may have no entries.
 // Branch to the existing null-VPS path and keep stereoMode unset in that case.
 abstract class HevcLayerGuard : AsmClassVisitorFactory<InstrumentationParameters.None> {

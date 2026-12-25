@@ -168,9 +168,10 @@ object Bili {
                 val available = dashChoices(first,quality,extra) { track ->
                     deviceSupports(track).also { if (!it && track.optInt("id") == quality) rejected = true }
                 }
-                val playable = available.firstOrNull()?.audioTracks.orEmpty().filter(AudioChoice::devicePlayable)
+                val (playable,unsupported) = available.firstOrNull()?.audioTracks.orEmpty().partition(AudioChoice::devicePlayable)
+                val unsupportedAudio = unsupported.map { it.quality }.toSet()
                 val choices = if (playable.isEmpty()) emptyList() else available.map {
-                    it.copy(marks = marks,audioTracks = playable).selectAudio(AudioQuality.AUTO)
+                    it.copy(marks = marks,audioTracks = playable,unsupportedAudio = unsupportedAudio).selectAudio(AudioQuality.AUTO)
                 }
                 if (choices.firstOrNull()?.quality == quality) return Sources(choices,resumeMs = resume)
                 reason = if (rejected) QualityReason.DEVICE else first.restriction(quality,user)

@@ -39,6 +39,7 @@ private val credits = mapOf(
         Project("ONNX Runtime", "在设备上运行深度估计模型", "MIT", "https://github.com/microsoft/onnxruntime"),
         Project("ONNX Runtime QNN", "接入高通 NPU 加速推理", "MIT", "https://github.com/onnxruntime/onnxruntime-qnn"),
         Project("AndroidX Media3 / ExoPlayer", "流媒体播放与解码", "Apache-2.0", "https://github.com/androidx/media"),
+        Project("Jellyfin Media3 FFmpeg Decoder", "杜比音轨软件解码", "GPL-3.0", "https://github.com/jellyfin/jellyfin-androidx-media"),
         Project("AndroidX / Jetpack Compose", "界面与应用生命周期管理", "Apache-2.0", "https://github.com/androidx/androidx"),
         Project("OkHttp", "网络请求与直播弹幕连接", "Apache-2.0", "https://github.com/lysine-dev/okhttp"),
         Project("Coil", "加载图片和动图", "Apache-2.0", "https://github.com/coil-kt/coil"),

@@ -57,6 +57,9 @@ import ink.tooru.bicobico.data.Diagnostics
 import ink.tooru.bicobico.data.Metric
 import ink.tooru.bicobico.data.PlaybackMetrics
 import ink.tooru.bicobico.data.Stream
+import ink.tooru.bicobico.data.AudioQuality
+import ink.tooru.bicobico.data.playingAudio
+import ink.tooru.bicobico.data.softwareDolbyAvailable
 import kotlinx.coroutines.delay
 
 internal fun playbackHttp(dash: Boolean, live: Boolean = false) = DefaultHttpDataSource.Factory()
@@ -568,7 +571,8 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             it.balance = balance
             processor = it
         }
-        val factory = PanelAudio(context,requireNotNull(entity),audioMode,audioProcessor) {
+        val factory = PanelAudio(context,requireNotNull(entity),audioMode,audioProcessor,
+            stream.playingAudio == AudioQuality.DOLBY && softwareDolbyAvailable) {
             fail("空间音频不可用")
         }.also { panelAudio = it; it.visibility(foreground) }
         builder.setRenderersFactory(if (live || format.render) factory else detailRenderers(factory) { renderer })

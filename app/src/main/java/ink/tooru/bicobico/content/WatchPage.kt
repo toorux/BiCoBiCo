@@ -231,6 +231,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             roomError = e.readable() + " · 下拉重连"
         }
     }
+    var switchingAudio by remember(clip.key,attempt) { mutableStateOf<AudioQuality?>(null) }
     var standardOnly by remember(attempt,opts.audioQuality) { mutableStateOf(false) }
     val input = remember(stream,opts.audioQuality,standardOnly) {
         stream?.selectAudio(opts.audioQuality,standardOnly)
@@ -336,7 +337,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     fun switchQuality(next: AudioQuality) {
-        preservePlayback()
+        val selected = stream?.selectAudio(next)
+        val target = selected?.playingAudio
+        if (target != null && selected.audio != input?.audio) {
+            preservePlayback()
+            switchingAudio = target
+            qualityNotice = ""
+        } else if (target != null && session?.ready == true) {
+            qualityNotice = "当前已是${selected.audioLabel(target)}，无需重新加载"
+        }
         standardOnly = false
         opts.audioQuality = next
     }
@@ -395,7 +404,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             input.selectAudio(AudioQuality.AUTO,true).audio != input.audio) {
             preservePlayback()
             standardOnly = true
-            qualityNotice = "所选音轨播放失败，已切换到普通音轨"
+            switchingAudio = input.playingAudio
+            qualityNotice = ""
             return@LaunchedEffect
         }
         if (networkError) {
@@ -502,6 +512,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (active && !source.live && input != null) {
             downgradeNotice(previousQuality,input.quality)?.let { qualityNotice = it }
             previousQuality = input.quality
+            switchingAudio?.let { requested ->
+                val actual = input.playingAudio
+                qualityNotice = when {
+                    actual == null -> "已回退到合并音轨"
+                    actual != requested -> "${requested.label}加载失败，已回退到${input.audioLabel(actual)}"
+                    else -> "音轨已切换 · ${input.audioLabel(actual)}"
+                }
+                switchingAudio = null
+            }
         }
     }
     val timeline = rememberVideoTimeline(detail,input,cachedChapters,opts.timeline,opts.communitySources,
@@ -599,7 +618,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     val qualityMenu: @Composable () -> Unit = {
         val inset = if (stacked) layout.stackedMenuInset(barWidth).dp else null
-        QualityMenu(input,active,source.live,inset) { retry(it) }
+        QualityMenu(input,active,source.live,inset,opts.audioQuality,::switchQuality) { retry(it) }
     }
     val stageNavigator = LocalSpatialNavigator.current
     val stageScope = rememberCoroutineScope()
@@ -990,6 +1009,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     }
                 }
             } else if (source.live && session?.playing == true && !session.rendered) Text("正在等待直播首帧…",color = Color.White,fontSize = 20.sp)
+            else if (!active && switchingAudio != null && !networkError && input?.playingAudio != null)
+                Text("正在${if (standardOnly) "回退到" else "切换到"}${input.audioLabel(requireNotNull(input.playingAudio))}…",
+                    color = Color.White,fontSize = 20.sp)
             else if (!active) Text(if (networkError) "正在刷新播放地址…" else if (source.live) "正在连接直播…" else if (fallback) "正在尝试兼容播放…" else "正在加载视频…",
                 color = Color.White, fontSize = 20.sp)
         }

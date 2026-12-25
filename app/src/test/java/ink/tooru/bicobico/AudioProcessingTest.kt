@@ -48,6 +48,36 @@ class AudioProcessingTest {
         assertTrue(abs(normalized.last()-1995) <= 1)
     }
 
+    @Test fun missingOrUnsupportedPreferencesShowOnlyPlayableChoices() {
+        val track = AudioChoice(AudioQuality.HIGH,"https://aac",emptyList(),192000)
+        val stream = Stream("video",80,listOf(80),0,audio = track.url,audioTracks = listOf(track),
+            unsupportedAudio = setOf(AudioQuality.DOLBY))
+        assertEquals(listOf(AudioQuality.AUTO,AudioQuality.HIGH),stream.audioOptions)
+        assertEquals(AudioQuality.AUTO,stream.audioSelection(AudioQuality.DOLBY))
+        assertEquals(AudioQuality.HIGH,stream.audioSelection(AudioQuality.HIGH))
+        assertTrue(stream.audioStatus(AudioQuality.HI_RES,true).contains("片源未提供"))
+        assertTrue(stream.audioStatus(AudioQuality.DOLBY,true).contains("设备不支持"))
+        assertEquals("正在加载音轨 · 高品质 · 192 kbps",stream.audioStatus(AudioQuality.AUTO,false))
+        assertEquals("当前音轨 · 高品质 · 192 kbps",stream.audioStatus(AudioQuality.AUTO,true))
+        assertEquals(stream.selectAudio(AudioQuality.HIGH),stream.selectAudio(AudioQuality.AUTO))
+    }
+
+    @Test fun recognizeSeparateAndInlinePremiumTracksWithoutDuplicateOptions() {
+        val data = JSONObject("""{"dash":{"video":[{"id":80,"baseUrl":"https://v"}],
+          "audio":[{"id":30232,"baseUrl":"https://normal","bandwidth":162000},
+                   {"id":30251,"baseUrl":"https://flac","bandwidth":900000},
+                   {"codecs":"ec-3","baseUrl":"https://ec3","bandwidth":640000}],
+          "flac":{"audio":[{"baseUrl":"https://flac"}]},
+          "dolby":{"audio":{"baseUrl":"https://alt"}}}}""")
+        val stream = dashChoices(data,80).first()
+        assertEquals(listOf(AudioQuality.AUTO,AudioQuality.NORMAL,AudioQuality.HI_RES,AudioQuality.DOLBY),
+            stream.audioOptions)
+        assertEquals("https://normal",stream.selectAudio(AudioQuality.HIGH).audio)
+        assertEquals("https://ec3",stream.selectAudio(AudioQuality.DOLBY).audio)
+        assertEquals("https://flac",stream.selectAudio(AudioQuality.AUTO).audio)
+        assertEquals(4,stream.audioTracks.size)
+    }
+
     @Test fun selectAndFallbackKeepVideoAndMatchingBackup() {
         val data = JSONObject("""{"volume":{"measured_i":-23.4},"dash":{
           "video":[{"id":80,"baseUrl":"https://v"}],
@@ -67,6 +97,11 @@ class AudioProcessingTest {
         assertEquals("https://h",fallback.audio)
         assertTrue(fallback.audioBackup.isEmpty())
         assertEquals(auto.url,fallback.url)
+        val noFlac = stream.copy(audioTracks = stream.audioTracks.filterNot { it.quality == AudioQuality.HI_RES })
+        assertEquals("https://h",noFlac.selectAudio(AudioQuality.AUTO).audio)
+        assertEquals("https://h",noFlac.selectAudio(AudioQuality.DOLBY,true).audio)
+        val onlyDolby = stream.copy(audioTracks = stream.audioTracks.filter { it.quality == AudioQuality.DOLBY })
+        assertEquals("https://d",onlyDolby.selectAudio(AudioQuality.AUTO).audio)
         val limited = stream.copy(audioTracks = stream.audioTracks.take(2))
         assertEquals("https://h",limited.selectAudio(AudioQuality.DOLBY).audio)
     }

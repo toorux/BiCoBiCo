@@ -45,7 +45,9 @@ import ink.tooru.bicobico.player.testCdn
 import ink.tooru.bicobico.player.Playback
 import ink.tooru.bicobico.player.AudioMode
 import ink.tooru.bicobico.data.AudioQuality
-import ink.tooru.bicobico.data.playingAudio
+import ink.tooru.bicobico.data.audioOptions
+import ink.tooru.bicobico.data.audioSelection
+import ink.tooru.bicobico.data.audioStatus
 import ink.tooru.bicobico.player.AudioBalance
 import ink.tooru.bicobico.player.Cinema
 import ink.tooru.bicobico.player.PictureRatio
@@ -654,15 +656,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 },Modifier.padding(4.dp))
                 Separator()
                 if (!live) {
-                    DropdownSetting("音频质量",opts.audioQuality,AudioQuality.entries,{ it.label },changeQuality)
-                    val actual = stream?.playingAudio
-                    val bitrate = stream?.audioBitrate?.takeIf { it > 0 }?.let { " · ${it/1000} kbps" }.orEmpty()
+                    if (stream != null && stream.audioTracks.isNotEmpty()) {
+                        DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),
+                            stream.audioOptions,{ it.label },changeQuality)
+                    }
                     SettingHint(when {
                         stream == null -> "正在获取音轨"
-                        actual == null -> "当前片源不支持独立选轨"
-                        opts.audioQuality != AudioQuality.AUTO && actual != opts.audioQuality ->
-                            "所选音质不可用，当前为${actual.label}$bitrate"
-                        else -> "当前音轨 · ${actual.label}$bitrate"
+                        p?.error != null -> "音轨加载中断，等待恢复播放"
+                        else -> stream.audioStatus(opts.audioQuality,active)
                     },Modifier.padding(4.dp))
                     Separator()
                 }

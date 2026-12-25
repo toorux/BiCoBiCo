@@ -73,6 +73,7 @@ internal class PlayerAudioProcessor(private val measuredI: Float?, val theater: 
     private var scratch = ByteBuffer.allocateDirect(0)
     @Volatile var boost = 1f
     @Volatile var balance = AudioBalance.OFF
+    internal val decodedChannels get() = inputAudioFormat.channelCount
     private lateinit var dsp: PcmGain
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =

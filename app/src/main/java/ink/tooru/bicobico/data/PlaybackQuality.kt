@@ -71,7 +71,15 @@ internal fun decoderAcceleration(name: String): String? = try {
     }
 } catch (_: RuntimeException) { null }
 
+internal val softwareDolbyAvailable by lazy {
+    try {
+        androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat("audio/eac3")
+    } catch (_: LinkageError) { false }
+      catch (_: RuntimeException) { false }
+}
+
 internal fun AudioChoice.devicePlayable(): Boolean {
+    if (quality == AudioQuality.DOLBY && softwareDolbyAvailable) return true
     val mime = when (quality) {
         AudioQuality.DOLBY -> "audio/eac3"
         AudioQuality.HI_RES -> "audio/flac"
