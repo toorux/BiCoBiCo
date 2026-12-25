@@ -243,7 +243,7 @@ internal class Account(
     val historyWeb get() = session(Purpose.HISTORY)
     val videoUser get() = videoWeb.identity?.profile
     val historyId get() = accounts.id(Purpose.HISTORY)
-    val historyUser get() = historyWeb.identity?.takeIf { it.cookies.isNotEmpty() }?.profile
+    val historyUser get() = historyWeb.identity?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
     val recommendationId get() = accounts.id(Purpose.HOME)
     private val cookie get() = web.auth
     var user by mutableStateOf<Profile?>(null)
@@ -517,7 +517,7 @@ internal class Account(
         accounts = next
         assigned = Purpose.entries.associateWith(next::id)
         sessions = bindings
-        user = next.users[next.id(Purpose.MAIN)]?.takeIf { it.cookies.isNotEmpty() }?.profile
+        user = next.users[next.id(Purpose.MAIN)]?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
         unreadCount = 0
         hidden = emptySet()
         feedback = emptySet()
@@ -878,7 +878,21 @@ internal class Account(
         }
     }
 
-    suspend fun assign(purpose: Purpose, id: Long?) = change { it.assign(purpose,id) }
+    fun needsWebLogin(id: Long) = id != 0L && accounts.users[id]?.cookies?.header(navUrl,now()) == null
+
+    suspend fun assign(purpose: Purpose, id: Long?) {
+        try {
+            change {
+                val next = it.assign(purpose,id)
+                if (needsWebLogin(next.id(purpose))) throw SignedOut()
+                next
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: SignedOut) { throw e }
+        catch (e: Exception) {
+            throw ServiceError("账号用途保存失败，已保留原设置，请稍后重试",cause = e,recoverable = false)
+        }
+    }
     suspend fun remove(id: Long) = change { it.remove(id) }
     suspend fun clearBroken() = change {
         require(storageFailed)

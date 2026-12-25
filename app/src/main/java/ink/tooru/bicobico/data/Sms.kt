@@ -87,7 +87,7 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("s_locale",locale)
     put("disable_rcmd","0")
     if (login) {
-        put("device","headset")
+        put("device","phone") // Protocol value. The hardware model goes in device_name.
         put("from_pv","main.my-information.my-login.0.click")
         put("from_url",encodePart("bilibili://user_center/mine"))
         put("device_id",deviceId)

@@ -87,9 +87,16 @@ class AccountIntegrationTest {
     private fun ok(data: String) = """{"code":0,"data":$data}"""
     private var beforeRequest: (Request) -> Unit = {}
     private var decorate: Response.Builder.(String) -> Unit = {}
-    private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+    private var beforeCall: (Call) -> Unit = {}
+    private val startedCalls = CopyOnWriteArrayList<Call>()
+    private val transport = OkHttpClient.Builder().eventListenerFactory {
+        object : EventListener() {
+            override fun callStart(call: Call) { startedCalls.add(call) }
+        }
+    }.addInterceptor { chain ->
         val req = chain.request()
         requests.add(req)
+        beforeCall(chain.call())
         beforeRequest(req)
         val path = req.url.encodedPath
         val id = nav ?: req.header("Cookie")?.substringAfter("SESSDATA=test")?.substringBefore(';')?.toLongOrNull() ?: mid
@@ -647,7 +654,7 @@ class AccountIntegrationTest {
         val login = requests.single { it.url.encodedPath.endsWith("/login/sms") }
         val fields = login.fields()
         assertEquals("prod",login.header("env"))
-        assertEquals("headset",fields["device"])
+        assertEquals("phone",fields["device"])
         assertEquals(3,JSONObject(fields.getValue("statistics")).get("platform"))
         assertEquals("bilibili%3A%2F%2Fuser_center%2Fmine",fields["from_url"])
         assertTrue(login.header("app-key") == config.mobiApp)
@@ -1370,10 +1377,13 @@ class AccountIntegrationTest {
                 requests.clear()
                 val a = account()
                 val path = if (sending) sendPath else "/x/passport-login/login/sms"
-                beforeRequest = { request ->
-                    if (request.url.encodedPath == path) {
-                        val progress = request.tag(WireProgress::class.java)!!
-                        progress.phase = phase
+                beforeCall = { call ->
+                    if (call.request().url.encodedPath == path) {
+                        val listener = call.request().tag(WireProgress::class.java)!!.listen(EventListener.NONE)
+                        listener.dnsStart(call,"passport.bilibili.com")
+                        if (phase != WirePhase.CONNECT) listener.requestHeadersStart(call)
+                        if (phase == WirePhase.RECEIVE) listener.requestBodyEnd(call,123)
+                        listener.connectStart(call,java.net.InetSocketAddress.createUnresolved("fixture",443),java.net.Proxy.NO_PROXY)
                         if (phase == WirePhase.CONNECT) throw java.net.ConnectException("private")
                         throw java.net.SocketTimeoutException("private")
                     }
@@ -1395,6 +1405,57 @@ class AccountIntegrationTest {
                 assertEquals(1,requests.count { it.url.encodedPath == path })
             }
         }
+    }
+
+    @Test fun keyFailuresHaveSeparateCallsAndNeverClaimSubmission() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        beforeCall = { call ->
+            if (call.request().url.encodedPath.endsWith("/web/key")) {
+                val progress = call.request().tag(WireProgress::class.java)!!
+                assertEquals(WirePhase.UNKNOWN,progress.phase)
+                progress.listen(EventListener.NONE).dnsStart(call,"passport.bilibili.com")
+                throw java.net.ConnectException("private")
+            }
+        }
+        val error = runCatching { a.login(ticket,"123456") }.exceptionOrNull() as AuthFailure
+        assertEquals(AuthStage.PUBLIC_KEY,error.stage)
+        assertTrue(error.message!!.contains("公钥连接失败"))
+        assertTrue(error.message!!.contains("验证码未提交"))
+        assertTrue(a.canSubmitSms(ticket,"123456",false))
+        val calls = startedCalls.filter { it.request().url.host == "passport.bilibili.com" }
+        assertEquals(3,calls.size)
+        assertEquals(3,calls.map { it.request().tag(WireProgress::class.java)!! }.distinct().size)
+        assertFalse(requests.any { it.url.encodedPath.endsWith("/login/sms") })
+    }
+
+    @Test fun settingsKeepPreviousBindingOnSaveFailureOrExpiredWebLogin() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        changeGrant = { it.getJSONObject("cookie_info").getJSONArray("cookies").getJSONObject(1)
+            .put("expires",clock/1000+1) }
+        a.loginDual()
+        val original = disk
+        full = true
+        val failure = runCatching { a.assign(Purpose.MAIN,22) }.exceptionOrNull()
+        assertTrue(failure is ServiceError && failure.message!!.contains("用途保存失败"))
+        assertSame(original,disk)
+        assertEquals(11L,a.user!!.id)
+        full = false
+        clock += 1000
+        assertTrue(a.needsWebLogin(22))
+        assertTrue(runCatching { a.assign(Purpose.MAIN,22) }.exceptionOrNull() is SignedOut)
+        assertSame(original,disk)
+        changeGrant = null
+        a.loginDual()
+        assertFalse(a.needsWebLogin(22))
+        a.assign(Purpose.MAIN,22)
+        a.logout(22,false)
+        assertTrue(a.needsWebLogin(22))
+        assertTrue(runCatching { a.assign(Purpose.HOME,22) }.exceptionOrNull() is SignedOut)
+        a.loginDual()
+        assertEquals(22L,a.user!!.id)
     }
 
     @Test fun expiryBeforeAndDuringKeyReadDisablesLogin() = runBlocking {

@@ -4,6 +4,9 @@ import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import javax.net.ssl.SSLException
 
 // A waiter leaving must not cancel a read which is still visible in another panel.
@@ -59,15 +62,86 @@ internal class WireFailure(val phase: WirePhase, cause: IOException) :
     ServiceError("操作结果未知，请先确认状态再重试",cause = cause)
 
 // Application interceptors can fail without emitting OkHttp events. Treat that as ambiguous.
-internal class WireProgress : EventListener() {
+internal class WireProgress {
     @Volatile var phase = WirePhase.UNKNOWN
-    override fun dnsStart(call: Call, domainName: String) { phase = WirePhase.CONNECT }
-    override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
-        phase = WirePhase.CONNECT
+        private set
+
+    // A later route failure must never make an earlier write safe to replay.
+    @Synchronized private fun advance(next: WirePhase) {
+        if (phase == WirePhase.UNKNOWN || next != WirePhase.CONNECT) phase = next
     }
-    override fun requestHeadersStart(call: Call) { phase = WirePhase.SEND }
-    override fun requestBodyEnd(call: Call, byteCount: Long) { phase = WirePhase.RECEIVE }
-    override fun responseHeadersStart(call: Call) { phase = WirePhase.RECEIVE }
+
+    // OkHttp 4 has a single listener per Call. Preserve the caller's complete event stream.
+    fun listen(original: EventListener) = object : EventListener() {
+        override fun callStart(call: Call) =
+            original.callStart(call)
+        override fun proxySelectStart(call: Call, url: HttpUrl) =
+            original.proxySelectStart(call,url)
+        override fun proxySelectEnd(call: Call, url: HttpUrl, proxies: List<Proxy>) =
+            original.proxySelectEnd(call,url,proxies)
+        override fun dnsStart(call: Call, domainName: String) {
+            advance(WirePhase.CONNECT)
+            original.dnsStart(call,domainName)
+        }
+        override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) =
+            original.dnsEnd(call,domainName,inetAddressList)
+        override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+            advance(WirePhase.CONNECT)
+            original.connectStart(call,inetSocketAddress,proxy)
+        }
+        override fun secureConnectStart(call: Call) =
+            original.secureConnectStart(call)
+        override fun secureConnectEnd(call: Call, handshake: Handshake?) =
+            original.secureConnectEnd(call,handshake)
+        override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) =
+            original.connectEnd(call,inetSocketAddress,proxy,protocol)
+        override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) =
+            original.connectFailed(call,inetSocketAddress,proxy,protocol,ioe)
+        override fun connectionAcquired(call: Call, connection: Connection) =
+            original.connectionAcquired(call,connection)
+        override fun connectionReleased(call: Call, connection: Connection) =
+            original.connectionReleased(call,connection)
+        override fun requestHeadersStart(call: Call) {
+            advance(WirePhase.SEND)
+            original.requestHeadersStart(call)
+        }
+        override fun requestHeadersEnd(call: Call, request: Request) =
+            original.requestHeadersEnd(call,request)
+        override fun requestBodyStart(call: Call) =
+            original.requestBodyStart(call)
+        override fun requestBodyEnd(call: Call, byteCount: Long) {
+            advance(WirePhase.RECEIVE)
+            original.requestBodyEnd(call,byteCount)
+        }
+        override fun requestFailed(call: Call, ioe: IOException) =
+            original.requestFailed(call,ioe)
+        override fun responseHeadersStart(call: Call) {
+            advance(WirePhase.RECEIVE)
+            original.responseHeadersStart(call)
+        }
+        override fun responseHeadersEnd(call: Call, response: Response) =
+            original.responseHeadersEnd(call,response)
+        override fun responseBodyStart(call: Call) =
+            original.responseBodyStart(call)
+        override fun responseBodyEnd(call: Call, byteCount: Long) =
+            original.responseBodyEnd(call,byteCount)
+        override fun responseFailed(call: Call, ioe: IOException) =
+            original.responseFailed(call,ioe)
+        override fun callEnd(call: Call) =
+            original.callEnd(call)
+        override fun callFailed(call: Call, ioe: IOException) =
+            original.callFailed(call,ioe)
+        override fun canceled(call: Call) =
+            original.canceled(call)
+        override fun satisfactionFailure(call: Call, response: Response) =
+            original.satisfactionFailure(call,response)
+        override fun cacheHit(call: Call, response: Response) =
+            original.cacheHit(call,response)
+        override fun cacheMiss(call: Call) =
+            original.cacheMiss(call)
+        override fun cacheConditionalHit(call: Call, cachedResponse: Response) =
+            original.cacheConditionalHit(call,cachedResponse)
+    }
 }
 
 // One budget per logical read, including a disconnect while reading the body.
@@ -82,11 +156,14 @@ internal class ApiCalls {
     private val pending = mutableSetOf<Pair<Key,Map<String,String>?>>()
 
     suspend fun execute(client: OkHttpClient, request: Request, owner: Any = client,
-                    retry: Boolean = true, fields: Map<String,String>? = null, check: () -> Unit = {}): Response {
+                    retry: Boolean = true, fields: Map<String,String>? = null,
+                    trackWire: Boolean = false, check: () -> Unit = {}): Response {
         val write = request.method != "GET"
-        suspend fun attempt(): Packet {
+        suspend fun attempt(progress: WireProgress? = null): Packet {
             check()
-            return client.newCall(request).consume { response ->
+            val outgoing = if (progress == null) request else request.newBuilder()
+                .tag(WireProgress::class.java,progress).build()
+            return client.newCall(outgoing).consume { response ->
                 val body = requireNotNull(response.body)
                 if (response.isSuccessful && body.source().request(16L * 1024 * 1024 + 1))
                     throw ServiceError("响应过大")
@@ -97,9 +174,10 @@ internal class ApiCalls {
             // Never share a write result with a second action, or re-send an ambiguous write.
             val key = Key(owner,request.url,request.headers) to fields?.toMap()
             if (!synchronized(pending) { pending.add(key) }) throw ServiceError("相同操作正在处理，请稍候")
-            try { return attempt().copy() }
+            val progress = if (trackWire) WireProgress() else null
+            try { return attempt(progress).copy() }
             catch (e: IOException) {
-                val phase = request.tag(WireProgress::class.java)?.phase ?: WirePhase.UNKNOWN
+                val phase = progress?.phase ?: WirePhase.UNKNOWN
                 throw WireFailure(phase,e)
             } finally { synchronized(pending) { pending.remove(key) } }
         }

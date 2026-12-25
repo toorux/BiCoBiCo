@@ -68,6 +68,12 @@ internal class AuthFailure(
                 AuthKind.RATE_LIMIT else kind(wire?.cause ?: error)
             val code = (error as? ServiceError)?.status?.takeIf { it != 0 }
             val detail = when {
+                stage == AuthStage.PUBLIC_KEY && error is EndpointWait ->
+                    "获取短信登录公钥受限，验证码未提交。请 ${error.seconds} 秒后重试"
+                stage == AuthStage.PUBLIC_KEY && wire != null ->
+                    "获取短信登录公钥" + (if (kind == AuthKind.TIMEOUT) "超时" else "连接失败") +
+                        "，验证码未提交。请稍后重试"
+                stage != AuthStage.SEND_SMS && stage != AuthStage.LOGIN_RESPONSE -> null
                 error is EndpointWait -> when {
                     error.status == -352 -> "需要安全验证，请 ${error.seconds} 秒后重试"
                     error.local && stage == AuthStage.LOGIN_RESPONSE -> "验证码未提交，请 ${error.seconds} 秒后重试"
@@ -75,7 +81,7 @@ internal class AuthFailure(
                 }
                 wire?.phase == WirePhase.CONNECT ->
                     (if (kind == AuthKind.TIMEOUT) "连接超时" else "连接失败") +
-                        (if (stage == AuthStage.SEND_SMS) "，未发出验证码请求" else "，验证码未提交")
+                        (if (stage == AuthStage.SEND_SMS) "，未发出验证码请求" else "，短信登录请求未发出，验证码未提交")
                 wire != null && kind == AuthKind.TIMEOUT ->
                     (if (wire.phase == WirePhase.SEND) "发送超时，" else "等待响应超时，") + message(stage,kind)
                 else -> null

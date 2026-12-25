@@ -178,7 +178,10 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     private val guest = LoginGuest(http,now)
     private val loginClient = client.newBuilder().apply {
         interceptors().add(1,guest)
-        eventListenerFactory { it.request().tag(WireProgress::class.java) ?: EventListener.NONE }
+        eventListenerFactory { call ->
+            val original = client.eventListenerFactory.create(call)
+            call.request().tag(WireProgress::class.java)?.listen(original) ?: original
+        }
     }.build()
     private val calls = ApiCalls()
     internal var retryWait: suspend (Long) -> Unit = { delay(it) }
@@ -220,8 +223,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 it == passport+"web/key" || it == "https://passport.bilibili.com/x/safecenter/captcha/pre"
         }
         if (login) guest.prepare()
-        val wire = request.protectMobile().newBuilder().tag(WireProgress::class.java,WireProgress()).build()
-        return calls.execute(if (login) loginClient else client,wire,owner = request,retry = false,check = {
+        val wire = request.protectMobile()
+        return calls.execute(if (login) loginClient else client,wire,owner = request,retry = false,trackWire = login,check = {
             check()
             dispatch()
         }).use { response ->

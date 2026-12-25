@@ -32,6 +32,12 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
             finally { busy = false; confirm = null }
         }
     }
+    fun select(purpose: Purpose, id: Long?) {
+        runAction {
+            try { account.assign(purpose,id) }
+            catch (_: SignedOut) { login() }
+        }
+    }
     @Composable fun destructive(id: Long, label: String, action: suspend () -> Unit) {
         val key = id to label
         if (confirm == key) {
@@ -67,14 +73,15 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (purpose != Purpose.MAIN) Action("跟随主账号",selected == null) {
-                    runAction { account.assign(purpose,null) }
+                    select(purpose,null)
                 }
                 Action("匿名",selected == 0L) {
-                    runAction { account.assign(purpose,0) }
+                    select(purpose,0)
                 }
                 for ((id,item) in accounts.users) {
-                    Action(item.profile.name.take(10) + " · " + id.toString().takeLast(4),selected == id) {
-                        runAction { account.assign(purpose,id) }
+                    val suffix = if (account.needsWebLogin(id)) " · 重新登录" else ""
+                    Action(item.profile.name.take(10) + " · " + id.toString().takeLast(4) + suffix,selected == id) {
+                        select(purpose,id)
                     }
                 }
             }
@@ -85,7 +92,7 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
     for ((id,item) in accounts.users) {
         Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val web = if (item.cookies.header(navUrl,System.currentTimeMillis()) == null) "网页需登录" else "网页已登录"
+            val web = if (account.needsWebLogin(id)) "网页需登录" else "网页已登录"
             val mobile = when {
                 item.mobile == null -> "无移动授权"
                 !account.matches(item.mobile) -> "本版本未启用此移动授权"
@@ -98,7 +105,8 @@ internal fun AccountSettings(account: Account, login: () -> Unit) {
             Text("$web · $mobile",color = secondary,fontSize = 14.sp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (item.cookies.isNotEmpty()) Action("检查网页登录") {
+                if (account.needsWebLogin(id)) Action("重新登录") { if (!busy) login() }
+                else Action("检查网页登录") {
                     runAction { account.verifyWeb(id); notice = "网页登录有效" }
                 }
                 if (item.cookies.isNotEmpty()) destructive(id,"退出网页") { account.logout(id,false) }
