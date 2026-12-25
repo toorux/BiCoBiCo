@@ -209,7 +209,8 @@ data class Stream(val url: String, val quality: Int, val options: List<Int>, val
     val videoBackup: List<String> = emptyList(), val audioBackup: List<String> = emptyList(),
     val marks: List<VideoMark> = emptyList(), val codecId: Int = 0,
     val codecString: String = "", val bitrate: Int = -1, val fps: Float = -1f, val audioBitrate: Int = -1,
-    val liveLines: List<LiveLine> = emptyList(), val liveIndex: Int = 0)
+    val liveLines: List<LiveLine> = emptyList(), val liveIndex: Int = 0,
+    val audioTracks: List<AudioChoice> = emptyList(), val measuredI: Float? = null)
 
 internal fun qualityLabel(q: Int) = when (q) {
     127 -> "8K"

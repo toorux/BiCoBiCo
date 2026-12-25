@@ -17,13 +17,14 @@ import com.pico.spatial.core.ecs.Entity
 internal class PanelAudio(
     context: Context,
     private val panel: Entity,
-    mode: AudioMode,
+    private val mode: AudioMode,
+    private val processor: PlayerAudioProcessor,
     private val unavailable: () -> Unit
 ) : DefaultRenderersFactory(context) {
-    private val spatialMode = when (mode) {
+    private val spatialMode = if (processor.theater) SpatialAudioMode.AMBIENT else when (mode) {
         AudioMode.AMBIENT -> SpatialAudioMode.AMBIENT
         AudioMode.OBJECT -> SpatialAudioMode.OBJECT
-        AudioMode.OFF -> error("Disabled audio processing uses the default renderer")
+        AudioMode.OFF -> null
     }
     private val main = Handler(Looper.getMainLooper())
     private var binding: SpatialAudioTrackExtension? = null
@@ -31,9 +32,11 @@ internal class PanelAudio(
 
     override fun buildAudioSink(context: Context, floatOutput: Boolean, playbackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(floatOutput)
+            .setEnableFloatOutput(false)
+            .setAudioProcessors(arrayOf(processor))
             .setEnableAudioTrackPlaybackParams(playbackParams)
             .setAudioTrackProvider { config, attributes, sessionId ->
+                if (spatialMode == null) return@setAudioTrackProvider DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, sessionId)
                 try {
                     val extension = SpatialAudioTrackExtension()
                     val format = AudioFormat.Builder().setEncoding(config.encoding)
@@ -41,7 +44,7 @@ internal class PanelAudio(
                     val builder = AudioTrack.Builder().setAudioFormat(format)
                         .setAudioAttributes(attributes.audioAttributesV21.audioAttributes)
                         .setSessionId(sessionId).setBufferSizeInBytes(config.bufferSize)
-                    extension.spatialAudioTrackExtensionConfig(spatialMode, false, builder)
+                    extension.spatialAudioTrackExtensionConfig(spatialMode, processor.theater, builder)
                     builder.build().also { track -> main.post { bind(extension, track) } }
                 } catch (e: Throwable) {
                     // Older PICO firmware can lack the platform SpatialAudioTrack class.
@@ -57,7 +60,12 @@ internal class PanelAudio(
         binding = extension
         try {
             extension.attachToEntityWithAudioTrack(panel, track)
-            Log.i("BiCoBiCo", "Spatial audio attached to video panel: $spatialMode")
+            Log.i("BiCoBiCo", "Panel audio mode=$spatialMode cinema=${processor.theater} channels=${track.channelCount}")
+            if (processor.theater && track.channelCount != 4) {
+                unavailable()
+                return
+            }
+            if (processor.theater && active) placement.start()
         } catch (e: Throwable) {
             if (e !is Exception && e !is LinkageError) throw e
             reportFailure(e)
@@ -69,7 +77,16 @@ internal class PanelAudio(
         unavailable()
     }
 
+    private val placement by lazy { CinemaPlacement(panel,mode,processor,main) }
+    private var active = true
+    fun visibility(visible: Boolean) {
+        active = visible
+        if (!processor.theater || binding == null) return
+        if (visible) placement.start() else placement.stop()
+    }
+
     fun close() {
+        if (processor.theater) placement.stop()
         closed = true
         binding?.release()
         binding = null

@@ -485,7 +485,10 @@ internal fun VolumeTool(p: Playback?, active: Boolean) {
                     verticalPlacement = VerticalPlacement.above(offset = (-18).dp)),
                 disableMaterialBackground = true,onDismissRequest = { expanded = false }) {
                 val level = if (muted) 0f else p.volume
-                VerticalControl(level,"音量控制",148.dp) { p.adjustVolume(it) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
+                    VerticalControl(level/2f,"音量控制",180.dp) { p.adjustVolume(it*2f) }
+                }
             }
         }
     }

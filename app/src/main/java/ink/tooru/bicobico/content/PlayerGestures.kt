@@ -34,6 +34,9 @@ import ink.tooru.bicobico.player.StereoTuning
 import ink.tooru.bicobico.player.stereoDisparity
 import ink.tooru.bicobico.player.Playback
 import ink.tooru.bicobico.player.AudioMode
+import ink.tooru.bicobico.data.AudioQuality
+import ink.tooru.bicobico.player.AudioBalance
+import ink.tooru.bicobico.player.Cinema
 import ink.tooru.bicobico.player.SkipPolicy
 import ink.tooru.bicobico.player.SkipMode
 import ink.tooru.bicobico.player.TimelineOptions
@@ -134,7 +137,19 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     val alpha = mutableFloatStateOf(prefs.getFloat("alpha",DanmakuDefaults.OPACITY))
     val font = mutableFloatStateOf(prefs.getFloat("size",DanmakuDefaults.FONT))
     val lines = mutableIntStateOf(prefs.getInt("rows",DanmakuDefaults.LINES))
-    val volume = mutableFloatStateOf(prefs.getFloat("volume",1f))
+    var audioQuality by mutableStateOf(AudioQuality.entries.firstOrNull {
+        it.name == prefs.getString("audioQuality",null) } ?: AudioQuality.AUTO)
+    var cinema by mutableStateOf(Cinema(
+        enabled = prefs.getBoolean("cinemaEnabled",true),
+        width = prefs.getFloat("cinemaWidth",.7f),
+        surround = prefs.getFloat("cinemaSurround",.4f),
+        dialogue = prefs.getFloat("cinemaDialogue",.25f),
+        room = prefs.getFloat("cinemaRoom",.15f),
+        bass = prefs.getBoolean("cinemaBass",false),
+        compensate = prefs.getBoolean("cinemaCompensate",true)))
+    var balance by mutableStateOf(AudioBalance.entries.firstOrNull {
+        it.name == prefs.getString("audioBalance",null) } ?: AudioBalance.OFF)
+    val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,2f))
     val muted = mutableStateOf(prefs.getBoolean("muted",false))
     var brightness by mutableFloatStateOf(prefs.getFloat("brightness",1f))
     var holdSpeed by mutableFloatStateOf(prefs.getFloat("holdSpeed",2f))
@@ -227,6 +242,11 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
             .apply {
                 TimelineOptions().categories.forEach { putBoolean("skipCategory."+it.category,it in timeline.categories) }
             }
+            .putString("audioQuality",audioQuality.name).putString("audioBalance",balance.name)
+            .putBoolean("cinemaEnabled",cinema.enabled).putFloat("cinemaWidth",cinema.width)
+            .putFloat("cinemaSurround",cinema.surround).putFloat("cinemaDialogue",cinema.dialogue)
+            .putFloat("cinemaRoom",cinema.room).putBoolean("cinemaBass",cinema.bass)
+            .putBoolean("cinemaCompensate",cinema.compensate)
             .putString("audioMode",audioMode.name).remove("spatialAudio")
             .putFloat("normalSpeed",normalSpeed).putBoolean("dan",dan.value).putFloat("alpha",alpha.floatValue)
             .putFloat("size",font.floatValue).putInt("rows",lines.intValue)

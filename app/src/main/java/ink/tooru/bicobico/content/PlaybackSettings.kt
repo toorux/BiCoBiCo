@@ -44,6 +44,10 @@ import ink.tooru.bicobico.player.cdnLabel
 import ink.tooru.bicobico.player.testCdn
 import ink.tooru.bicobico.player.Playback
 import ink.tooru.bicobico.player.AudioMode
+import ink.tooru.bicobico.data.AudioQuality
+import ink.tooru.bicobico.data.playingAudio
+import ink.tooru.bicobico.player.AudioBalance
+import ink.tooru.bicobico.player.Cinema
 import ink.tooru.bicobico.player.PictureRatio
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.SkipPolicy
@@ -590,6 +594,7 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
 @Composable
 internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,stereo: Boolean,
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
+    changeQuality: (AudioQuality) -> Unit, preserveAudioPosition: () -> Unit,
     stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
     feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit) {
     if (category == 1) {
@@ -598,7 +603,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
     }
     when (category) {
         0 -> {
-            Group("画面与声音") {
+            Group("画面与播放") {
                 if (feed == null) {
                     DropdownSetting("播放控制样式",opts.multiLineControls,listOf(false,true),
                         { if (it) "多行" else "单行" },opts::changeControlStyle)
@@ -628,24 +633,72 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 }
                 Separator()
                 SliderSetting("亮度",opts.brightness,.12f..1f) { opts.brightness = it }
-                if (p != null) {
-                    Separator()
-                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..1f) { p.adjustVolume(it) }
-                }
-                Separator()
-                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },changeAudio)
-                if (opts.audioMode != AudioMode.OFF) {
-                    SettingHint(when {
-                        p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试"
-                        opts.audioMode == AudioMode.AMBIENT -> "声场随头部转动而变化"
-                        else -> "声音跟随播放窗口的位置"
-                    },Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
-                }
                 Separator()
                 Setting("评论和弹幕输入时自动暂停",opts.pauseOnInput) { opts.pauseOnInput = it }
                 if (!live && feed == null) {
                     Separator()
                     Setting("自动播放下一条",opts.autoNext) { opts.autoNext = it }
+                }
+            }
+            Group("音量与音效") {
+                if (p != null) {
+                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..2f) { p.adjustVolume(it) }
+                    Separator()
+                }
+                DropdownSetting("音量均衡",opts.balance,AudioBalance.entries,{ it.label }) { opts.balance = it }
+                SettingHint(when (opts.balance) {
+                    AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
+                    AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
+                    AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
+                        else "片源未提供响度，按播放时的平均音量缓慢调整"
+                },Modifier.padding(4.dp))
+                Separator()
+                if (!live) {
+                    DropdownSetting("音频质量",opts.audioQuality,AudioQuality.entries,{ it.label },changeQuality)
+                    val actual = stream?.playingAudio
+                    val bitrate = stream?.audioBitrate?.takeIf { it > 0 }?.let { " · ${it/1000} kbps" }.orEmpty()
+                    SettingHint(when {
+                        stream == null -> "正在获取音轨"
+                        actual == null -> "当前片源不支持独立选轨"
+                        opts.audioQuality != AudioQuality.AUTO && actual != opts.audioQuality ->
+                            "所选音质不可用，当前为${actual.label}$bitrate"
+                        else -> "当前音轨 · ${actual.label}$bitrate"
+                    },Modifier.padding(4.dp))
+                    Separator()
+                }
+                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },changeAudio)
+                if (opts.audioMode != AudioMode.OFF) {
+                    SettingHint(when {
+                        p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试"
+                        opts.cinema.enabled && p?.theater == false -> "当前设备未启用影院，已恢复原有音频模式"
+                        opts.cinema.enabled && opts.audioMode == AudioMode.AMBIENT -> "以头部为中心，窗口为前方。拉远窗口可扩大声场"
+                        opts.cinema.enabled -> "以空间定位中心为圆心，窗口为前方。拉远窗口可扩大声场"
+                        opts.audioMode == AudioMode.AMBIENT -> "转头时，声场保持在原来的方向"
+                        else -> "声音跟随播放窗口的位置"
+                    },Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
+                    Separator()
+                    val mix = opts.cinema
+                    Setting("虚拟家庭影院",mix.enabled) {
+                        preserveAudioPosition()
+                        opts.cinema = mix.copy(enabled = it)
+                    }
+                    if (mix.enabled) {
+                        SettingHint("双声道模拟环绕，多声道按原有方向播放",Modifier.padding(4.dp))
+                        SliderSetting("声场宽度",mix.width,0f..1f,nameWidth = 74.dp) {
+                            opts.cinema = opts.cinema.copy(width = it)
+                        }
+                        SliderSetting("环绕强度",mix.surround,0f..1f,nameWidth = 74.dp) {
+                            opts.cinema = opts.cinema.copy(surround = it)
+                        }
+                        SliderSetting("人声增强",mix.dialogue,0f..1f,nameWidth = 74.dp) {
+                            opts.cinema = opts.cinema.copy(dialogue = it)
+                        }
+                        SliderSetting("房间混响",mix.room,0f..1f,nameWidth = 74.dp) {
+                            opts.cinema = opts.cinema.copy(room = it)
+                        }
+                        Setting("低频增强",mix.bass) { opts.cinema = mix.copy(bass = it) }
+                        Setting("音量补偿",mix.compensate) { opts.cinema = mix.copy(compensate = it) }
+                    }
                 }
             }
             if (live && stream != null && stream.liveLines.isNotEmpty()) Group("直播线路") {
@@ -747,7 +800,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             0 -> {
                 framing.ratio = PictureRatio.AUTO; framing.fit = PictureFit.FIT; opts.brightness = 1f
                 opts.autoNext = false; opts.pauseOnInput = true; opts.normalSpeed = 1f; p?.adjustVolume(1f)
-                if (!live) { p?.changeSpeed(1f); selectLine(CDN_AUTO) }
+                if (!opts.cinema.enabled) preserveAudioPosition()
+                opts.cinema = Cinema()
+                opts.balance = AudioBalance.OFF
+                if (!live) {
+                    p?.changeSpeed(1f)
+                    selectLine(CDN_AUTO)
+                    changeQuality(AudioQuality.AUTO)
+                }
             }
             2 -> { opts.holdSpeed = 2f; opts.tiltEnabled = false; opts.tiltDegrees = DEFAULT_PANEL_TILT
                 opts.playerBarTiltDegrees = DEFAULT_PLAYER_BAR_TILT

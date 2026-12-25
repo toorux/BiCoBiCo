@@ -232,7 +232,8 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                         stereo: Boolean = false, private var autoplay: Boolean = true,
                         val audioMode: AudioMode = AudioMode.OFF, val format: VideoFormat = VideoFormat(),
                         viewState: MutableState<ViewAngle> = mutableStateOf(ViewAngle()),
-                        private val routes: StreamRoutes = StreamRoutes(), private val cdnPreference: Int = CDN_AUTO) {
+                        private val routes: StreamRoutes = StreamRoutes(), private val cdnPreference: Int = CDN_AUTO,
+                        val theater: Boolean = false) {
     private var cdn: CdnSession? = null
     var waitingSince by mutableStateOf<Long?>(null)
         private set
@@ -339,6 +340,17 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     var speed by mutableFloatStateOf(1f)
     var muted by mutableStateOf(false)
     var volume by mutableFloatStateOf(1f)
+    private var processor: PlayerAudioProcessor? = null
+    var cinema = Cinema()
+        set(value) {
+            field = value
+            processor?.cinema = value
+        }
+    var balance = AudioBalance.OFF
+        set(value) {
+            field = value
+            processor?.balance = value
+        }
     private var stereoPrefs = StereoOptions()
     private val metrics = PlaybackMetrics(if (stereo) 2 else if (fallback) 1 else 0,live)
     internal fun stereoOptions(tuning: StereoTuning, reverse: Boolean, edgeBlur: Float, edgeFeather: Float, brightness: Float, mode: DepthMode) {
@@ -478,7 +490,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                     if (!live && start in 1 until duration) {
                         seekNative(p,start)
                     }
-                    p.setVolume(if (muted) 0f else volume)
+                    p.setVolume(if (muted) 0f else volume.coerceAtMost(1f))
                     if (speed != 1f && !p.setPlaybackSpeed(speed)) speed = 1f
                     if (autoplay && !inputPause.active) { if (foreground) p.play() else resumeOnStart = true }
                 }
@@ -550,10 +562,15 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             .setBufferDurationsMs(15000,30000,900,2000).build())
         else builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(50000,50000,900,2500).build())
-        val factory = if (audioMode != AudioMode.OFF) {
-            PanelAudio(context,requireNotNull(entity),audioMode) { fail("空间音频不可用") }
-                .also { panelAudio = it }
-        } else androidx.media3.exoplayer.DefaultRenderersFactory(context)
+        val audioProcessor = PlayerAudioProcessor(stream.measuredI,theater).also {
+            it.cinema = cinema
+            it.boost = volume.coerceAtLeast(1f)
+            it.balance = balance
+            processor = it
+        }
+        val factory = PanelAudio(context,requireNotNull(entity),audioMode,audioProcessor) {
+            fail("空间音频不可用")
+        }.also { panelAudio = it; it.visibility(foreground) }
         builder.setRenderersFactory(if (live || format.render) factory else detailRenderers(factory) { renderer })
         val sources = DefaultMediaSourceFactory(http)
         sources.setLoadErrorHandlingPolicy(MediaRetry(if (live) 0 else 1))
@@ -589,7 +606,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             }
         }
         p.setVideoSurface(input)
-        p.volume = if (muted) 0f else volume
+        p.volume = if (muted) 0f else volume.coerceAtMost(1f)
         p.setPlaybackSpeed(speed)
         p.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
@@ -605,6 +622,11 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             override fun onPlaybackStateChanged(state: Int) {
                 buffering(state == Player.STATE_BUFFERING && p.playWhenReady)
                 if (state == Player.STATE_READY) {
+                    // ExoPlayer can play video silently when every audio format is unsupported.
+                    if (stream.audio != null && !p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_AUDIO)) {
+                        fail("当前音轨无法解码",PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
+                        return
+                    }
                     metrics.ready()
                     if (!ready) {
                         Diagnostics.record(AppEvent.PLAYER_READY)
@@ -844,15 +866,17 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     }
     fun adjustVolume(next: Float) {
         if (locked) return
-        volume = next.coerceIn(0f,1f)
+        volume = next.coerceIn(0f,2f)
+        processor?.boost = volume.coerceAtLeast(1f)
         muted = volume == 0f
-        val gain = if (muted) 0f else volume
+        val gain = if (muted) 0f else volume.coerceAtMost(1f)
         native?.setVolume(gain)
         exo?.volume = gain
     }
     fun visibility(active: Boolean) {
         if (closed || active == foreground || (!active && immersive)) return
         foreground = active
+        panelAudio?.visibility(active)
         if (!active) {
             resumeOnStart = !inputPause.active && autoplay && (playing || !ready || exo?.playWhenReady == true)
             if (playing) pause()

@@ -71,6 +71,17 @@ internal fun decoderAcceleration(name: String): String? = try {
     }
 } catch (_: RuntimeException) { null }
 
+internal fun AudioChoice.devicePlayable(): Boolean {
+    val mime = when (quality) {
+        AudioQuality.DOLBY -> "audio/eac3"
+        AudioQuality.HI_RES -> "audio/flac"
+        else -> return true
+    }
+    return try {
+        decoders.any { decoder -> decoder.supportedTypes.any { it.equals(mime,true) } }
+    } catch (_: RuntimeException) { false }
+}
+
 internal fun deviceSupports(track: JSONObject): Boolean {
     val mime = when (track.optInt("codecid")) {
         7 -> "video/avc"
@@ -95,8 +106,11 @@ internal fun deviceSupports(track: JSONObject): Boolean {
 internal fun dashChoices(data: JSONObject, requested: Int, extra: JSONObject? = null,
                          supported: (JSONObject) -> Boolean = { true }): List<Stream> {
     val sources = listOfNotNull(data,extra).filter { it.usableFormats() }
-    val audio = sources.flatMap { it.optJSONObject("dash")?.optJSONArray("audio").objects() }
-        .filter { it.mediaUrl().isNotEmpty() }.maxByOrNull { it.optInt("bandwidth") } ?: return emptyList()
+    val tracks = sources.audioChoices()
+    val audio = tracks.firstOrNull() ?: return emptyList()
+    val measuredI = sources.firstNotNullOfOrNull { source ->
+        source.optJSONObject("volume")?.optDouble("measured_i")?.toFloat()?.takeIf { it in -70f..-1f }
+    }
     val videos = sources.flatMap { it.videos() }.filter(supported)
         .distinctBy { it.optInt("id") to it.optInt("codecid") }
     val options = videos.map { it.optInt("id") }.distinct().sortedDescending()
@@ -110,10 +124,10 @@ internal fun dashChoices(data: JSONObject, requested: Int, extra: JSONObject? = 
         videos.filter { it.optInt("id") == q }.sortedBy {
             when (it.optInt("codecid")) { 7 -> 0; 12 -> 1; else -> 2 }
         }.map { track ->
-            Stream(track.mediaUrl(),q,options,0,audio.mediaUrl(),track.optInt("width"),track.optInt("height"),
-                labels,track.backups(),audio.backups(),codecId = track.optInt("codecid"),
+            Stream(track.mediaUrl(),q,options,0,audio.url,track.optInt("width"),track.optInt("height"),
+                labels,track.backups(),audio.backups,codecId = track.optInt("codecid"),
                 codecString = track.str("codecs"),bitrate = track.optInt("bandwidth",-1),fps = track.videoFps(),
-                audioBitrate = audio.optInt("bandwidth",-1))
+                audioBitrate = audio.bitrate,audioTracks = tracks,measuredI = measuredI)
         }
     }
 }

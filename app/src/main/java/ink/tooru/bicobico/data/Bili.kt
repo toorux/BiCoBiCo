@@ -165,9 +165,13 @@ object Bili {
                 if (missing != null && extra == null && reason == QualityReason.NETWORK)
                     throw firstNetworkFailure ?: IOException("画质地址请求失败")
                 var rejected = false
-                val choices = dashChoices(first,quality,extra) { track ->
+                val available = dashChoices(first,quality,extra) { track ->
                     deviceSupports(track).also { if (!it && track.optInt("id") == quality) rejected = true }
-                }.map { it.copy(marks = marks) }
+                }
+                val playable = available.firstOrNull()?.audioTracks.orEmpty().filter(AudioChoice::devicePlayable)
+                val choices = if (playable.isEmpty()) emptyList() else available.map {
+                    it.copy(marks = marks,audioTracks = playable).selectAudio(AudioQuality.AUTO)
+                }
                 if (choices.firstOrNull()?.quality == quality) return Sources(choices,resumeMs = resume)
                 reason = if (rejected) QualityReason.DEVICE else first.restriction(quality,user)
                     ?: reason ?: QualityReason.MISSING

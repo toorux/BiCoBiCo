@@ -44,6 +44,7 @@ import ink.tooru.bicobico.player.effectiveLine
 import ink.tooru.bicobico.player.mediaLine
 import ink.tooru.bicobico.player.saveLine
 import ink.tooru.bicobico.player.AudioMode
+import ink.tooru.bicobico.player.AudioBalance
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.videoRect
 import ink.tooru.bicobico.player.PlayerSize
@@ -230,7 +231,10 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             roomError = e.readable() + " · 下拉重连"
         }
     }
-    val input = stream
+    var standardOnly by remember(attempt,opts.audioQuality) { mutableStateOf(false) }
+    val input = remember(stream,opts.audioQuality,standardOnly) {
+        stream?.selectAudio(opts.audioQuality,standardOnly)
+    }
     var audioFailed by remember(attempt) { mutableStateOf(false) }
     val audioMode = if (audioFailed) AudioMode.OFF else opts.audioMode
     val ordinary = !clip.live && clip.episode == 0L && clip.season == 0L
@@ -241,17 +245,23 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val effectiveLine = remember(input,selectedLine) { input?.effectiveLine(selectedLine) ?: selectedLine }
     val routes = remember(input,effectiveLine,refreshRevision) { ink.tooru.bicobico.player.StreamRoutes() }
     var outputRevision by remember { mutableIntStateOf(0) }
-    val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes) {
+    var cinemaFailed by remember(attempt,audioMode,opts.cinema.enabled) { mutableStateOf(false) }
+    val theater = audioMode != AudioMode.OFF && opts.cinema.enabled && !cinemaFailed
+    val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes,theater) {
         input?.let { Playback(context.applicationContext, source.live,
-            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
-            stereo, autoplay, audioMode, format, viewState, routes,effectiveLine).also { next ->
+            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || volume > 1f || opts.balance != AudioBalance.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
+            stereo, autoplay, audioMode, format, viewState, routes,effectiveLine,theater).also { next ->
+            next.cinema = opts.cinema
             next.aspect = if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else previousAspect
             next.volume = volume
+            next.balance = opts.balance
             next.muted = muted
             next.speed = if (source.live) 1f else opts.normalSpeed
         } }
     }
     SideEffect {
+        session?.balance = opts.balance
+        session?.cinema = opts.cinema
         session?.pauseOnInput = opts.pauseOnInput
         session?.locked = panels.locked
     }
@@ -264,7 +274,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             muted = session.muted
         }
     }
-    LaunchedEffect(opts.convert,opts.audioMode,opts.normalSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
+    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.cinema,opts.normalSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
         opts.stereoDanmaku,opts.danDuration,opts.spatialDan,opts.danStyle,opts.autoNext,opts.tiltEnabled,opts.tiltDegrees,opts.playerBarTiltDegrees,
         opts.brightness,volume,muted,dan,alpha,size,rows,opts.timeline) {
         delay(140)
@@ -317,8 +327,22 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             volume = session.volume
         }
     }
+    // A native progressive/live source needs Media3 only once PCM processing is requested.
+    LaunchedEffect(session,session?.volume,opts.balance) {
+        if (session != null && !session.fallback &&
+            (session.volume > 1f || opts.balance != AudioBalance.OFF)) {
+            preservePlayback()
+            fallback = true
+        }
+    }
+    fun switchQuality(next: AudioQuality) {
+        preservePlayback()
+        standardOnly = false
+        opts.audioQuality = next
+    }
     fun switchAudio(mode: AudioMode) {
-        if (mode != audioMode) preservePlayback()
+        if (mode != audioMode || cinemaFailed) preservePlayback()
+        cinemaFailed = false
         audioFailed = false
         opts.audioMode = mode
     }
@@ -360,6 +384,20 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         input?.nextLiveLine(failedLines,true) else null
     LaunchedEffect(session, session?.error, manualRefresh) {
         if (restricted) return@LaunchedEffect
+        if (session?.error != null && session.theater && !networkError &&
+            (session.error == "空间音频不可用" || session.errorCode in 5000..5999)) {
+            preservePlayback()
+            cinemaFailed = true
+            return@LaunchedEffect
+        }
+        if (session?.error != null && input != null && !standardOnly &&
+            input.playingAudio in listOf(AudioQuality.HI_RES,AudioQuality.DOLBY) &&
+            input.selectAudio(AudioQuality.AUTO,true).audio != input.audio) {
+            preservePlayback()
+            standardOnly = true
+            qualityNotice = "所选音轨播放失败，已切换到普通音轨"
+            return@LaunchedEffect
+        }
         if (networkError) {
             preservePlayback()
             streamError = null
@@ -372,6 +410,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             session.recordAddressRefresh()
             try {
                 val choices = Bili.playback(clip,input.quality,account).tracks
+                    .map { it.selectAudio(opts.audioQuality,standardOnly) }
                 val fresh = refreshedTrack(input,choices)
                 if (fresh != null) {
                     lastRefresh = android.os.SystemClock.elapsedRealtime()
@@ -721,7 +760,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     }
                     if (conversionFailed) Text("实时转换不可用，已恢复 2D", color = pink)
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
-                    PlaybackSettings(panels,category,framing,session,clip.live,opts,stereo,active,{ switchStereo(it) },::switchAudio,
+                    PlaybackSettings(panels,category,framing,session,clip.live,opts,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
                         input,ordinary,selectedLine,::selectLine,
                         feed,barOverhangs = barWidth > layout.windowWidth,openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
