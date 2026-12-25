@@ -354,6 +354,74 @@ class AccountIntegrationTest {
         assertFalse(web.mobileDm || web.mobileFeed)
     }
 
+    @Test fun grpcSuccessAndUnauthenticatedTrailerAreBoundToTheLease() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val owner = a.web
+        val reply = imBytes { number(1,456); number(6,42) }
+        decorate = { path -> if (path == ImMethod.SEND.path) {
+            header("Content-Type","application/grpc")
+            body(Buffer().writeByte(0).writeInt(reply.size).write(reply).readByteArray().toResponseBody())
+        } }
+        suspend fun fetch(status: String) = a.imCall(owner,ImMethod.SEND,
+            sendRequest(11,42,ChatAction.SEND,"test",12345)) { Headers.Builder().add("grpc-status",status).build() }
+        assertEquals("456",sentMessageReply(fetch("0")).getString("msg_key"))
+        assertNotNull(owner.lease)
+        assertEquals(16,(runCatching { fetch("16") }.exceptionOrNull() as ServiceError).status)
+        assertNull(a.web.lease)
+        assertEquals(11L,a.user?.id)
+    }
+
+    @Test fun gatewayStatusDoesNotSwitchDanmakuTransport() = runBlocking {
+        val a = account()
+        val clip = Clip("","","","BVtest",cid = 300,aid = 15)
+        for (status in listOf(502,503,504)) {
+            val archive = ink.tooru.bicobico.content.BulletArchive(wait = { error("unexpected retry") })
+            val seen = mutableListOf<Boolean>()
+            val client = OkHttpClient.Builder().mobileTransport().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2)
+                    .code(status).message("gateway").body("".toResponseBody()).build()
+            }.build()
+            val failure = runCatching {
+                archive.load(1) { web ->
+                    seen += web
+                    a.videoWeb.loadSegment(clip,1,web,client)
+                }
+            }.exceptionOrNull()
+            assertEquals(status,(failure as ServiceError).status)
+            assertEquals(listOf(false),seen)
+            assertNull(archive.stopped)
+            assertTrue(archive.failed)
+        }
+    }
+
+    @Test fun mobilePrivateCallsUseOnlyMainAndNeverReplayAsWeb() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.MAIN,22)
+        a.assign(Purpose.HOME,11)
+        val main = a.web.lease!!.acquire()
+        decorate = { path -> if (path.startsWith("/bilibili.")) code(503) }
+        val start = requests.size
+        val peer = Message("peer",42,"","",0,conversation = 42)
+        assertEquals(503,(runCatching { a.inbox(Inbox.PRIVATE) }.exceptionOrNull() as ServiceError).status)
+        assertEquals(503,(runCatching { a.conversation(peer,null) }.exceptionOrNull() as ServiceError).status)
+        assertEquals(503,(runCatching { a.changeChat(42,ChatAction.SEND,content = "test") }.exceptionOrNull() as ServiceError).status)
+        val sent = requests.drop(start)
+        assertEquals(ImMethod.entries.map { it.path },sent.map { it.url.encodedPath })
+        sent.forEach {
+            assertEquals("app.bilibili.com",it.url.host)
+            assertEquals("POST",it.method)
+            assertEquals("application/grpc",it.body!!.contentType().toString())
+            assertNull(it.header("Cookie"))
+            assertNull(it.url.query)
+            assertTrue(it.header("authorization") == "identify_v1 ${main.access}")
+            assertTrue(it.body!!.isOneShot())
+        }
+    }
+
     @Test fun mobileInteractionsAreSignedOnceByTheAssignedOwner() = runBlocking {
         val a = account()
         a.loginDual()

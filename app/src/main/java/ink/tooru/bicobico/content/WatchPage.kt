@@ -148,11 +148,21 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 detail = selected
             } else detail = loaded
         }
-        catch (e: Exception) { infoError = e.readable(); recLoading = false }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            if (source.live) {
+                if (detail == null) detail = Detail(source)
+                qualityNotice = e.readable()
+            } else {
+                infoError = e.readable()
+                recLoading = false
+            }
+        }
     }
-    LaunchedEffect(detail?.clip?.key, quality, attempt, progressive, account.checking) {
+    // Live playback and H5 metadata start independently, with one stream request per attempt.
+    LaunchedEffect(if (source.live) source.key else detail?.clip?.key, quality, attempt, progressive, account.checking) {
         if (account.checking) return@LaunchedEffect
-        val c = detail?.clip ?: return@LaunchedEffect
+        val c = detail?.clip ?: source.takeIf { it.live } ?: return@LaunchedEffect
         streamError = null
         try {
             val sources = Bili.playback(c,quality,account,progressive,previousMarks)
@@ -201,8 +211,6 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     LaunchedEffect(detail?.clip?.room,chatRequest,account.revision) {
         val room = detail?.clip?.room?.takeIf { it > 0 } ?: return@LaunchedEffect
         roomError = "正在连接直播弹幕…"
-        var retries = 0
-        var connectedAt = 0L
         fun addChat(messages: List<Comment>) {
             val resolved = messages.map { it.copy(emotes = bulletEmotes(it.message,emoteCatalog,it.emotes)) }
             chat = mergeChat(chat,resolved,android.os.SystemClock.elapsedRealtime())
@@ -211,25 +219,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             try { addChat(Bili.liveChat(room)) } catch (e: Exception) { e.readable() }
         }
         launch { history() }
-        while (true) {
-            try {
-                account.liveMessages(room,retries).collect { event ->
-                    if (event.messages.isEmpty()) {
-                        connectedAt = android.os.SystemClock.elapsedRealtime()
-                        roomError = null
-                    } else addChat(event.messages)
-                }
-                return@LaunchedEffect
-            } catch (e: Exception) {
-                val message = e.readable()
-                RequestStage.SOCKET.record((e as? ServiceError)?.status ?: 0,invalid = e !is java.io.IOException && (e as? ServiceError)?.status == 0)
-                if (connectedAt > 0 && android.os.SystemClock.elapsedRealtime() - connectedAt > 60000) retries = 0
-                connectedAt = 0L
-                val wait = chatRetry(retries++,e)
-                roomError = message + if (wait == null) " · 下拉重连" else " · 正在重连"
-                if (wait == null) return@LaunchedEffect
-                delay(wait)
+        try {
+            account.liveMessages(room).collect { event ->
+                if (event.messages.isEmpty()) roomError = null else addChat(event.messages)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RequestStage.SOCKET.record((e as? ServiceError)?.status ?: 0,invalid = e !is java.io.IOException && (e as? ServiceError)?.status == 0)
+            roomError = e.readable() + " · 下拉重连"
         }
     }
     val input = stream

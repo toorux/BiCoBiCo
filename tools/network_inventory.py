@@ -25,7 +25,7 @@ for f in sorted(Path("app/src/main").rglob("*.kt")):
         loc = f"{f.relative_to('app/src/main/java/ink/tooru/bicobico').as_posix()}:{i}"
         if re.search(r"newCall\(|\.enqueue\(|newWebSocket\(|\.execute\(|ImageLoader\.Builder|HttpDataSource\.Factory\(|\.loadDataWithBaseURL|\.loadUrl\(|\.openConnection\(|AsyncImage\(|rememberAsyncImagePainter\(",line):
             edges.append(loc)
-        paths = re.findall(r'(?:"|\$API|\$LIVE|https?://[\w.$-]+)(/?(?:x|xlive|room|msg|pgc|ogv|login|session_svr|link_setting|web_im|account|svr_sync|bilibili\.community[\w.]+)/[\w./-]+)',line)
+        paths = re.findall(r'(?:"|\$API|\$LIVE|https?://[\w.$-]+)(/?(?:x|xlive|room|msg|pgc|ogv|login|session_svr|link_setting|web_im|account|svr_sync|bilibili\.(?:community|app|im)[\w.]+)/[\w./-]+)',line)
         for base,name in [("qr","/x/passport-tv-login/qrcode/"),("passport","/x/passport-login/")]:
             paths.extend(name+x for x in re.findall(base+r'\+"([\w/]+)"',line))
         if '"reply?sort=' in line: paths.extend(["/x/v2/reply","/x/v2/reply/reply"])
@@ -75,6 +75,9 @@ other = {
     "/x/web-interface/coin/add":"http/video.dart:446",
     "/x/web-interface/feedback/dislike":"http/video.dart:572",
     "/x/v2/reply/main":"http/reply.dart:31",
+    "/bilibili.app.im.v1.im/SessionMain":"grpc/im.dart:64, grpc/url.dart:36, pages/whisper/controller.dart:86-106",
+    "/bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs":"grpc/im.dart:45, grpc/url.dart:48, pages/whisper_detail/controller.dart:46-58,161",
+    "/bilibili.im.interface.v1.ImInterface/SendMsg":"grpc/im.dart:12, grpc/url.dart:34, pages/whisper_detail/controller.dart:116",
     "/bilibili.community.service.dm.v1.DM/DmSegMobile":"grpc/dm.dart:9, grpc/url.dart:18",
     "wss://{host}/sub":"pages/live_room/controller_mixin/dm_stream.dart:48",
     "{server}/skipSegments":"http/sponsor_block.dart:78",
@@ -84,7 +87,6 @@ other = {
     "/account/v1/user/cards":"http/msg.dart:508",
     "/xlive/web-interface/v1/index/getList":"http/live.dart:225",
     "/xlive/web-interface/v1/webMain/getList":"http/live.dart:225",
-    "/room/v1/Room/get_info":"http/live.dart:120",
     "/x/web-interface/search/type":"http/search.dart:80",
     "/x/player/playurl":"http/api.dart:20",
     "/pgc/player/web/playurl/html5":"http/api.dart:24",
@@ -124,6 +126,9 @@ post = set("""/pgc/web/follow/add /pgc/web/follow/del /x/v2/view/like /x/v2/view
 /web_im/v1/web_im/send_msg /x/bplus/im/report/add""".split())
 # Findings are concrete comparisons, not a blanket pass for an endpoint.
 findings = {
+    "/bilibili.app.im.v1.im/SessionMain":"主账号移动授权，offsets 按类型保留 normal 与 top，仅展示私信。模拟测试",
+    "/bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs":"主账号，20 条，endSeqno 与 beginSeqno，保留末条游标后过滤撤回控制消息。模拟测试",
+    "/bilibili.im.interface.v1.ImInterface/SendMsg":"主账号，文字、图片及撤回，新 UUID、单次写入。模拟测试，未实发",
     "/pgc/web/follow/add":"主账号 season_id、csrf 表单，成功更新本地追番状态，未实发",
     "/pgc/web/follow/del":"主账号 season_id、csrf 表单，成功取消本地追番状态，未实发",
     "/account/v1/user/cards":"私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话",
@@ -134,12 +139,12 @@ findings = {
     "/pgc/view/web/season":"按 season_id 或 ep_id 读取 result 及剧集，授权归属有差异",
     "/pgc/view/web/season/user/status":"season_id 读取 result.progress，使用历史账号，区别于取流账号",
     "/pgc/web/timeline":"本项目组合番剧及国创七天，参考 types 可选，模拟器有七日栏",
-    "/room/v1/Room/get_info":"使用 Room.get_info，参考 H5Info，游客直播详情已显示",
-    "/session_svr/v1/session_svr/get_sessions":"本项目 Web end_ts 分页，参考 grpc/im.dart sessionMain，未等价",
+    "/xlive/web-room/v1/index/getH5InfoByRoom":"H5 房间与主播、观看文案，和取流分别加载，状态由取流检查",
+    "/session_svr/v1/session_svr/get_sessions":"无移动租约的兼容分支，Web end_ts 分页",
     "/session_svr/v1/session_svr/remove_session":"talker_id、session_type 和双 CSRF 签名表单，未实发",
     "/session_svr/v1/session_svr/set_top":"op_type 区分置顶与取消，签名表单，未实发",
-    "/svr_sync/v1/svr_sync/fetch_session_msgs":"Web 会话历史与参考 gRPC 同步协议不同，保留序号翻页",
-    "/web_im/v1/web_im/send_msg":"文字、图片及撤回走签名 Web 表单，参考 grpc/im.dart，未实发",
+    "/svr_sync/v1/svr_sync/fetch_session_msgs":"无移动租约的兼容分支，Web 序号翻页",
+    "/web_im/v1/web_im/send_msg":"无移动租约的兼容分支，签名 Web 表单，未实发",
     "/x/click-interface/web/heartbeat":"历史用途，按 cid、played_time 及影视字段写入，合并进度，未实发",
     "/x/dynamic/feed/draw/upload_bfs":"multipart 的 file_up、biz、csrf，上传回包先核对账号版本",
     "/x/frontend/finger/spi":"无登录凭据取 b_3、b_4，本地补 b_nut。登录游客独立轮换",
@@ -175,7 +180,7 @@ findings = {
     "/xlive/web-room/v1/dM/gethistory":"roomid 和直播来源页，历史仅作补充，当前走公开客户端",
     "/xlive/web-room/v1/index/getDanmuInfo":"WBI id、web_location，凭据与房间按主账号绑定",
     "https://static.geetest.com/static/tools/gt.js":"Android 验证页加载 gt.js，参考加载 fullpage 和 gettype，待人工验证",
-    "wss://{host}/sub":"协议 v2 zlib，参考 tcp/live.dart:174 为 v3，均 30 秒心跳，重连策略有差异",
+    "wss://{host}/sub":"tcp/live.dart:174,183-193,244-264,290-301，v3 Brotli 兼容 zlib，顺序建连、30 秒心跳。模拟器已收实时消息",
     "{server}/skipSegments":"使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护",
 }
 out = ["# 网络接口覆盖矩阵", "", "本项目位置相对 app/src/main/java/ink/tooru/bicobico，参考位置相对 PiliPlus lib。按路径聚合，包含探测和兼容分支。调用点为静态候选，页面只列首个命中。局部修复范围见 NETWORK_REVIEW.md。", "",

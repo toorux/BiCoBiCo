@@ -27,7 +27,7 @@ internal enum class RequestStage(val id: Long, val label: String, val path: Stri
     SUGGEST(11,"搜索联想","/x/web-interface/suggest"),
     PLAYER(12,"字幕与进度","/x/player/wbi/v2"),
     LATER(13,"稍后再看","/x/v2/history/toview/web"),
-    ROOM(14,"直播房间","/room/v1/Room/get_info"),
+    ROOM(14,"直播房间","/xlive/web-room/v1/index/getH5InfoByRoom"),
     LIVE(15,"直播取流",LIVE_PLAY),
     CHAT(16,"弹幕凭据",LIVE_CHAT_INFO),
     SEND(17,"发送直播弹幕","/msg/send"),

@@ -141,7 +141,7 @@ internal class BulletArchive(private val catalog: Map<String,String> = emptyMap(
                 consecutiveFailures = 0
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (e is ServiceError || e is SignedOut) stopped = (e as? ServiceError)?.message ?: "登录已失效"
+                if (e is SignedOut || e is ServiceError && e.status !in 500..599) stopped = (e as? ServiceError)?.message ?: "登录已失效"
                 else {
                     consecutiveFailures++
                     failures[part] = if (part in segments) "网页核对失败" else "第 ${part} 段加载失败"

@@ -70,14 +70,8 @@ object Bili {
     internal suspend fun details(source: Clip, account: Account): Detail = withContext(Dispatchers.IO) {
         when {
             source.live -> {
-                val j = account.web.read(RequestStage.ROOM,mapOf("room_id" to source.room.toString()))
-                checkRoom(j)
-                Detail(source.copy(room = j.optLong("room_id",source.room),mid = j.optLong("uid",source.mid),
-                    title = j.str("title").ifBlank { source.title },views = j.optLong("online",source.views),
-                    cover = j.str("user_cover").secureUrl().ifBlank { j.str("keyframe").secureUrl() }.ifBlank { source.cover },
-                    info = Html.fromHtml(j.str("description"), Html.FROM_HTML_MODE_COMPACT)
-                    .toString().trim(), tag = j.str("area_name")),
-                    info = VideoInfo(avatar = source.face,tags = j.str("tags").split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()))
+                val data = account.web.read(RequestStage.ROOM,mapOf("room_id" to source.room.toString()))
+                liveDetail(source,data) { Html.fromHtml(it,Html.FROM_HTML_MODE_COMPACT).toString().trim() }
             }
             source.episode > 0 || source.season > 0 -> {
                 val selector = if (source.episode > 0) "ep_id=${source.episode}" else "season_id=${source.season}"

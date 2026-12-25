@@ -10,10 +10,14 @@ import okio.buffer
 import java.io.IOException
 
 private const val DM_URL = "https://app.bilibili.com/bilibili.community.service.dm.v1.DM/DmSegMobile"
-private const val MAX_DM_BYTES = 16L * 1024 * 1024
+internal const val MAX_GRPC_BYTES = 16L * 1024 * 1024
 
 // Unary DmSegMobileReq: oid (2), type (3), segment_index (4).
-internal fun mobileSegmentRequest(cid: Long, segment: Long): ByteArray {
+internal fun mobileSegmentRequest(cid: Long, segment: Long): ByteArray = grpcFrame(segmentPayload(cid,segment))
+
+private fun grpcFrame(payload: ByteArray) = Buffer().writeByte(0).writeInt(payload.size).write(payload).readByteArray()
+
+private fun segmentPayload(cid: Long, segment: Long): ByteArray {
     require(cid > 0 && segment > 0)
     fun Buffer.varint(value: Long) {
         var n = value
@@ -28,30 +32,30 @@ internal fun mobileSegmentRequest(cid: Long, segment: Long): ByteArray {
         writeByte(24).writeByte(1)
         writeByte(32).varint(segment)
     }
-    return Buffer().apply {
-        writeByte(0).writeInt(message.size.toInt())
-        writeAll(message)
-    }.readByteArray()
+    return message.readByteArray()
 }
 
 internal fun decodeMobileSegment(frame: Buffer, encoding: String?) = mobileReply(frame,encoding).rows
 
-internal fun mobileReply(frame: Buffer, encoding: String?): Segment {
+internal fun mobileReply(frame: Buffer, encoding: String?): Segment =
+    segmentReply(grpcPayload(frame,encoding))
+
+internal fun grpcPayload(frame: Buffer, encoding: String?): ByteArray {
     require(frame.size >= 5)
     val compressed = frame.readByte().toInt()
-    require(frame.readInt().toLong() == frame.size && frame.size <= MAX_DM_BYTES)
+    require(frame.readInt().toLong() == frame.size && frame.size <= MAX_GRPC_BYTES)
     val bytes = when (compressed) {
         0 -> frame.readByteArray()
         1 -> {
             require(encoding.equals("gzip",ignoreCase = true))
             GzipSource(frame).buffer().use {
-                require(!it.request(MAX_DM_BYTES + 1))
+                require(!it.request(MAX_GRPC_BYTES + 1))
                 it.readByteArray()
             }
         }
         else -> error("Invalid gRPC compression flag")
     }
-    return segmentReply(bytes)
+    return bytes
 }
 
 private val dmClient = Bili.client.newBuilder().followRedirects(false).followSslRedirects(false)
@@ -90,10 +94,16 @@ internal fun grpcBody(plain: ByteArray): ByteArray {
 internal fun mobileRequest(cid: Long, part: Long, info: DeviceInfo? = null, app: String? = null,
                            token: MobileToken? = null, buvid: String? = null, channel: String? = null,
                            appId: Int? = null): Request {
-    val body = grpcBody(mobileSegmentRequest(cid,part))
+    return grpcRequest(DM_URL,segmentPayload(cid,part),
+        info,app,token,buvid,channel,appId)
+}
+
+internal fun grpcRequest(url: String, payload: ByteArray, info: DeviceInfo?, app: String?,
+                         token: MobileToken?, buvid: String?, channel: String?, appId: Int?): Request {
+    val body = grpcBody(grpcFrame(payload))
     val userAgent = info?.let { "BiCoBiCo/${it.version} (Android ${it.os}) grpc-okhttp" }
         ?: "BiCoBiCo/Android grpc-okhttp"
-    return Request.Builder().url(DM_URL)
+    return Request.Builder().url(url)
         .apply {
             require(info != null || token == null)
             if (info != null) deviceHeaders(info,app,token,buvid,channel,appId)
@@ -131,7 +141,7 @@ private fun statusCode(data: Wire, nested: Boolean): Int {
     return code
 }
 
-internal fun checkGrpc(headers: Headers, trailers: Headers) {
+internal fun checkGrpc(headers: Headers, trailers: Headers, service: String = "弹幕") {
     val details = trailers["grpc-status-details-bin"] ?: headers["grpc-status-details-bin"]
     val codes = headers.values("grpc-status") + trailers.values("grpc-status")
     if (details != null) {
@@ -139,12 +149,12 @@ internal fun checkGrpc(headers: Headers, trailers: Headers) {
             statusCode(Wire(requireNotNull(details.decodeBase64()).toByteArray()),true)
         }.getOrNull()
         if (code != 0 || codes.any { it != "0" })
-            throw ServiceError("弹幕请求被拒绝（${code ?: -1}）",code ?: -1)
+            throw ServiceError("${service}请求被拒绝（${code ?: -1}）",code ?: -1)
     }
     val status = codes.firstOrNull { it != "0" }
     if (status != null) {
         if (status in setOf("4","14") && codes.all { it == status }) throw IOException()
-        throw ServiceError("弹幕服务拒绝请求（gRPC ${status.toIntOrNull() ?: -1}）",status.toIntOrNull() ?: -1)
+        throw ServiceError("${service}服务拒绝请求（gRPC ${status.toIntOrNull() ?: -1}）",status.toIntOrNull() ?: -1)
     }
     if (codes.isEmpty()) throw IOException("Missing gRPC status")
 }
@@ -172,7 +182,6 @@ internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolea
             val after = response.header("Retry-After")
             if (!response.isSuccessful || after != null) {
                 dmLimits.record(request.url,response.code,after)
-                if (after == null && response.code in setOf(502,503,504)) throw IOException()
                 throw ServiceError("弹幕请求失败（HTTP ${response.code}）",response.code)
             }
             fun status(trailers: Headers) {
@@ -187,7 +196,7 @@ internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolea
                     response.headers.values("grpc-status").any { it !in setOf("0","4","14") }))
                 status(Headers.Builder().build())
             val source = requireNotNull(response.body).source()
-            require(!source.request(MAX_DM_BYTES + 6))
+            require(!source.request(MAX_GRPC_BYTES + 6))
             val frame = Buffer().apply { writeAll(source) }
             if (!web) {
                 val trailers = readTrailers(response)
@@ -204,7 +213,7 @@ internal suspend fun WebRequests.loadSegment(clip: Clip, part: Long, web: Boolea
                     throw ServiceError("网页弹幕请求失败（$code）",code)
                 }
                 received = response
-                require(frame.size <= MAX_DM_BYTES)
+                require(frame.size <= MAX_GRPC_BYTES)
                 segmentReply(frame.readByteArray()).copy(web = true)
             }
         }

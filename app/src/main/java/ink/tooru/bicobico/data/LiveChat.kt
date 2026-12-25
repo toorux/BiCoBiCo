@@ -4,6 +4,11 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.zip.InflaterInputStream
+import org.brotli.dec.BrotliInputStream
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
@@ -73,12 +78,16 @@ internal fun mergeChat(old: List<Comment>, incoming: List<Comment>, now: Long): 
     return (old + added.mapIndexed { index, c -> c.copy(arrival = start + index * spacing,chatSequence = sequence + index + 1) }).takeLast(200)
 }
 
-internal fun chatPacket(op: Int, body: ByteArray, version: Int = 1): ByteArray =
+internal fun chatPacket(op: Int, body: ByteArray, version: Int = 1, sequence: Int = 1): ByteArray =
     ByteBuffer.allocate(16 + body.size).apply {
-        putInt(capacity()); putShort(16); putShort(version.toShort()); putInt(op); putInt(1); put(body)
+        putInt(capacity()); putShort(16); putShort(version.toShort()); putInt(op); putInt(sequence); put(body)
     }.array()
 
-// v2 requests zlib-compressed batches. The inner messages are independently framed.
+internal fun chatJoin(uid: Long, room: Long, token: String) =
+    JSONObject().put("roomid",room).put("uid",uid).put("protover",3)
+        .put("platform","web").put("type",2).put("key",token)
+
+// Both zlib and Brotli batches contain independently framed inner messages.
 internal fun readChatPackets(bytes: ByteArray, nested: Boolean = false, emit: (Int,JSONObject) -> Unit) {
     val buffer = ByteBuffer.wrap(bytes)
     while (buffer.remaining() >= 16) {
@@ -95,9 +104,10 @@ internal fun readChatPackets(bytes: ByteArray, nested: Boolean = false, emit: (I
         }
         if (op != 5 && op != 8) continue
         val data = bytes.copyOfRange(start + header,start + length)
-        if (version == 2 && !nested) {
+        if ((version == 2 || version == 3) && !nested) {
             val output = ByteArrayOutputStream()
-            InflaterInputStream(data.inputStream()).use { zip ->
+            val input = if (version == 3) BrotliInputStream(data.inputStream()) else InflaterInputStream(data.inputStream())
+            input.use { zip ->
                 val block = ByteArray(8192)
                 while (true) {
                     val n = zip.read(block)
@@ -114,12 +124,22 @@ internal fun readChatPackets(bytes: ByteArray, nested: Boolean = false, emit: (I
     }
 }
 
-internal fun chatRetry(attempt: Int, failure: Throwable): Long? =
-    if (failure is IOException && failure.transient() && attempt in 0..2) 3000L shl attempt else null
-
 internal data class ChatEvent(val messages: List<Comment> = emptyList())
 
-internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
+// Advance only when opening a socket fails. Once open, the stream owns its terminal state.
+internal fun chatServers(hosts: List<String>, connect: (String, () -> Unit) -> Flow<ChatEvent>) = flow {
+    for ((index,host) in hosts.withIndex()) {
+        val opened = java.util.concurrent.atomic.AtomicBoolean()
+        var advance = false
+        emitAll(connect(host) { opened.set(true) }.catch { failure ->
+            if (opened.get() || index == hosts.lastIndex || failure !is IOException || !failure.transient()) throw failure
+            advance = true
+        })
+        if (!advance) break
+    }
+}
+
+internal fun Account.liveMessages(room: Long) = flow {
     val owner = web
     val uid = user?.id ?: 0L
     val info = owner.read(RequestStage.CHAT,mapOf("id" to room.toString(),"web_location" to "444.8"))
@@ -129,17 +149,22 @@ internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
         it.str("host").matches(Regex("[A-Za-z0-9.-]+[.]chat[.]bilibili[.]com")) && it.optInt("wss_port") in 1..65535
     }
     if (hosts.isEmpty() || info.str("token").isBlank()) throw ServiceError("直播弹幕凭据或地址缺失")
-    val endpoint = hosts[attempt % hosts.size]
-    val host = endpoint.str("host") + ":" + endpoint.optInt("wss_port")
+    val join = chatJoin(uid,room,info.str("token"))
+    val servers = hosts.map { it.str("host") + ":" + it.optInt("wss_port") }.distinct()
+    emitAll(chatServers(servers) { host, opened -> chatSocket(owner,host,join,opened) })
+}
+
+private fun Account.chatSocket(owner: WebRequests, host: String, join: JSONObject, opened: () -> Unit) = callbackFlow {
+    owner.checkSession()
     val request = Request.Builder().url("wss://$host/sub").header("User-Agent",Bili.WEB_UA)
         .header("Origin","https://live.bilibili.com").build()
-    val join = JSONObject().put("uid",uid).put("roomid",room).put("protover",2)
-        .put("platform","web").put("type",2).put("key",info.str("token"))
     val connected = kotlinx.coroutines.CompletableDeferred<Unit>()
     val lastResponse = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+    var received = false
     val socket = socketClient.newWebSocket(request,object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (web !== owner) { close(kotlinx.coroutines.CancellationException()); return }
+            opened()
             webSocket.send(chatPacket(7,join.toString().encodeToByteArray()).toByteString())
         }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -153,11 +178,15 @@ internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
                             RequestStage.SOCKET.record(200)
                             connected.complete(Unit)
                             trySend(ChatEvent())
-                            webSocket.send(chatPacket(2,byteArrayOf()).toByteString())
+                            android.util.Log.i("LiveChat","Authenticated protover=3")
                         } else close(ServiceError("直播弹幕连接未获授权"))
                     } else if (op == 5) liveMessage(json)?.let(messages::add)
                 }
-                if (messages.isNotEmpty()) trySend(ChatEvent(messages))
+                if (messages.isNotEmpty()) {
+                    if (!received) android.util.Log.i("LiveChat","First live message batch count="+messages.size)
+                    received = true
+                    trySend(ChatEvent(messages))
+                }
             } catch (_: IOException) { close(IOException()) }
         }
         override fun onFailure(webSocket: WebSocket,t: Throwable,response: Response?) {
@@ -176,10 +205,11 @@ internal fun Account.liveMessages(room: Long, attempt: Int) = callbackFlow {
             close(IOException())
             return@launch
         }
+        var sequence = 1
         while (true) {
             delay(30000)
             if (System.nanoTime() - lastResponse.get() > 75000000000L ||
-                !socket.send(chatPacket(2,byteArrayOf()).toByteString())) {
+                !socket.send(chatPacket(2,byteArrayOf(),sequence = sequence++).toByteString())) {
                 close(IOException())
                 break
             }

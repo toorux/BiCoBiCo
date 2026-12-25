@@ -172,20 +172,27 @@ internal fun chatPage(data: JSONObject, peer: Message, me: Profile, before: Long
 
 private suspend fun Account.chatData(path: String,fields: Map<String,String>): JSONObject {
     val params = fields + mapOf("build" to "0","mobi_app" to "web")
-    val query = web.signedQuery(params)
-    return messageData("$CHAT/$path?$query")
+    val owner = web
+    val query = owner.signedQuery(params)
+    if (web !== owner) throw CancellationException()
+    return messageData("$CHAT/$path?$query",owner)
 }
 
 internal suspend fun Account.conversation(peer: Message, before: Long?): MessagePage {
     val me = user ?: throw SignedOut()
     require(peer.conversation > 0)
+    val owner = web
+    if (owner.identity?.id != me.id) throw CancellationException()
+    if (owner.lease != null) return historyReply(
+        imCall(owner,ImMethod.HISTORY,historyRequest(peer.conversation,before)),peer,me,before)
     val fields = mutableMapOf("talker_id" to peer.conversation.toString(),"session_type" to "1",
         "size" to "30","sender_device_id" to "1","web_location" to "333.1296")
     if (before != null) fields["end_seqno"] = before.toString()
     return chatPage(chatData("svr_sync/v1/svr_sync/fetch_session_msgs",fields),peer,me,before)
 }
 
-internal data class InboxCursor(val id: Long?, val time: Long? = null)
+internal data class InboxCursor(val id: Long?, val time: Long? = null,
+                               val offsets: Map<Int,ImOffset> = emptyMap())
 internal data class InboxPage(val items: List<Message>, val next: InboxCursor? = null)
 
 internal fun notificationPath(kind: Inbox, cursor: InboxCursor?) = buildString {
@@ -229,6 +236,10 @@ internal suspend fun Account.inbox(kind: Inbox, cursor: InboxCursor? = null): In
     }
     if (kind != Inbox.PRIVATE) return notificationPage(get(notificationPath(kind,cursor)),kind,cursor)
     val me = user ?: throw SignedOut()
+    val owner = web
+    if (owner.identity?.id != me.id) throw CancellationException()
+    if (owner.lease != null) return sessionReply(
+        imCall(owner,ImMethod.SESSIONS,sessionRequest(cursor?.offsets.orEmpty())),cursor)
     val fields = mutableMapOf("session_type" to "1","group_fold" to "1","unfollow_fold" to "0",
         "sort_rule" to "2","size" to "20")
     if (before != null) fields["end_ts"] = before.toString()

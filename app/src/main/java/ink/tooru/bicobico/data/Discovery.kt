@@ -61,6 +61,27 @@ internal fun liveQualityLabel(q: Int) = when(q) {
     else -> "自动"
 }
 
+// H5 metadata is optional. The playback response separately decides live status and access.
+internal fun liveDetail(source: Clip, data: JSONObject, plainText: (String) -> String): Detail {
+    val room = data.optJSONObject("room_info") ?: JSONObject()
+    val anchor = data.optJSONObject("anchor_info")?.optJSONObject("base_info")
+    val tags = room.str("tags").split(',', '，').map { it.trim() }.filter(String::isNotEmpty).distinct()
+        .ifEmpty { listOf(room.str("parent_area_name"),room.str("area_name")).filter(String::isNotBlank).distinct() }
+    val clip = source.copy(
+        room = room.optLong("room_id").takeIf { it > 0 } ?: source.room,
+        mid = room.optLong("uid").takeIf { it > 0 } ?: source.mid,
+        title = room.str("title").ifBlank { source.title },
+        author = anchor?.str("uname").orEmpty().ifBlank { source.author },
+        face = anchor?.str("face").orEmpty().secureUrl().ifBlank { source.face },
+        cover = room.str("cover").secureUrl().ifBlank { room.str("keyframe").secureUrl() }.ifBlank { source.cover },
+        info = room.str("description").takeIf(String::isNotBlank)?.let(plainText) ?: source.info,
+        views = room.optLong("online",source.views),
+        audience = data.optJSONObject("watched_show")?.str("text_large").orEmpty().ifBlank { source.audience },
+        tag = room.str("area_name").ifBlank { source.tag }
+    )
+    return Detail(clip,info = VideoInfo(avatar = clip.face,tags = tags))
+}
+
 internal fun checkRoom(data: JSONObject) {
     fun flag(key: String) = data.optBoolean(key) || data.optInt(key) == 1
     if (flag("is_drm") || flag("area_limit") || flag("need_login") || flag("need_pay"))

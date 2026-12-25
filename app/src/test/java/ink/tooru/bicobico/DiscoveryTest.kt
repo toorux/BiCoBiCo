@@ -1,6 +1,9 @@
 package ink.tooru.bicobico.data
 
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import java.util.zip.DeflaterOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
@@ -125,9 +128,50 @@ class DiscoveryTest {
     @Test fun closedRoomsAndChatRefusalStopRetries() {
         for (state in listOf(0,2,-1)) assertTrue(runCatching { checkRoom(JSONObject().put("live_status",state)) }.isFailure)
         checkRoom(JSONObject().put("live_status",1))
-        assertEquals(3000L,chatRetry(0,java.io.IOException()))
-        assertNull(chatRetry(3,java.io.IOException()))
-        assertNull(chatRetry(0,ServiceError("拒绝",412)))
-        assertNull(chatRetry(0,SignedOut()))
+        runBlocking {
+            for (failure in listOf(ServiceError("拒绝",412),SignedOut(),java.util.concurrent.CancellationException())) {
+                val attempts = mutableListOf<String>()
+                val result = runCatching {
+                    chatServers(listOf("a","b")) { host,_ -> flow { attempts += host; throw failure } }.toList()
+                }
+                assertSame(failure,result.exceptionOrNull())
+                assertEquals(listOf("a"),attempts)
+            }
+        }
+    }
+
+    @Test fun chatUsesEachServerOnceUntilOpen() = runBlocking {
+        val attempts = mutableListOf<String>()
+        val result = runCatching {
+            chatServers(listOf("a","b","c")) { host,opened -> flow {
+                attempts += host
+                if (host == "b") opened()
+                throw java.io.IOException(host)
+            } }.toList()
+        }
+        assertEquals("b",result.exceptionOrNull()?.message)
+        assertEquals(listOf("a","b"),attempts)
+        attempts.clear()
+        val exhausted = runCatching {
+            chatServers(listOf("a","b","c")) { host,_ -> flow {
+                attempts += host
+                throw java.io.IOException(host)
+            } }.toList()
+        }
+        assertEquals("c",exhausted.exceptionOrNull()?.message)
+        assertEquals(listOf("a","b","c"),attempts)
+    }
+
+    @Test fun chatNegotiatesBrotliAndReadsBatchedMessages() {
+        val join = chatJoin(11,22,"test")
+        assertEquals(3,join.getInt("protover"))
+        assertEquals(11L,join.getLong("uid"))
+        assertEquals(22L,join.getLong("roomid"))
+        assertEquals(2,java.nio.ByteBuffer.wrap(chatPacket(2,byteArrayOf(),sequence = 2)).getInt(12))
+        // Node zlib.brotliCompressSync on two v0 DANMU_MSG frames, first then second.
+        val batch = java.util.Base64.getDecoder().decode("G34AYESROTvyE7p6aIkVoIIjxj9vQoAZySmpKXhqACFUAIACQPjx+D7RYRbX1bSthpIa75/Ll848rxrBFbXZ1rjnuv4BRJ5rBw==")
+        val messages = mutableListOf<String>()
+        readChatPackets(chatPacket(5,batch,3)) { _, json -> messages += requireNotNull(liveMessage(json)).message }
+        assertEquals(listOf("first","second"),messages)
     }
 }

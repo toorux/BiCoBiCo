@@ -4,39 +4,41 @@
 
 方法 | 主机 | 路径 | 本项目 | http/api.dart | 参考调用或同功能候选 | 页面候选 | 审查状态
 ---|---|---|---|---|---|---|---
-GET | api.vc.bilibili.com | /account/v1/user/cards | data/Messages.kt:242 | sessionAccountList:502 | http/msg.dart:508 | — | 私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话
+GET | api.vc.bilibili.com | /account/v1/user/cards | data/Messages.kt:253 | sessionAccountList:502 | http/msg.dart:508 | — | 私信补全仍按 uids 请求 cards，参考 imUserInfos，取人失败保留会话
+gRPC | app.bilibili.com | /bilibili.app.im.v1.im/SessionMain | data/MobileIm.kt:11 | — | grpc/im.dart:64, grpc/url.dart:36, pages/whisper/controller.dart:86-106 | — | 主账号移动授权，offsets 按类型保留 normal 与 top，仅展示私信。模拟测试
 gRPC | app.bilibili.com | /bilibili.community.service.dm.v1.DM/DmSegMobile | data/MobileDanmaku.kt:12 | — | grpc/dm.dart:9, grpc/url.dart:18 | — | oid、type、segmentIndex 同源，身份开关归视频用途，解析与分段见 MobileDanmakuTest
+gRPC | app.bilibili.com | /bilibili.im.interface.v1.ImInterface/SendMsg | data/MobileIm.kt:13 | — | grpc/im.dart:12, grpc/url.dart:34, pages/whisper_detail/controller.dart:116 | — | 主账号，文字、图片及撤回，新 UUID、单次写入。模拟测试，未实发
+gRPC | app.bilibili.com | /bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs | data/MobileIm.kt:12 | — | grpc/im.dart:45, grpc/url.dart:48, pages/whisper_detail/controller.dart:46-58,161 | — | 主账号，20 条，endSeqno 与 beginSeqno，保留末条游标后过滤撤回控制消息。模拟测试
 POST | api.vc.bilibili.com | /link_setting/v1/link_setting/set_msg_dnd | data/PrivateChat.kt:10 | setMsgDnd:820 | http/msg.dart:460 | pages/common/common_whisper_controller.dart:51 | 局部修复 · 免打扰表单
-POST | passport.bilibili.com | /login/exit/v2 | data/Session.kt:1011 | logout:630 | http/login.dart:515 | pages/setting/view.dart:216 | biliCSRF 表单绑定指定账号，区别于仅移除本地授权
+POST | passport.bilibili.com | /login/exit/v2 | data/Session.kt:1016 | logout:630 | http/login.dart:515 | pages/setting/view.dart:216 | biliCSRF 表单绑定指定账号，区别于仅移除本地授权
 POST | api.live.bilibili.com | /msg/send | data/Session.kt:27, data/WebRequests.kt:33 | sendLiveMsg:319 | http/live.dart:50 | pages/live_room/send_danmaku/view.dart:184 | 局部修复 · 直播弹幕表单
 GET | api.bilibili.com | /ogv/player/playview | data/WebRequests.kt:35 | ogvUrl:28 | models/common/video/video_type.dart:11, models/common/video/video_type.dart:18, utils/accounts/api_type.dart:107 | — | 局部修复 · 取流上下文
 GET | api.bilibili.com | /pgc/player/web/playurl/html5 | data/WebRequests.kt:40 | — | http/api.dart:24 | — | 兼容媒体路径，参考为 PGC 播放接口，未证明等价
 GET | api.bilibili.com | /pgc/player/web/v2/playurl | data/WebRequests.kt:39 | pgcUrl:24 | models/common/video/video_type.dart:12, utils/accounts/api_type.dart:105 | — | 局部修复 · 旧接口签名
 GET | api.bilibili.com | /pgc/season/index/condition | content/DiscoveryUi.kt:73 | pgcIndexCondition:721 | http/pgc.dart:46 | pages/pgc_index/controller.dart:28 | 影视 index_type 与 type 传入筛选项解析，模拟器返回筛选菜单
-GET | api.bilibili.com | /pgc/season/index/result | data/Bili.kt:62, data/Discovery.kt:249 | pgcIndexResult:723 | http/pgc.dart:23, http/pgc.dart:65, utils/accounts/api_type.dart:79 | pages/pgc_index/controller.dart:49 | 局部修复 · 推荐用途
-GET | api.bilibili.com | /pgc/season/web/related/recommend | data/Bili.kt:109 | — | — | — | 暂未定位活动实现
-GET | api.bilibili.com | /pgc/view/web/season | content/VideoCover.kt:60, data/Bili.kt:84 | pgcInfo:288 | http/search.dart:158, utils/accounts/api_type.dart:31 | pages/video/introduction/pgc/controller.dart:534 | 按 season_id 或 ep_id 读取 result 及剧集，授权归属有差异
-GET | api.bilibili.com | /pgc/view/web/season/user/status | content/WatchPage.kt:1031, data/Session.kt:112, data/ViewingProgress.kt:147 | seasonStatus:980 | http/pgc.dart:248 | pages/video/introduction/pgc/controller.dart:482 | season_id 读取 result.progress，使用历史账号，区别于取流账号
-POST | api.bilibili.com | /pgc/web/follow/add | content/WatchPage.kt:1041 | pgcAdd:400 | http/video.dart:816 | pages/video/introduction/pgc/controller.dart:337 | 主账号 season_id、csrf 表单，成功更新本地追番状态，未实发
-POST | api.bilibili.com | /pgc/web/follow/del | content/WatchPage.kt:1041 | pgcDel:403 | http/video.dart:830 | pages/fav/pgc/controller.dart:55 | 主账号 season_id、csrf 表单，成功取消本地追番状态，未实发
+GET | api.bilibili.com | /pgc/season/index/result | data/Bili.kt:62, data/Discovery.kt:270 | pgcIndexResult:723 | http/pgc.dart:23, http/pgc.dart:65, utils/accounts/api_type.dart:79 | pages/pgc_index/controller.dart:49 | 局部修复 · 推荐用途
+GET | api.bilibili.com | /pgc/season/web/related/recommend | data/Bili.kt:103 | — | — | — | 暂未定位活动实现
+GET | api.bilibili.com | /pgc/view/web/season | content/VideoCover.kt:60, data/Bili.kt:78 | pgcInfo:288 | http/search.dart:158, utils/accounts/api_type.dart:31 | pages/video/introduction/pgc/controller.dart:534 | 按 season_id 或 ep_id 读取 result 及剧集，授权归属有差异
+GET | api.bilibili.com | /pgc/view/web/season/user/status | content/WatchPage.kt:1029, data/Session.kt:112, data/ViewingProgress.kt:147 | seasonStatus:980 | http/pgc.dart:248 | pages/video/introduction/pgc/controller.dart:482 | season_id 读取 result.progress，使用历史账号，区别于取流账号
+POST | api.bilibili.com | /pgc/web/follow/add | content/WatchPage.kt:1039 | pgcAdd:400 | http/video.dart:816 | pages/video/introduction/pgc/controller.dart:337 | 主账号 season_id、csrf 表单，成功更新本地追番状态，未实发
+POST | api.bilibili.com | /pgc/web/follow/del | content/WatchPage.kt:1039 | pgcDel:403 | http/video.dart:830 | pages/fav/pgc/controller.dart:55 | 主账号 season_id、csrf 表单，成功取消本地追番状态，未实发
 GET | api.bilibili.com | /pgc/web/timeline | data/Bili.kt:51 | pgcTimeline:755 | http/pgc.dart:99 | pages/pgc/controller.dart:75 | 本项目组合番剧及国创七天，参考 types 可选，模拟器有七日栏
-GET | api.live.bilibili.com | /room/v1/Room/get_info | data/WebRequests.kt:30 | — | http/live.dart:120 | — | 使用 Room.get_info，参考 H5Info，游客直播详情已显示
-GET | api.vc.bilibili.com | /session_svr/v1/session_svr/get_sessions | data/Messages.kt:235 | sessionList:496 | grpc/im.dart:64 | — | 本项目 Web end_ts 分页，参考 grpc/im.dart sessionMain，未等价
+GET | api.vc.bilibili.com | /session_svr/v1/session_svr/get_sessions | data/Messages.kt:246 | sessionList:496 | grpc/im.dart:64 | — | 无移动租约的兼容分支，Web end_ts 分页
 POST | api.vc.bilibili.com | /session_svr/v1/session_svr/remove_session | data/PrivateChat.kt:11 | removeMsg:691 | http/msg.dart:259 | pages/common/common_whisper_controller.dart:16 | talker_id、session_type 和双 CSRF 签名表单，未实发
 POST | api.vc.bilibili.com | /session_svr/v1/session_svr/set_top | data/PrivateChat.kt:9 | setTop:697 | http/msg.dart:334 | — | op_type 区分置顶与取消，签名表单，未实发
 GET | api.vc.bilibili.com | /session_svr/v1/session_svr/single_unread | data/Community.kt:106 | msgUnread:465 | http/msg.dart:577 | pages/main/controller.dart:124 | 局部修复 · 授权与计数
 GET | api.vc.bilibili.com | /session_svr/v1/session_svr/update_ack | data/PrivateChat.kt:8 | ackSessionMsg:527 | http/msg.dart:360 | pages/whisper/widgets/item.dart:44 | 局部修复 · 已读签名 GET
-GET | api.vc.bilibili.com | /svr_sync/v1/svr_sync/fetch_session_msgs | data/Messages.kt:185 | sessionMsg:516 | grpc/im.dart:45 | — | Web 会话历史与参考 gRPC 同步协议不同，保留序号翻页
-POST | api.vc.bilibili.com | /web_im/v1/web_im/send_msg | data/PrivateChat.kt:12 | sendMsg:673 | grpc/im.dart:12 | — | 文字、图片及撤回走签名 Web 表单，参考 grpc/im.dart，未实发
+GET | api.vc.bilibili.com | /svr_sync/v1/svr_sync/fetch_session_msgs | data/Messages.kt:191 | sessionMsg:516 | grpc/im.dart:45 | — | 无移动租约的兼容分支，Web 序号翻页
+POST | api.vc.bilibili.com | /web_im/v1/web_im/send_msg | data/PrivateChat.kt:12 | sendMsg:673 | grpc/im.dart:12 | — | 无移动租约的兼容分支，签名 Web 表单，未实发
 POST | api.vc.bilibili.com | /x/bplus/im/report/add | data/PrivateChat.kt:13 | imMsgReport:991 | http/msg.dart:616 | pages/whisper_detail/controller.dart:168 | 局部修复 · 举报表单
 POST | api.bilibili.com | /x/click-interface/web/heartbeat | data/Session.kt:111, data/ViewingProgress.kt:92, data/ViewingProgress.kt:117 | heartBeat:275 | http/video.dart:781, utils/accounts/account_manager/account_mgr.dart:48, utils/accounts/api_type.dart:13 | — | 历史用途，按 cid、played_time 及影视字段写入，合并进度，未实发
-POST | api.bilibili.com | /x/dynamic/feed/draw/upload_bfs | data/Session.kt:806 | uploadBfs:707 | http/msg.dart:182 | pages/common/publish/common_rich_text_pub_page.dart:515 | multipart 的 file_up、biz、csrf，上传回包先核对账号版本
+POST | api.bilibili.com | /x/dynamic/feed/draw/upload_bfs | data/Session.kt:807 | uploadBfs:707 | http/msg.dart:182 | pages/common/publish/common_rich_text_pub_page.dart:515 | multipart 的 file_up、biz、csrf，上传回包先核对账号版本
 GET | api.bilibili.com | /x/emote/user/panel/web | content/Messages.kt:86 | myEmote:198 | http/reply.dart:144 | pages/emote/controller.dart:32 | 局部修复 · 表情上下文
 GET | app.bilibili.com | /x/feed/dislike | data/MobileAuth.kt:477 | feedDislike:11 | http/video.dart:572, utils/accounts/api_type.dart:69 | — | 局部修复 · 移动推荐反馈
 GET | api.bilibili.com | /x/frontend/finger/spi | data/LoginGuest.kt:21, data/WebRequests.kt:18 | — | utils/accounts/account.dart:205 | — | 无登录凭据取 b_3、b_4，本地补 b_nut。登录游客独立轮换
-GET | api.bilibili.com | /x/msgfeed/at | data/Messages.kt:192 | msgFeedAt:473 | http/msg.dart:50 | pages/msg_feed_top/at_me/controller.dart:37 | 局部修复 · 未读或分页
-GET | api.bilibili.com | /x/msgfeed/like | data/Messages.kt:192 | msgFeedLike:475 | http/msg.dart:72 | pages/msg_feed_top/like_me/controller.dart:65 | 局部修复 · 未读或分页
-GET | api.bilibili.com | /x/msgfeed/reply | data/Messages.kt:192 | msgFeedReply:471 | http/msg.dart:28 | pages/msg_feed_top/reply_me/controller.dart:38 | 局部修复 · 未读或分页
+GET | api.bilibili.com | /x/msgfeed/at | data/Messages.kt:199 | msgFeedAt:473 | http/msg.dart:50 | pages/msg_feed_top/at_me/controller.dart:37 | 局部修复 · 未读或分页
+GET | api.bilibili.com | /x/msgfeed/like | data/Messages.kt:199 | msgFeedLike:475 | http/msg.dart:72 | pages/msg_feed_top/like_me/controller.dart:65 | 局部修复 · 未读或分页
+GET | api.bilibili.com | /x/msgfeed/reply | data/Messages.kt:199 | msgFeedReply:471 | http/msg.dart:28 | pages/msg_feed_top/reply_me/controller.dart:38 | 局部修复 · 未读或分页
 GET | api.bilibili.com | /x/msgfeed/unread | data/Community.kt:103 | msgFeedUnread:469 | http/msg.dart:594 | pages/main/controller.dart:142 | 局部修复 · 未读或分页
 POST | passport.bilibili.com | /x/passport-login/login/sms | data/MobileAuth.kt:195, data/MobileAuth.kt:234, data/MobileAuth.kt:376, data/MobileAuth.kt:399 | logInByAppSms:567 | http/login.dart:307, utils/accounts/api_type.dart:120 | pages/login/controller.dart:528 | 签名表单，登录后验证同 UID 双授权，禁止仅 Web，待真人
 POST | passport.bilibili.com | /x/passport-login/oauth2/refresh_token | data/MobileAuth.kt:444 | — | — | — | 暂未定位活动实现
@@ -54,15 +56,15 @@ GET | api.bilibili.com | /x/polymer/web-dynamic/v1/feed/space | data/ProfileFeed
 GET | api.bilibili.com | /x/relation/blacks | data/Library.kt:216 | blackList:411 | http/black.dart:13 | pages/blacklist/controller.dart:64 | 局部修复 · 黑名单参数
 GET | api.bilibili.com | /x/relation/fans | data/Library.kt:214 | fans:306 | http/fan.dart:15 | pages/fan/controller.dart:33 | 局部修复 · 粉丝路径与排序
 GET | api.bilibili.com | /x/relation/followings | data/Library.kt:215 | followings:298 | http/dynamics.dart:111, http/follow.dart:17 | pages/dynamics/controller.dart:159 | 局部修复 · 关注排序
-POST | api.bilibili.com | /x/relation/modify | data/Community.kt:83, data/Session.kt:284 | relationMod:166 | http/video.dart:707 | pages/blacklist/controller.dart:49 | 局部修复 · 关注上下文
+POST | api.bilibili.com | /x/relation/modify | data/Community.kt:83, data/Session.kt:285 | relationMod:166 | http/video.dart:707 | pages/blacklist/controller.dart:49 | 局部修复 · 关注上下文
 POST | passport.bilibili.com | /x/safecenter/captcha/pre | data/MobileAuth.kt:194 | preCapture:589 | http/login.dart:370, utils/accounts/api_type.dart:122 | pages/login/controller.dart:149 | 空表单取挑战，WebView 由本人完成，未代验
-GET | api.bilibili.com | /x/space/bangumi/follow/list | data/Discovery.kt:244, data/Library.kt:200 | favPgc:408 | http/fav.dart:388 | pages/fav/pgc/controller.dart:40 | type 分番剧影视，参考按 pn，本地另带 ps=20 或 24，短页终止待实测
+GET | api.bilibili.com | /x/space/bangumi/follow/list | data/Discovery.kt:265, data/Library.kt:200 | favPgc:408 | http/fav.dart:388 | pages/fav/pgc/controller.dart:40 | type 分番剧影视，参考按 pn，本地另带 ps=20 或 24，短页终止待实测
 GET | api.bilibili.com | /x/space/masterpiece | content/CommunityUi.kt:241 | — | — | — | 暂未定位活动实现
 GET | api.bilibili.com | /x/space/top/arc | content/CommunityUi.kt:239 | getTopVideoApi:633 | http/member.dart:664 | — | 携带 vmid 展示指定用户置顶，参考调用未传 vmid，响应形态需核验
 GET | api.bilibili.com | /x/space/wbi/arc/search | data/Community.kt:156, data/ProfileFeed.kt:30 | searchArchive:381 | http/member.dart:377, utils/accounts/api_type.dart:99 | pages/member_video_web/archive/controller.dart:55 | 局部修复 · 推荐用途与签名
-GET | message.bilibili.com | /x/sys-msg/query_notify_list | data/Messages.kt:213 | msgSysNotify:477 | http/msg.dart:118 | pages/msg_feed_top/sys_msg/controller.dart:53 | 局部修复 · 系统通知分页
-GET | message.bilibili.com | /x/sys-msg/update_cursor | data/Messages.kt:222 | msgSysUpdateCursor:482 | http/msg.dart:141 | pages/msg_feed_top/sys_msg/controller.dart:27 | 局部修复 · 系统通知分页
-POST | api.bilibili.com | /x/v2/dm/post | data/Session.kt:888 | shootDanmaku:425 | http/danmaku.dart:51 | pages/video/send_danmaku/view.dart:435 | 普通弹幕表单按分 P 发送，微秒时间戳，未实发
+GET | message.bilibili.com | /x/sys-msg/query_notify_list | data/Messages.kt:220 | msgSysNotify:477 | http/msg.dart:118 | pages/msg_feed_top/sys_msg/controller.dart:53 | 局部修复 · 系统通知分页
+GET | message.bilibili.com | /x/sys-msg/update_cursor | data/Messages.kt:229 | msgSysUpdateCursor:482 | http/msg.dart:141 | pages/msg_feed_top/sys_msg/controller.dart:27 | 局部修复 · 系统通知分页
+POST | api.bilibili.com | /x/v2/dm/post | data/Session.kt:893 | shootDanmaku:425 | http/danmaku.dart:51 | pages/video/send_danmaku/view.dart:435 | 普通弹幕表单按分 P 发送，微秒时间戳，未实发
 GET | api.bilibili.com | /x/v2/dm/web/seg.so | data/WebRequests.kt:161 | — | grpc/dm.dart:9 | — | 本地 Web 分段备用，参考活动实现是 gRPC。模拟器弹幕列表可越过进度
 GET | app.bilibili.com | /x/v2/feed/index | data/MobileAuth.kt:529 | recommendListApp:5 | http/video.dart:170, utils/accounts/api_type.dart:68 | pages/rcmd/controller.dart:32 | 局部修复 · 传输重试
 POST | api.bilibili.com | /x/v2/history/toview/add | data/Community.kt:96 | toViewLater:391 | http/user.dart:177 | pages/common/common_intro_controller.dart:159 | aid 与 csrf 的表单，单次写入，未实发
@@ -79,31 +81,32 @@ GET | api.bilibili.com | /x/v3/fav/folder/created/list-all | data/Library.kt:188
 POST | api.bilibili.com | /x/v3/fav/resource/batch-deal | data/WebRequests.kt:43 | favVideo:112 | http/fav.dart:645 | pages/common/common_intro_controller.dart:239 | 局部修复 · 收藏表单
 GET | api.bilibili.com | /x/v3/fav/resource/list | data/Library.kt:195 | favResourceList:101 | http/fav.dart:63 | pages/fav_detail/controller.dart:150 | 局部修复 · 收藏排序
 POST | api.bilibili.com | /x/web-interface/archive/like | content/VideoActions.kt:70, data/WebRequests.kt:41 | — | http/video.dart:526 | — | 局部修复 · 旧会话 Web 点赞
-GET | api.bilibili.com | /x/web-interface/archive/related | data/Bili.kt:114 | relatedList:158 | http/video.dart:408, utils/accounts/api_type.dart:72 | pages/video/related/controller.dart:23 | 局部修复 · 推荐用途
+GET | api.bilibili.com | /x/web-interface/archive/related | data/Bili.kt:108 | relatedList:158 | http/video.dart:408, utils/accounts/api_type.dart:72 | pages/video/related/controller.dart:23 | 局部修复 · 推荐用途
 GET | api.bilibili.com | /x/web-interface/archive/relation | data/VideoActions.kt:17 | videoRelation:712 | http/video.dart:393 | pages/episode_panel/view.dart:241 | 局部修复 · 互动状态查询
-GET | api.bilibili.com | /x/web-interface/card | data/Community.kt:28, data/Session.kt:1065 | memberCardInfo:366 | http/member.dart:336 | pages/follow/controller.dart:59 | 局部修复 · 个人资料参数，空间保留横幅
+GET | api.bilibili.com | /x/web-interface/card | data/Community.kt:28, data/Session.kt:1070 | memberCardInfo:366 | http/member.dart:336 | pages/follow/controller.dart:59 | 局部修复 · 个人资料参数，空间保留横幅
 POST | api.bilibili.com | /x/web-interface/coin/add | content/VideoActions.kt:74, data/WebRequests.kt:42 | — | http/video.dart:446 | — | 局部修复 · 旧会话 Web 投币
-POST | api.bilibili.com | /x/web-interface/feedback/dislike | data/MobileAuth.kt:477, data/MobileAuth.kt:482, data/Session.kt:113, data/Session.kt:191, data/Session.kt:858 | — | http/video.dart:572 | — | 局部修复 · Web 推荐反馈
+POST | api.bilibili.com | /x/web-interface/feedback/dislike | data/MobileAuth.kt:477, data/MobileAuth.kt:482, data/Session.kt:113, data/Session.kt:191, data/Session.kt:863 | — | http/video.dart:572 | — | 局部修复 · Web 推荐反馈
 GET | api.bilibili.com | /x/web-interface/history/cursor | data/Library.kt:178, data/Session.kt:111 | historyList:241 | http/user.dart:94 | pages/history/controller.dart:139 | 局部修复 · 历史游标
 GET | api.bilibili.com | /x/web-interface/nav | data/WebRequests.kt:19 | userInfo:201 | http/user.dart:39, utils/wbi_sign.dart:78 | pages/mine/controller.dart:132 | 检查登录与 WBI 图片，游客 -101 不据此退出已登录的其它账号
-GET | api.bilibili.com | /x/web-interface/nav/stat | data/Session.kt:1061 | userStatOwner:204 | http/user.dart:50 | pages/mine/controller.dart:160 | 登录后补充统计，迟到结果检查会话，待真人
+GET | api.bilibili.com | /x/web-interface/nav/stat | data/Session.kt:1066 | userStatOwner:204 | http/user.dart:50 | pages/mine/controller.dart:160 | 登录后补充统计，迟到结果检查会话，待真人
 GET | api.bilibili.com | /x/web-interface/popular | data/Bili.kt:57, platform/NetworkProbe.kt:34 | hotList:16 | http/video.dart:222, utils/accounts/api_type.dart:71 | pages/hot/controller.dart:19 | 局部修复 · 推荐用途
 GET | api.bilibili.com | /x/web-interface/search/type | data/WebRequests.kt:26 | — | http/search.dart:80 | — | 本地未签名兼容分支，参考默认签名搜索，未证明等价
 GET | api.bilibili.com | /x/web-interface/suggest | data/WebRequests.kt:27 | searchSuggest:266 | http/search.dart:27, utils/accounts/api_type.dart:95 | pages/search/controller.dart:215 | WBI 的 term、highlight、spmid、web_location，取 result.tag
-GET | api.bilibili.com | /x/web-interface/view/detail | data/Bili.kt:116 | — | http/video.dart:379 | — | 本地相关推荐为空时补查，参考主详情走 WBI，待核
+GET | api.bilibili.com | /x/web-interface/view/detail | data/Bili.kt:110 | — | http/video.dart:379 | — | 本地相关推荐为空时补查，参考主详情走 WBI，待核
 GET | api.bilibili.com | /x/web-interface/view/detail/tag | data/WebRequests.kt:36 | videoTags:686 | http/user.dart:338 | pages/common/common_intro_controller.dart:152 | bvid 和可选 cid，解析数组，播放器显示标签
 GET | api.bilibili.com | /x/web-interface/wbi/index/top/feed/rcmd | data/WebRequests.kt:20 | recommendListWeb:7 | http/video.dart:89, utils/accounts/api_type.dart:67 | pages/rcmd/controller.dart:34 | 局部修复 · V8 刷新类型
 GET | api.bilibili.com | /x/web-interface/wbi/search/type | data/WebRequests.kt:25 | searchByType:269 | models/common/search/search_type.dart:33, utils/accounts/api_type.dart:96 | — | 局部修复 · 搜索来源页
 GET | api.bilibili.com | /x/web-interface/wbi/view | data/WebRequests.kt:21 | videoIntro:39 | http/video.dart:379, utils/accounts/api_type.dart:8 | pages/video/introduction/ugc/controller.dart:108 | 按 bvid 或 aid 取详情及分 P，本项目主账号与参考 heartbeat 分配不同
 GET | api.live.bilibili.com | /xlive/web-interface/v1/index/getList | data/Discovery.kt:11 | — | http/live.dart:225 | — | 局部修复 · 保留 HTTP 状态
 GET | api.live.bilibili.com | /xlive/web-interface/v1/webMain/getList | data/Bili.kt:47 | — | http/live.dart:225 | — | 本地备用公开列表，参考移动推荐以 feed 返回，未等价
-GET | api.live.bilibili.com | /xlive/web-room/v1/dM/gethistory | data/Bili.kt:221 | liveRoomDmPrefetch:327 | http/live.dart:134, utils/accounts/api_type.dart:43 | pages/live_room/controller_mixin/dm.dart:23 | roomid 和直播来源页，历史仅作补充，当前走公开客户端
-GET | api.live.bilibili.com | /xlive/web-room/v1/index/getDanmuInfo | data/LiveChat.kt:20 | liveRoomDmToken:331 | http/live.dart:162, utils/accounts/api_type.dart:42 | pages/live_room/controller_mixin/dm_stream.dart:41 | WBI id、web_location，凭据与房间按主账号绑定
+GET | api.live.bilibili.com | /xlive/web-room/v1/dM/gethistory | data/Bili.kt:215 | liveRoomDmPrefetch:327 | http/live.dart:134, utils/accounts/api_type.dart:43 | pages/live_room/controller_mixin/dm.dart:23 | roomid 和直播来源页，历史仅作补充，当前走公开客户端
+GET | api.live.bilibili.com | /xlive/web-room/v1/index/getDanmuInfo | data/LiveChat.kt:25 | liveRoomDmToken:331 | http/live.dart:162, utils/accounts/api_type.dart:42 | pages/live_room/controller_mixin/dm_stream.dart:41 | WBI id、web_location，凭据与房间按主账号绑定
+GET | api.live.bilibili.com | /xlive/web-room/v1/index/getH5InfoByRoom | data/WebRequests.kt:30 | liveRoomInfoH5:322 | http/live.dart:120, utils/accounts/api_type.dart:36 | pages/live_room/controller.dart:247 | H5 房间与主播、观看文案，和取流分别加载，状态由取流检查
 GET | api.live.bilibili.com | /xlive/web-room/v2/index/getRoomPlayInfo | data/Discovery.kt:10 | liveRoomInfo:316 | http/live.dart:90, utils/accounts/api_type.dart:35 | pages/live_room/controller.dart:143 | 局部修复 · 清晰度与线路
 GET | api.live.bilibili.com | /xlive/web-ucenter/user/following | data/Discovery.kt:9 | liveFollow:786 | http/live.dart:252 | pages/live_follow/controller.dart:34 | 局部修复 · 直播关注分页
 GET | dns.alidns.com | https://dns.alidns.com/resolve | platform/ProbeExtras.kt:32 | — | — | — | 暂未定位活动实现
 GET | static.geetest.com | https://static.geetest.com/static/tools/gt.js | platform/VerifyActivity.kt:101 | — | pages/login/geetest/geetest_webview_dialog.dart:30, http/login.dart:354 | — | Android 验证页加载 gt.js，参考加载 fullpage 和 gettype，待人工验证
-WS | {host} | wss://{host}/sub | data/LiveChat.kt:134 | — | pages/live_room/controller_mixin/dm_stream.dart:48 | — | 协议 v2 zlib，参考 tcp/live.dart:174 为 v3，均 30 秒心跳，重连策略有差异
+WS | {host} | wss://{host}/sub | data/LiveChat.kt:159 | — | pages/live_room/controller_mixin/dm_stream.dart:48 | — | tcp/live.dart:174,183-193,244-264,290-301，v3 Brotli 兼容 zlib，顺序建连、30 秒心跳。模拟器已收实时消息
 GET | {server} | {server}/skipSegments | content/PlaybackSettings.kt:297, content/PlaybackSettings.kt:334, data/CommunitySources.kt:32, data/CommunitySources.kt:33, data/CommunitySources.kt:34 | — | http/sponsor_block.dart:78 | — | 使用摘要前缀与本地匹配，参考发送 videoID、cid，保留隐私保护
 
 ## 独立传输、WebView 和图像调用点
@@ -118,13 +121,14 @@ GET | {server} | {server}/skipSegments | content/PlaybackSettings.kt:297, conten
 - content/ShareCards.kt:32
 - content/VideoCover.kt:108
 - data/Bili.kt:32
-- data/Bili.kt:204
-- data/LiveChat.kt:140
+- data/Bili.kt:198
+- data/LiveChat.kt:164
 - data/LoginGuest.kt:24
 - data/MobileAuth.kt:241
-- data/MobileDanmaku.kt:170
-- data/Session.kt:317
-- data/Session.kt:1015
+- data/MobileDanmaku.kt:180
+- data/MobileIm.kt:295
+- data/Session.kt:318
+- data/Session.kt:1020
 - data/Subtitles.kt:81
 - data/Transport.kt:168
 - data/VideoMarks.kt:151

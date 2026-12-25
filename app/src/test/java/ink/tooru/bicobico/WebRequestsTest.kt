@@ -313,8 +313,30 @@ class WebRequestsTest {
         assertNull(laterPage(data,2).next)
     }
 
+    @Test fun liveRoomH5UsesUnsignedRoomIdAndOptionalMetadata() = runBlocking {
+        val web = session(null) { stage ->
+            if (stage == RequestStage.ROOM) ok("""{"room_info":{"uid":17,"title":"live","room_id":420,
+                "area_name":"music","cover":"https://i0.hdslb.com/a.jpg"},
+                "anchor_info":{"base_info":{"uname":"host"}},"watched_show":{"text_large":"3 人看过"}}""") else null
+        }
+        val source = Clip("before","old","","",room = 42)
+        val data = web.read(RequestStage.ROOM,mapOf("room_id" to "42"))
+        val url = calls.last().url
+        assertEquals("api.live.bilibili.com",url.host)
+        assertEquals("/xlive/web-room/v1/index/getH5InfoByRoom",url.encodedPath)
+        assertEquals("room_id=42",url.encodedQuery)
+        val result = liveDetail(source,data) { it }
+        assertEquals(420L,result.clip.room)
+        assertEquals(17L,result.clip.mid)
+        assertEquals("live",result.clip.title)
+        assertEquals("host",result.clip.author)
+        assertEquals("3 人看过",result.clip.audience)
+        assertEquals(listOf("music"),result.info.tags)
+        assertEquals(source,liveDetail(source,org.json.JSONObject()) { it }.clip)
+    }
+
     @Test fun liveGatewayStatusIsNotReclassifiedAsAConnectionFailure() = runBlocking {
-        for (stage in listOf(RequestStage.LIVE,RequestStage.CHAT)) {
+        for (stage in listOf(RequestStage.ROOM,RequestStage.LIVE,RequestStage.CHAT)) {
             val web = session("fake") { if (it == stage) Reply("",503) else null }
             val failure = runCatching { web.read(stage,mapOf("id" to "42")) }.exceptionOrNull()
             assertTrue(failure is ServiceError && failure.status == 503)

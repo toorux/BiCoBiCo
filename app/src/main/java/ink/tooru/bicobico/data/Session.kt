@@ -201,6 +201,7 @@ internal class Account(
     }
     private val loginLock = Mutex()
     private val http = transport.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
+    internal val imClient by lazy { http.newBuilder().singleAttempt().mobileTransport().callTimeout(8,java.util.concurrent.TimeUnit.SECONDS).build() }
     private val writeHttp = http.newBuilder().retryOnConnectionFailure(false).build()
     private val resumeHttp = http.newBuilder().callTimeout(2100,java.util.concurrent.TimeUnit.MILLISECONDS).build()
     private val mobile = config?.let {
@@ -815,12 +816,16 @@ internal class Account(
 
     suspend fun changeChat(peer: Long, action: ChatAction, seq: Long = 0, content: String = "",
                            reportReason: Int = 0): JSONObject {
-        val auth = cookie ?: throw SignedOut()
+        val owner = web
         val me = user ?: throw SignedOut()
+        if (owner.lease != null && action in setOf(ChatAction.SEND,ChatAction.IMAGE,ChatAction.RECALL)) {
+            if (owner.identity?.id != me.id) throw CancellationException()
+            return sentMessageReply(imCall(owner,ImMethod.SEND,sendRequest(me.id,peer,action,content,now()/1000)))
+        }
+        val auth = owner.auth ?: throw SignedOut()
         val csrf = csrf(auth)
         if (csrf.isBlank()) throw ServiceError("请重新登录后操作私信")
         val request = chatRequest(me.id,peer,action,seq,content,csrf,chatDevice,now()/1000,reportReason)
-        val owner = web
         val signed = when (action) {
             ChatAction.MUTE, ChatAction.UNMUTE, ChatAction.REPORT -> null
             else -> owner.signedQuery(request.query ?: request.body)

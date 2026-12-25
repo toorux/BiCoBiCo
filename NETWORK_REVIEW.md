@@ -1,10 +1,10 @@
 # PiliPlus 网络核对记录
 
-基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。首轮表格行号按 78fd139，复核表按本轮工作树，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
+基线为 kettu/9-piliplus-2 的 eb989e9，参考为本地 PiliPlus 72422c2。初始 git status 无改动。首轮表格行号按 78fd139，第二轮表按 6b5c58f，第三轮按本轮工作树，旧行为可用 git show eb989e9:对应路径复核。本项目路径相对 app/src/main/java/ink/tooru/bicobico，参考路径相对 lib。
 
 ## 覆盖与结论
 
-[清单](NETWORK_INVENTORY.md) 按路径聚合 101 项，另列 35 个传输、加载与分发位置，包含同一请求的构建和入队位置。复扫补录 WatchPage.kt:1041 动态拼接的追番与取消追番，以及 VideoMarks.kt:153 和 CdnTest.kt:79 的入队调用。Danmaku.kt:3 的表情包路径只见于注释。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
+[清单](NETWORK_INVENTORY.md) 按路径聚合 104 项，另列 36 个传输、加载与分发位置，包含同一请求的构建和入队位置。复扫补录 WatchPage.kt:1041 动态拼接的追番与取消追番，以及 VideoMarks.kt:153 和 CdnTest.kt:79 的入队调用。Danmaku.kt:3 的表情包路径只见于注释。使用 python tools/network_inventory.py 参考源码根目录 可重新生成。扫描查找 Kotlin 字符串、已知动态拼接、独立传输入口、Dart 常量、调用与页面引用。方法与主机按项目分发代码分类。未做全程序数据流证明，无法保证每个动态 URL、SDK 内部请求与条件分支均已枚举。路径命中不等于参数、账号和恢复行为一致。
 
 本次没有在真实账号或设备上复现线上故障。下表为源码确认的可触发差异，测试为本地固定响应或请求捕获。网络样本另列。没有将模拟错误解释为线上故障。
 
@@ -43,24 +43,62 @@ Web 首页首刷和刷新 | data/Community.kt:121-124 原按页码取 0、3 或 
 
 旧测试修改依据见各行。除首刷和根评论外，推荐缓存及 Web 请求测试跟随删除未用的 more 形参，新增播放上下文断言。新增五项 AccountIntegrationTest，保留原有用例。没有用单测推断线上故障。
 
-## 真实只读样本与构建
+## 前两轮只读样本与构建
 
 本机 PowerShell 未携带登录信息，独立请求 9 个公开路径。热门 20 条、关联视频 40 条、预览 1 张、HTML5 地址 1 条、番剧目录 20 条、直播 index 11 个模块，另有番剧时间表和直播 webMain，均 HTTP 200、业务码 0。游客 nav 为 HTTP 200、业务码 -101。未播放返回媒体，未通过应用端签名或账号链路执行这些探测。
 
-使用工作树 dev.ps1 执行 assembleDebug 和 testDebugUnitTest。默认 JDK 25 不兼容，本次进程指定已有 JDK 21，Kotlin 进程内编译并调高代码缓存，未改持久配置。最终 BUILD SUCCESSFUL，1 分 9 秒，43 个任务。XML 汇总 53 类、509 项，失败、错误、跳过均为 0。aapt 确认 ink.tooru.bicobico.debug，版本 1.3.2 (23)，ARM64 包 app/build/outputs/apk/debug/app-debug.apk，90,998,019 字节。SHA-256 为 0521D3914117CA01360B42995D2378EBB4DD4025CCA79EB95CBB7234EC6E7EAE。仅在指定模拟器替换安装独立测试包。
+使用工作树 dev.ps1 执行 assembleDebug 和 testDebugUnitTest。默认 JDK 25 不兼容，本次进程指定已有 JDK 21，Kotlin 进程内编译并调高代码缓存，未改持久配置。第二轮 BUILD SUCCESSFUL，1 分 9 秒，43 个任务。XML 汇总 53 类、509 项，失败、错误、跳过均为 0。aapt 确认 ink.tooru.bicobico.debug，版本 1.3.2 (23)，ARM64 包 app/build/outputs/apk/debug/app-debug.apk，90,998,019 字节。SHA-256 为 0521D3914117CA01360B42995D2378EBB4DD4025CCA79EB95CBB7234EC6E7EAE。仅在指定模拟器替换安装独立测试包。
 
-## 模拟器验收
+## 第二轮模拟器验收
 
-- 最终包游客首页 18 个视频节点，热门 15 个。搜索“科技”返回 17 个，按播放量排序后 18 个。打开视频，480P 播放进度从 0.024762 增至 0.026546，章节、评论和标签可见。节点数仅代表当时可见内容。
+- 第二轮包游客首页 18 个视频节点，热门 15 个。搜索“科技”返回 17 个，按播放量排序后 18 个。打开视频，480P 播放进度从 0.024762 增至 0.026546，章节、评论和标签可见。节点数仅代表当时可见内容。
 - 暂停于 02:28，弹幕面板首次有 11 个时间前缀节点，含播放时间。连续下滚三次后显示到 02:30，播放进度始终为 0.03225497。未据此推断所有分段缓存命中率或颜色正确。
-- 最终包进入直播，日志显示 requested=10000、actual=250，两组流、六个候选，UI 显示超清，与 pages/live_room/controller.dart:237-242 按实际质量显示一致。此前包已确认画面和手动重连。未验证原画、自动故障切线或实时弹幕收包。
+- 第二轮包进入直播，日志显示 requested=10000、actual=250，两组流、六个候选，UI 显示超清，与 pages/live_room/controller.dart:237-242 按实际质量显示一致。此前包已确认画面和手动重连。未验证原画、自动故障切线或实时弹幕收包。
 - 较早测试包还看到了番剧七日栏、人气与高分入口、影视筛选，以及动态和我的游客登录入口。未把入口显示计为完整榜单、追番或付费播放通过。设备面板保存在本地 .local/panel-accept5*、latest* 和 verifyScroll* 对应记录，未提交原始内容。
+
+## 第三轮复审与修复
+
+对照 6b5c58f 和参考 72422c2。下列差异由源码及可控测试确认。真实游客场景只记录实际观察，不把模拟 HTTP、认证失败或传输中断当作线上故障。
+
+触发及影响 | 项目位置与此前逻辑 | PiliPlus 证据 | 修改和验证
+---|---|---|---
+服务器提供 v3 实时弹幕 | data/LiveChat.kt:81-124,142-190 旧认证请求 v2，解析器只解 zlib，遇 v3 不输出 | tcp/live.dart:164-179,278-305 | 认证请求 v3，加入 org.brotli:dec:0.1.2，兼容 v2、无压缩帧，保留解压上限。DiscoveryTest:61,165 覆盖两种压缩及多帧。模拟器认证后收到实时消息，和历史预取分开计数
+首台弹幕服务器无法连接，或已认证后断开 | data/LiveChat.kt:130-217、content/WatchPage.kt:211-231 旧流程按 3、6、12 秒延迟重新获取凭据并选单台服务器。认证成功后还立即多发一次心跳，序号恒为 1 | tcp/live.dart:183-205,238-265,307-316、pages/live_room/controller_mixin/dm_stream.dart:30-57 | 一次凭据按序尝试可信主机，打开后不重拨，认证后每 30 秒递增序号。拒绝、取消停止，保留手动重连、TLS 和超时保护。DiscoveryTest:128-180 将固定等待断言替换为实际尝试序列、耗尽、拒绝、取消和已打开后断线断言。未在线注入断网
+房间介绍失败时阻塞直播取流 | data/WebRequests.kt:30、Bili.kt:70-75、Discovery.kt:65-97,226-231、content/WatchPage.kt:127-174 原先串行请求 Room/get_info 并先检查开播状态 | http/api.dart:322-323、http/live.dart:84-126、pages/live_room/controller.dart:114,143-157,246-255、models_new/live/live_room_info_h5/data.dart:17 | 改 H5 详情，独立加载取流。房间、主播或观看字段缺失时保留卡片值，开播和权限保留在取流检查。H5 未提供 tags 时显示父分区与分区。匿名真实 H5 返回业务码 0，WebRequestsTest:316-346 断言请求、嵌套数据、可选字段和 503 次数。模拟器可开播
+普通弹幕收到网关错误 | data/MobileDanmaku.kt:179-187、content/BulletArchive.kt:110-118,143-151 原把 502、503、504 转成 IOException，导致再请求 Web | http/retry_interceptor.dart:15-54、grpc/grpc_req.dart:54-105、grpc/dm.dart:9 | 保留 HTTP 状态，5xx 标记失败段，避免作为全片身份拒绝。AccountIntegrationTest:375 捕获每种网关码恰好一次、无换端、失败段可见且未全局停止。MobileDanmakuTest 保留传输错误及限流测试
+私信会话列表 | data/Messages.kt:193-194,238-246、MobileIm.kt:52-63,165-265 原仅 Web end_ts，另请求用户卡片 | grpc/im.dart:64-74、grpc/url.dart:36、pages/whisper/controller.dart:86-106、widgets/item.dart:65-70,331-343、grpc/bilibili/app/im/v1.pb.dart:4325,4729,4872 | 主账号移动授权走 SessionMain，保留不同类型的普通及置顶偏移、hasMore、摘要、头像、免打扰和未读数。MobileImTest 覆盖多偏移、重复游标和空页。仅显示应用已有的个人会话
+私信历史和撤回 | data/Messages.kt:173-191、MobileIm.kt:64-74,99-139 原 Web 每页 30 条 | grpc/im.dart:45-62、pages/whisper_detail/controller.dart:46-58,144-165、grpc/bilibili/im/interfaces/v1.pb.dart:1976,3559 | SyncFetchSessionMsgs 每页 20，旧页携带 beginSeqno=0 和 endSeqno，按末条取游标后过滤撤回控制帧。MobileImTest 检查请求字节、表情、撤回、长整型消息键
+私信文字、图片和撤回 | data/Session.kt:814-828、MobileIm.kt:75-94,267-310 原统一 Web 表单 | grpc/im.dart:12-36、pages/whisper_detail/controller.dart:116-136、grpc/bilibili/im/type.pb.dart:2304、im/interfaces/v1.pb.dart:1734,3388 | SendMsg 使用消息类型 1、2、5 和独立 UUID。图片上传仍单独进行。复用 MobileDanmaku.kt:90-119,142-157 的设备、帧、压缩及业务状态处理。AccountIntegrationTest:357,398 检查模拟成功、状态尾部 16、主账号隔离、无 Cookie、503 每接口单次，无 Web 重发。未实发
+
+### 最终包回归
+
+通过工作树 .\dev.ps1 执行 assembleDebug、testDebugUnitTest。沿用已有 JDK 21 和进程内编译参数。首次构建离线缓存缺少 Brotli，已用临时 Gradle 任务预取解码库，未改原有离线配置。中途共用编码函数返回类型编译错误已修正。最终 BUILD SUCCESSFUL，1 分 11 秒，43 个任务。[XML 分类汇总](NETWORK_TESTS.md) 为 54 类 520 项，失败、错误、跳过均为 0。
+
+aapt 复核 ink.tooru.bicobico.debug，1.3.2 (23)，ARM64，94,455,313 字节。app/build/outputs/apk/debug/app-debug.apk 的 SHA-256 为 D7243493A62A777A5A6D777566057123C1C0F390D2EBE1ACE2EE8F8C5D76CAA9。仅模拟器替换安装该包。未操作正式包、头显或真实账号。
+
+模块 | 本轮实际观察 | 验证边界
+---|---|---
+推荐、热门、搜索 | 首页 18、热门 15、科技搜索 17、播放量排序后 18 个可见视频节点 | 节点数不代表服务端总条数，未验实账号推荐
+普通视频 | 480P，进度 0.034231 → 0.035595，章节及弹幕入口出现 | 未验全部音轨和分 P
+普通弹幕 | gRPC 首段 4992 条，暂停在 03:10，首屏 12 个时间前缀节点含播放时间。三次滚动至 03:16，进度保持 0.041407313，采集窗口仅见一次首段日志 | 实际验证越过进度浏览，未验证跨全部分段或渐变显示
+番剧 | 切换高分榜、人气榜、免费。免费剧集进度 0.046726 → 0.064496，打开 55 集列表切到第 2 话，480P 进度 0.042251 → 0.059190。两次首段弹幕分别 17691、17727 条 | 未验证付费剧集
+影视 | 电影、电视剧、纪录片、综艺各出现 18 个影视卡片菜单 | 已验证分类切换，未逐一播放
+直播 | H5 包请求 10000，实际 250，两组流、10 个候选，认证 v3 后首批实时弹幕 1 条。设置中线路 1 FLV AVC → 线路 3 TS AVC → 线路 1 FLV AVC，每次显示对应选中项及暂停控件 | 切线控件和状态已验，未逐帧验证。较早本轮包另一房间 actual=10000、显示原画，手动重连另有两次取流记录。未断网验证自动切线
+动态、我的 | 分别显示登录及未登录入口 | 无真实私信、登录及账号写入，相关验证限于自动化测试
+
+复核依据保存在工作树本地 .local/verify-v3-6.log 和 panel-h5*、panel-final*、panel-epTwo*、panel-delivered*。原始界面数据未加入版本库。调试日志只新增弹幕认证版本和首批计数。
+
+### 独立传输与平台差异
+
+- player/Playback.kt:62-68,138-181 和 CdnSession.kt:11-42 按 Media3 音视频轨道分开维护路由、缓冲和网络记录。参考 utils/video_utils.dart:36-117 有基于设置选择或替换主机的规则。保留服务器签名地址和现有手动线路功能，未证明调度等价。RangeSource.kt:45-78 为 Android 文件描述符分块读取，按 206 和 Content-Range 校验。CdnTest.kt:60-79 独立匿名测速且不自动重定向。见 CdnPlaybackTest 和 ManualCdnTest。
+- platform/SpatialApplication.kt:22-28、data/Bili.kt:19-26 为 Coil 与图片客户端，覆盖封面、二维码、相册、预览、分享和导出。参考 common/widgets/image/network_img_layer.dart:82,118、utils/cache_manager.dart:24-27、utils/image_utils.dart:214 用 Flutter 缓存与缩略图。GalleryShare.kt:89-91 使用匿名资源请求。缓存上限、动图与空间交互由本地平台处理。
+- data/Subtitles.kt:75-86 与 http/video.dart:929-932 都按字幕地址加载。content/PageTitle.kt:33-41,67-69 的外链标题预览保留公共地址筛选、手动重定向与匿名客户端。data/VideoMarks.kt:117-153 使用摘要前缀和本地匹配，参考 http/sponsor_block.dart:78。平台网络自检见 NetworkProbe.kt:33-71,122-148、ProbeExtras.kt:32-86，未找到等价的完整上游自检流程。
 
 ## 保留项与未完成项
 
 - 授权和账号。参考 http/init.dart:40、utils/accounts/account_manager/account_mgr.dart:41-134、utils/accounts/api_type.dart、utils/accounts/account.dart:205。按明确要求保留双授权、账号用途、游客隔离和两个登录入口。data/Session.kt:377,435,724,847,917 与 data/MobileAuth.kt:444 的真实扫码、短信、国际区号、验证恢复、续期及重启需参与验收。区号表为 data/Sms.kt:27 本地快照。验证码脚本与参考 pages/login/geetest/geetest_webview_dialog.dart:30 所用资源不同。
 - 尚未定位活动实现的四项为影视相关推荐、移动刷新令牌、空间代表作和 AliDNS 自检。未据此删改。登录凭据不向 CDN、外链或其它账号借用。写操作维持单次提交，避免不明确写入被重放。
-- Android Media3 解码、DRM 与地址安全检查保留。直播无可解码封装或编码时仍可尝试 AVC。content/WatchPage.kt:359,421 的自动切线与 data/LiveChat.kt:117 的连接退避未证明和参考一致。普通视频、分 P、番剧、音轨、CDN、字幕、弹幕填屏和连续加载、渐变、WSS、gRPC、图像与空间交互需设备验收。
-- 独立动态请求包括 player/Playback.kt:62、RangeSource.kt:62、CdnTest.kt:76、data/Subtitles.kt:81、VideoMarks.kt:151、platform/SpatialApplication.kt:22、NetworkProbe.kt:71,145、ProbeExtras.kt:33,72,86、content/PageTitle.kt:69 与 GalleryShare.kt:91。矩阵附调用点，逐主机重定向、缓存、取消、超时与失败恢复尚未全核。
-- 私信会话、历史、发送仍用 Web，参考 grpc/im.dart:64,45,12。两端分页、同步和撤回协议不同，尚未完成 gRPC 迁移。直播目录仍走 Web，弹幕使用 v2 zlib，参考 tcp/live.dart:174 为 v3。移动推荐开关、旧会话 Web 互动、动态冷却、直播重连与 CDN 策略均不能视为已证明等价。社区标记使用摘要前缀和本地匹配以减少外发信息。
+- 保留 Media3 解码、DRM 和可信地址校验。仅封装或编码不兼容时可尝试 AVC。content/WatchPage.kt:357-358,419-424 的直播媒体自动切线仍有本地次数限制，与已修正的弹幕连接策略分开。网络实测未覆盖弱网、跨主机重定向、音轨、分 P、渐变、字幕和头显空间交互的全部分支。
+- 直播目录 data/Discovery.kt:15-37、content/HomePage.kt:397-410 仍依赖 Web 分区聚合。PiliPlus http/live.dart:196-242、pages/live/controller.dart:54-110 的移动推荐使用单独的签名、推荐账号和 card_list 分页。现有移动请求仅向 app 和 passport 主机发出，不能据此断言 Web 列表和移动 feed 等价。直播间仍按 ACCOUNT_AUTH.md 使用主账号，参考弹幕握手为 heartbeat 账号。普通弹幕的传输错误、空段复核策略，动态冷却和验证码脚本仍有差异。
+- 旧会话没有移动租约时保留原 Web 私信。已派发的移动请求不会在同一次操作内重发。移动私信的真实授权、服务端兼容、不同会话类型与可见已读回执待本人验收。本轮没有新增登录入口或仅 Web 登录流程。
 - 真实账号待验收扫码和短信同 UID 双授权、区号与验证取消恢复、续期失效和重启、多账号用途及切号、关注动态、收藏和历史、稍后再看、消息通知、投币点赞、追番和弹幕发送。仅执行游客浏览及本地模拟，未代用户操作。头显上的空间交互、全景、音轨、清晰度、长时间播放与断网恢复另需真机验证。
