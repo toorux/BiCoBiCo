@@ -395,6 +395,25 @@ class AccountIntegrationTest {
         }
     }
 
+    @Test fun singlePickerPreservesSplitUntilExplicitSelection() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.assign(Purpose.HISTORY,0)
+        val before = a.revision
+        val draft = AccountSelection(a.accounts)
+        assertNull(draft.selectedId)
+        a.assign(draft)
+        assertEquals(before,a.revision)
+        assertEquals(0L,a.historyId)
+        val unified = draft.selectAll(11)
+        assertEquals(11L,unified.selectedId)
+        assertEquals(0L,a.historyId)
+        a.assign(unified)
+        assertEquals(before + 1,a.revision)
+        assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
+        assertEquals(0L,unified.selectAll(0).selectedId)
+    }
+
     @Test fun quickSwitchStagesAllRolesAndCommitsOnlyOnce() = runBlocking {
         val a = account()
         a.loginDual()

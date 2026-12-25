@@ -98,19 +98,10 @@ internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> U
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    @Composable fun option(purpose: Purpose, id: Long, label: String) {
-        val selected = draft.ids[purpose] == id
-        Action(label,selected,!busy,modifier = if (draft.quick) Modifier.fillMaxWidth() else Modifier) {
-            draft = draft.select(purpose,id)
+    @Composable fun option(id: Long, label: String) {
+        Action(label,draft.selectedId == id,!busy,modifier = Modifier.fillMaxWidth()) {
+            draft = draft.selectAll(id)
             error = null
-        }
-    }
-    @Composable fun options(purpose: Purpose) {
-        option(purpose,0,"匿名")
-        for ((id,item) in accounts.users) {
-            val name = item.profile.name
-            val label = if (accounts.users.values.count { it.profile.name == name } > 1) "$name · $id" else name
-            option(purpose,id,label + if (account.needsWebLogin(id)) " · 重新登录" else "")
         }
     }
     Box(Modifier.fillMaxSize().padding(24.dp),contentAlignment = Alignment.Center) {
@@ -118,17 +109,15 @@ internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> U
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("账号切换",Modifier.weight(1f),color = primary,fontSize = 21.sp)
-                Action(if (draft.quick) "详细" else "快速",enabled = !busy) { draft = draft.copy(quick = !draft.quick) }
                 Action("添加账号",enabled = !busy) { login() }
             }
             Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (draft.quick) options(Purpose.MAIN)
-                else for (purpose in Purpose.entries) {
-                    Text(purpose.title,color = secondary,fontSize = 16.sp)
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        options(purpose)
-                    }
+                option(0,"匿名")
+                for ((id,item) in accounts.users) {
+                    val name = item.profile.name
+                    val label = if (accounts.users.values.count { it.profile.name == name } > 1) "$name · $id" else name
+                    option(id,label + if (account.needsWebLogin(id)) " · 重新登录" else "")
                 }
             }
             error?.let { Text(it,color = pink,fontSize = 15.sp) }

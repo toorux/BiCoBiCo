@@ -17,6 +17,9 @@ internal data class AccountSelection(val ids: Map<Purpose, Long>,
                                     val quick: Boolean = ids.values.distinct().size == 1) {
     constructor(accounts: Accounts) : this(Purpose.entries.associateWith(accounts::id))
 
+    val selectedId: Long? get() = ids.values.distinct().singleOrNull()
+    fun selectAll(id: Long) = copy(quick = true).select(Purpose.MAIN,id)
+
     fun select(purpose: Purpose, id: Long) = copy(ids = if (quick) ids.mapValues { id } else ids + (purpose to id))
 
     fun applyTo(accounts: Accounts): Accounts {
