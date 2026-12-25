@@ -135,7 +135,7 @@ internal class AuthFailure(
                     "登录请求结果不明，请先确认登录状态，勿重复提交"
                 AuthKind.VERIFICATION_REQUIRED, AuthKind.RESTRICTED ->
                     "账号需要进一步验证，请使用扫码登录"
-                else -> "短信登录未获批准，请确认验证码或使用扫码登录"
+                else -> "短信登录失败，请稍后重试或使用扫码登录"
             }
             AuthStage.ACCOUNT_CHECK -> "账号信息校验失败，本次登录未保存。请重新登录或使用扫码登录"
             AuthStage.ACCOUNT_SAVE -> "登录凭据保存失败，本次登录未完成。请稍后重试或使用扫码登录"

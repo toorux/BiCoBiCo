@@ -101,12 +101,14 @@ internal fun mobileRequest(cid: Long, part: Long, info: DeviceInfo? = null, app:
 internal fun grpcRequest(url: String, payload: ByteArray, info: DeviceInfo?, app: String?,
                          token: MobileToken?, buvid: String?, channel: String?, appId: Int?): Request {
     val body = grpcBody(grpcFrame(payload))
-    val userAgent = info?.let { "BiCoBiCo/${it.version} (Android ${it.os}) grpc-okhttp" }
+    val client = app ?: if (token == null) "android_hd" else null
+    val userAgent = if (client == "android_hd") HD_AGENT else info?.let { "BiCoBiCo/${it.version} (Android ${it.os}) grpc-okhttp" }
         ?: "BiCoBiCo/Android grpc-okhttp"
     return Request.Builder().url(url)
         .apply {
             require(info != null || token == null)
-            if (info != null) deviceHeaders(info,app,token,buvid,channel,appId)
+            if (client == "android_hd") header("bili-http-engine","cronet")
+            if (info != null) deviceHeaders(info,client,token,buvid,channel,appId)
             if (body[0].toInt() == 1) header("grpc-encoding","gzip")
         }
         .header("User-Agent",userAgent)

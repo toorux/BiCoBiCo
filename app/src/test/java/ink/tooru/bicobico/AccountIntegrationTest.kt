@@ -451,12 +451,14 @@ class AccountIntegrationTest {
             assertEquals("biliCSRF=test-csrf-$id",Buffer().also { request.body!!.writeTo(it) }.readUtf8())
         }
         assertEquals(setOf(22L),a.accounts.users.keys)
-        assertNotNull(a.homeWeb.lease)
+        assertNull(a.homeWeb.lease)
+        assertNotNull(a.accounts.users[22L])
         assertNull(a.web.lease)
         beforeRequest = {}
         logoutCode = -1
         assertEquals(setOf(22L),a.logoutAccounts(setOf(22L),false))
-        assertNotNull(a.homeWeb.lease)
+        assertNull(a.homeWeb.lease)
+        assertNotNull(a.accounts.users[22L])
         val count = requests.size
         assertTrue(a.logoutAccounts(setOf(22L),true).isEmpty())
         assertEquals(count,requests.size)
@@ -471,15 +473,18 @@ class AccountIntegrationTest {
         val a = account()
         a.loginDual()
         a.assign(Purpose.HISTORY,0)
+        a.assign(Purpose.VIDEO,0)
         val before = a.revision
         val draft = AccountSelection(a.accounts)
         assertNull(draft.selectedId)
         a.assign(draft)
         assertEquals(before,a.revision)
-        assertEquals(0L,a.historyId)
+        assertEquals(11L,a.historyId)
+        assertNull(a.videoWeb.lease)
         val unified = draft.selectAll(11)
         assertEquals(11L,unified.selectedId)
-        assertEquals(0L,a.historyId)
+        assertEquals(11L,a.historyId)
+        assertNull(a.videoWeb.lease)
         a.assign(unified)
         assertEquals(before + 1,a.revision)
         assertTrue(Purpose.entries.all { a.accounts.id(it) == 11L })
@@ -519,7 +524,7 @@ class AccountIntegrationTest {
         a.assign(draft)
         val split = AccountSelection(a.accounts)
         assertFalse(split.quick)
-        assertEquals(listOf(22L,0L,11L,11L),Purpose.entries.map(a.accounts::id))
+        assertEquals(listOf(22L,22L,22L,11L),Purpose.entries.map(a.accounts::id))
         assertEquals(split,split.copy(quick = true).copy(quick = false))
         a.assign(split.copy(quick = true))
         assertTrue(Purpose.entries.all { a.accounts.id(it) == 22L })
@@ -609,7 +614,8 @@ class AccountIntegrationTest {
         a.assign(Purpose.MAIN,22)
         a.assign(Purpose.HOME,11)
         for (id in listOf(11L,0L)) {
-            a.assign(Purpose.HOME,id)
+            a.assign(Purpose.HOME,22)
+            a.assign(Purpose.MAIN,id)
             val start = requests.size
             Bili.catalog(a,Channel.HOT)
             Bili.catalog(a,Channel.SERIES)
@@ -637,11 +643,20 @@ class AccountIntegrationTest {
         a.loginDual()
         a.assign(Purpose.MAIN,22)
         a.assign(Purpose.HOME,11)
+        a.assign(Purpose.VIDEO,22)
+        assertSame(a.web,a.homeWeb)
+        assertEquals(22L,a.recommendationId)
+        val active = a.web.lease!!.acquire()
+        assertEquals("BVtest",a.recommendations(0,false).single().bvid)
+        assertEquals(active.access,requests.last().url.queryParameter("access_key"))
+        a.assign(Purpose.MAIN,11)
         assertEquals("BVtest",a.recommendations(0,false).single().bvid)
         assertTrue(requests.last().url.queryParameter("access_key") == "test-access-11")
         assertNull(requests.last().header("Cookie"))
         assertEquals(22L,a.videoWeb.lease!!.acquire().mid)
-        a.assign(Purpose.HOME,0)
+        a.assign(Purpose.HOME,22)
+        a.assign(Purpose.MAIN,0)
+        assertEquals(0L,a.recommendationId)
         assertEquals("BVweb",a.recommendations(0,false).single().bvid)
         assertNull(requests.last().url.queryParameter("access_key"))
         assertFalse(requests.last().header("Cookie").orEmpty().contains("SESSDATA"))
@@ -816,7 +831,7 @@ class AccountIntegrationTest {
         a.enableMobileFeed(true)
         val read = async(Dispatchers.IO) { runCatching { a.recommendations(0,false) } }
         assertTrue(started.await(5,TimeUnit.SECONDS))
-        try { a.assign(Purpose.HOME,0) } finally { release.countDown() }
+        try { a.assign(Purpose.MAIN,0) } finally { release.countDown() }
         assertTrue(read.await().exceptionOrNull() is CancellationException)
         assertTrue(beforeFeed != null)
         assertTrue(requests.none { it.url.encodedPath == RequestStage.HOME.path })
@@ -1035,6 +1050,28 @@ class AccountIntegrationTest {
         assertNotNull(requests.last().url.queryParameter("access_key"))
     }
 
+    @Test fun hdSmsUsesProtocolVersionAcrossSendAndLogin() = runBlocking {
+        val hd = provider(credentials + "LOCAL_ID=test-id\n").mobileClient!!
+        val a = account(hd)
+        a.login(a.sendTestSms(),"123456")
+        for (path in listOf("/sms/send","/login/sms")) {
+            val req = requests.single { it.url.encodedPath.endsWith(path) }
+            assertEquals(BASE_CLIENT,req.header("app-key"))
+            assertEquals("cronet",req.header("bili-http-engine"))
+            val agent = req.header("User-Agent")!!
+            assertTrue(agent.contains("BiliDroid/2.0.1"))
+            assertTrue(agent.contains("build/2001100"))
+            val fields = req.fields()
+            assertEquals("2001100",fields["build"])
+            assertEquals("android_hd",fields["mobi_app"])
+            val stats = JSONObject(fields.getValue("statistics"))
+            assertEquals(5,stats.getInt("appId"))
+            assertEquals(3,stats.getInt("platform"))
+            assertEquals("2.0.1",stats.getString("version"))
+            assertEquals("",stats.getString("abtest"))
+        }
+    }
+
     @Test fun smsContextAndEncodedSignatureUseOwnedFields() = runBlocking {
         val provided = provider(credentials + identity + "BUVID=fixture-local\nCHANNEL=fixture-channel\nAPP_ID=42")
         val a = account(provided.mobileClient)
@@ -1113,7 +1150,15 @@ class AccountIntegrationTest {
             a.login(a.sendTestSms(),"123456")
             val sms = requests.filter { it.url.encodedPath.startsWith("/x/passport-login/") }
             assertEquals(4,sms.size)
-            assertTrue(sms.all { it.header("app-key") == app })
+            val expectedHeader = if (app == "android_hd") BASE_CLIENT else app
+            assertTrue(sms.all { it.header("app-key") == expectedHeader })
+            if (app == "android_hd") {
+                val key = sms.single { it.url.encodedPath.endsWith("/web/key") }
+                assertEquals("Dart/3.6 (dart:io)",key.header("User-Agent"))
+                assertNull(key.header("buvid"))
+                assertNull(key.header("bili-http-engine"))
+                assertEquals("sh001",key.header("x-bili-aurora-zone"))
+            }
             for (request in sms.filter { it.method == "POST" }) {
                 val fields = request.fields()
                 assertEquals(app,fields["mobi_app"])
@@ -1127,10 +1172,17 @@ class AccountIntegrationTest {
             assertEquals("https://app.bilibili.com/x/v2/feed/index",feed.url.newBuilder().query(null).build().toString())
             assertEquals(listOf(feedApp),feed.url.queryParameterValues("mobi_app"))
             assertTrue(feed.url.queryParameter("appkey") == client.appKey)
-            assertEquals(app,feed.header("app-key"))
+            assertEquals(expectedHeader,feed.header("app-key"))
             assertNull(feed.header("Cookie"))
             assertEquals("0",feed.url.queryParameter("idx"))
-            assertEquals(device.build.toString(),feed.url.queryParameter("build"))
+            assertEquals(if (feedApp == "android_i") "8430300" else device.build.toString(),feed.url.queryParameter("build"))
+            if (feedApp == "android_i") {
+                val stats = JSONObject(feed.url.queryParameter("statistics")!!)
+                assertEquals(1,stats.getInt("appId"))
+                assertEquals("8.43.0",stats.getString("version"))
+                assertEquals("master",feed.url.queryParameter("channel"))
+                assertEquals("1".repeat(64),feed.header("fp_local"))
+            }
             assertEquals("2",feed.url.queryParameter("column"))
             assertEquals("phone",feed.url.queryParameter("device"))
             assertEquals("android",feed.url.queryParameter("device_name"))
@@ -1154,10 +1206,10 @@ class AccountIntegrationTest {
             assertFalse(feed.url.queryParameter("c_locale").isNullOrBlank())
             assertEquals("prod",feed.header("env"))
             assertEquals("",feed.header("x-bili-aurora-eid"))
-            assertEquals("",feed.header("x-bili-aurora-zone"))
+            assertEquals(if (app == "android_hd") "sh001" else "",feed.header("x-bili-aurora-zone"))
             assertTrue(feed.header("x-bili-trace-id")!!.matches(
                 Regex("[0-9a-f]{32}:[0-9a-f]{16}:0:0")))
-            assertTrue(feed.header("User-Agent")!!.contains("1.3.2"))
+            assertTrue(feed.header("User-Agent")!!.contains(if (app == "android_hd") "BiliDroid/2.0.1" else "1.3.2"))
             assertFalse(feed.header("Accept-Language").isNullOrBlank())
             for (url in listOf(qr,poll,feed.url)) {
                 assertTrue(client.sign(url.encodedQuery!!.substringBefore("&sign=")) == url.queryParameter("sign"))
@@ -1185,7 +1237,7 @@ class AccountIntegrationTest {
             restored.restore()
             assertEquals("BVtest",restored.recommendations(2,true).single().bvid)
             val request = requests.last()
-            assertEquals("android_hd",request.header("app-key"))
+            assertEquals(BASE_CLIENT,request.header("app-key"))
             assertEquals(expected,request.url.queryParameter("mobi_app"))
             val query = request.url.encodedQuery!!.substringBefore("&sign=")
             assertEquals(client.sign(query),request.url.queryParameter("sign"))
@@ -1464,7 +1516,7 @@ class AccountIntegrationTest {
         assertEquals(22L,a.user!!.id)
     }
 
-    @Test fun seasonAndRepliesUseHistoryWhileReviewsUseMain() = runBlocking {
+    @Test fun seasonRepliesAndReviewsFollowMainDespiteLegacyHistory() = runBlocking {
         val a = account()
         a.loginDual()
         mid = 22
@@ -1473,19 +1525,44 @@ class AccountIntegrationTest {
         a.assign(Purpose.HISTORY,11)
         a.seasonInfo(Clip("","","",season = 33))
         assertEquals("33",requests.last().url.queryParameter("season_id"))
-        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
         a.comments(91,1,false,0,1)
         assertEquals("/x/v2/reply",requests.last().url.encodedPath)
-        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
         a.comments(91,1,false,42,1)
-        assertEquals("test-csrf-11",requests.last().url.queryParameter("csrf"))
+        assertEquals("test-csrf-22",requests.last().url.queryParameter("csrf"))
         a.read(reviewPath(88,true,false,null))
         assertTrue(requests.last().header("Cookie")!!.contains("test22"))
-        a.assign(Purpose.HISTORY,0)
+        a.assign(Purpose.MAIN,0)
         a.comments(91,1,true,0,1)
         assertEquals("/x/v2/reply/main",requests.last().url.encodedPath)
         assertEquals("2",requests.last().url.queryParameter("mode"))
         assertTrue(requests.last().header("Cookie").isNullOrEmpty())
+    }
+
+    @Test fun staleHeartbeatCannotFollowSwitchOrBorrowLegacyLoginAsGuest() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22
+        a.loginDual()
+        a.assign(Purpose.HISTORY,11)
+        a.assign(Purpose.HOME,11)
+        val revision22 = a.revision
+        a.assign(Purpose.MAIN,11)
+        val start = requests.size
+        val path = "/x/click-interface/web/heartbeat"
+        assertTrue(runCatching { a.submit(path,emptyMap(),revision22) }.exceptionOrNull() is CancellationException)
+        assertEquals(start,requests.size)
+        a.submit(path,emptyMap(),a.revision)
+        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        a.assign(Purpose.MAIN,0)
+        assertEquals(0L,a.historyId)
+        assertEquals(0L,a.recommendationId)
+        assertNull(a.homeWeb.auth)
+        assertNull(a.historyWeb.auth)
+        val before = requests.size
+        assertTrue(runCatching { a.submit(path,emptyMap(),a.revision) }.isFailure)
+        assertEquals(before,requests.size)
     }
 
     @Test fun routesPersistAndOneSidedLogoutKeepsOtherUsers() = runBlocking {
@@ -1500,14 +1577,17 @@ class AccountIntegrationTest {
         val b = account()
         b.restore()
         assertEquals(22L,b.user!!.id)
-        assertNull(b.homeWeb.auth)
-        assertSame(b.videoWeb,b.historyWeb)
+        assertSame(b.web,b.homeWeb)
+        assertSame(b.web,b.historyWeb)
+        assertNotSame(b.videoWeb,b.historyWeb)
+        assertEquals(22L,b.historyId)
+        assertEquals(22L,b.recommendationId)
         b.submit("/x/click-interface/web/heartbeat",mapOf("test" to "1"))
-        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
         val posted = Buffer().also { requests.last().body!!.writeTo(it) }.readUtf8()
-        assertTrue(posted.contains("csrf=test-csrf-11"))
+        assertTrue(posted.contains("csrf=test-csrf-22"))
         b.get("/x/web-interface/history/cursor?ps=20")
-        assertTrue(requests.last().header("Cookie")!!.contains("test11"))
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
         b.videoWeb.videoFormats(Clip("","","","BVtest",cid = 3),80)
         assertTrue(requests.last().header("Cookie")!!.contains("test11"))
         b.web.read(RequestStage.CHAT,mapOf("id" to "3"))
@@ -1517,14 +1597,15 @@ class AccountIntegrationTest {
         assertNotNull(b.historyWeb.auth)
         logoutCode = 0
         b.logout(11,false)
-        assertNull(b.historyWeb.auth)
+        assertNotNull(b.historyWeb.auth)
         assertNotNull(b.videoWeb.lease)
         assertEquals(22L,b.user!!.id)
-        assertTrue(runCatching { b.submit("/x/click-interface/web/heartbeat",emptyMap()) }.isFailure)
+        b.submit("/x/click-interface/web/heartbeat",emptyMap())
+        assertTrue(requests.last().header("Cookie")!!.contains("test22"))
         val count = requests.size
         b.remove(11)
         assertEquals(count,requests.size)
-        assertEquals(0L,b.historyId)
+        assertEquals(22L,b.historyId)
         assertNull(b.videoWeb.lease)
         assertEquals(22L,b.user!!.id)
     }
@@ -2184,7 +2265,9 @@ class AccountIntegrationTest {
         assertNull(b.user)
         assertEquals(choices,b.accounts.choices)
         assertNull(b.homeWeb.auth)
-        assertEquals(11L,b.historyId)
+        assertEquals(0L,b.historyId)
+        assertNull(b.historyWeb.auth)
+        assertNull(b.historyUser)
         assertEquals(22L,b.videoWeb.lease!!.acquire().mid)
         b.loginDual()
         assertTrue(b.openProfileAfterLogin)
@@ -2375,6 +2458,27 @@ class AccountIntegrationTest {
             assertTrue(resend.await().isFailure)
             assertFalse(a.validSms(ticket))
         }
+    }
+
+    @Test fun rejectedSmsShowsServerReasonAndAllowsManualCorrectionWithoutResending() = runBlocking {
+        val a = account()
+        val ticket = a.sendTestSms()
+        decorate = { if (it.endsWith("/login/sms"))
+            body("""{"code":-400,"message":"请求参数错误"}""".toResponseBody()) }
+        val failure = runCatching { a.login(ticket,"123") }.exceptionOrNull() as AuthFailure
+        assertEquals(-400,failure.status)
+        assertEquals("请求参数错误",failure.message)
+        assertFalse(ticket.submitted)
+        assertTrue(a.validSms(ticket))
+        assertTrue(a.canSubmitSms(ticket,"654321",false))
+        assertEquals(60,a.smsWaitSeconds())
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+        assertNull(disk)
+        decorate = {}
+        a.login(ticket,"654321")
+        assertEquals(11L,a.user!!.id)
+        assertEquals(2,requests.count { it.url.encodedPath.endsWith("/login/sms") })
+        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/sms/send") })
     }
 
     @Test fun correctableLoginWithWaitRetainsTicketWithoutPrematurePost() = runBlocking {

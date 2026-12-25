@@ -121,6 +121,9 @@ internal fun feedbackFields(clip: Clip,reason: Int): Map<String,String> {
         "track_id" to clip.recommendationTrack,"feedback_page" to "1","reason_id" to reason.toString())
 }
 
+// PiliPlus RcmdController.onRefresh starts a new list at zero. Cached cursors only extend an existing list.
+internal fun homeRequestIndex(page: Int, nextIndex: Int) = if (page == 1) 0 else nextIndex
+
 internal fun recommendationFields(index: Int) = mapOf(
     "version" to "1", "feed_version" to "V8", "homepage_ver" to "1", "ps" to "20",
     "fresh_idx" to index.toString(), "brush" to index.toString(),

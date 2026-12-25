@@ -407,8 +407,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             feed.loading = true
             var liveCount: Int? = null
             val items = when {
-                channel == Channel.HOME -> account.recommendations(feed.recommendationIndex,feed.page > 1)
-                    .also { feed.recommendationIndex++ }
+                channel == Channel.HOME -> {
+                    val index = homeRequestIndex(feed.page,feed.recommendationIndex)
+                    account.recommendations(index,feed.page > 1)
+                        .also { feed.recommendationIndex = index + 1 }
+                }
                 cinema -> account.cinemaPage(feed.cinema,feed.filters,feed.page)
                 followed -> account.followedLive(feed.page).also { liveCount = it.count }.items
                 live -> {

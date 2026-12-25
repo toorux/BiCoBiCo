@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeRecommendationsTest {
+    @Test fun refreshResetsBothFeedProtocolsButPaginationKeepsCachedCursor() {
+        assertEquals(0,homeRequestIndex(1,0))
+        assertEquals(0,homeRequestIndex(1,8))
+        assertEquals("0",recommendationFields(homeRequestIndex(1,8))["brush"])
+        assertEquals(8,homeRequestIndex(2,8))
+        assertEquals(1,homeRequestIndex(2,homeRequestIndex(1,8)+1))
+    }
+
     private fun card(i: Int) = Clip("标题$i","作者","封面","BV$i",aid = i.toLong(),
         cid = 30L + i, duration = 100, views = 300, mid = 2, info = "简介", tag = "科技",
         danmaku = 5, recommendationTrack = "track$i", videoAspect = 16f/9,

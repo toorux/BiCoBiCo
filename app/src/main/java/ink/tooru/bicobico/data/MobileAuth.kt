@@ -214,13 +214,15 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         val signature = config.sign(query)
         require(signature.matches(Regex("[a-fA-F0-9]{32}")))
         val context = device ?: loginDevice.takeIf { transport == Transport.QR_POST }
-        val builder = context?.let { loginRequest(it,config) } ?: Request.Builder().header("User-Agent","BiCoBiCo/Android")
+        val mobileHeaders = endpoint == passport+"sms/send" || endpoint == passport+"login/sms" ||
+            endpoint == "https://app.bilibili.com/x/v2/feed/index"
+        val builder = context?.let { loginRequest(it,config,mobileHeaders) } ?: baseRequest()
         builder.configure()
         when (transport) {
             // Phone, verification proof and SMS code must stay out of the URL.
             Transport.FORM_POST -> builder.url(endpoint).post(formBody(params + ("sign" to signature)))
             Transport.QR_POST -> builder.url("$endpoint?$query&sign=$signature").post(formBody(emptyMap()))
-            Transport.FEED_GET -> builder.header("app-key",config.mobiApp).url("$endpoint?$query&sign=$signature")
+            Transport.FEED_GET -> builder.url("$endpoint?$query&sign=$signature")
         }
         return execute(builder,check,dispatch,initializeVisitor,visitor)
     }
@@ -257,6 +259,8 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             val code = if (root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true) -352
                 else root.optInt("code",Int.MIN_VALUE)
             limits.record(base,code,if (code in setOf(429,412,-412,-352)) after else null)
+            if (base.toString() == passport+"login/sms" && code != Int.MIN_VALUE && root.optInt("code",0) == code)
+                return@use root
             if (code == -101) throw SignedOut()
             if (code == -105 && base.toString() == passport+"sms/send") return@use root
             if (code != 0 && !(base.toString() == qr+"poll" && code in setOf(86038,86039,86090)))
@@ -402,6 +406,18 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             if (e is WireFailure && e.phase == WirePhase.CONNECT) ticket.submitted = false
             throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,e)
         }
+        val status = root.getInt("code")
+        if (status != 0) {
+            // A definite business rejection permits a manual retry with the same captcha_key.
+            ticket.submitted = false
+            val reason = root.str("message").takeIf { text ->
+                text.isNotBlank() && text != "0" && listOf("tel","captcha_key","code","dt").none { field ->
+                    fields[field]?.takeIf { it.isNotEmpty() }?.let { text.contains(it) } == true
+                }
+            }
+                ?: if (status == 1006) null else "短信登录失败（错误码 $status）"
+            throw AuthFailure.wrap(AuthStage.LOGIN_RESPONSE,ServiceError("",status),reason)
+        }
         val data = root.optJSONObject("data") ?: throw AuthFailure.create(
             AuthStage.LOGIN_RESPONSE,AuthKind.RESPONSE,
             "短信登录返回不完整，请使用扫码登录"
@@ -488,12 +504,13 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                      check: () -> Unit = {}): List<Clip> {
         require(token.audience == config.audience && token.expiresAt > now())
         val locale = java.util.Locale.getDefault().toLanguageTag().replace('-','_')
+        val standardFeed = config.feedMobiApp == "android_i"
         val fields = buildMap {
             put("idx",index.toString())
             put("mobi_app",config.feedMobiApp)
-            put("build",device.build.toString())
+            put("build",if (standardFeed) "8430300" else device.build.toString())
             put("c_locale",locale)
-            config.channel?.let { put("channel",it) }
+            (config.channel ?: if (standardFeed) "master" else null)?.let { put("channel",it) }
             put("column","2")
             put("device","phone")
             put("device_name","android")
@@ -516,9 +533,9 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             put("splash_id","")
             put("voice_balance","0")
             put("access_key",token.access)
-            config.appId?.let { appId ->
+            (if (standardFeed) 1 else config.appId)?.let { appId ->
                 put("statistics",JSONObject().put("appId",appId).put("platform",3)
-                    .put("version",device.version).put("abtest","").toString())
+                    .put("version",if (standardFeed) "8.43.0" else device.version).put("abtest","").toString())
             }
         }
         var attempt = 0
@@ -528,9 +545,11 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 val data = exchange(
                     "https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check,device
                 ) {
-                    header("env","prod")
-                    header("x-bili-aurora-eid","")
-                    header("x-bili-aurora-zone","")
+                    if (standardFeed) {
+                        header("fp_local","1".repeat(64))
+                        header("fp_remote","1".repeat(64))
+                        header("session_id","11111111")
+                    }
                 }.optJSONObject("data") ?: throw ServiceError("移动推荐数据缺失")
                 val cards = mobileRecommendationCards(data,more)
                 check()

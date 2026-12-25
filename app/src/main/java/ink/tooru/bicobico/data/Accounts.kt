@@ -101,7 +101,11 @@ internal data class Identity(val profile: Profile, val cookies: List<Cookie>, va
 internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
                              val choices: Map<Purpose,Long> = emptyMap()) {
     init { require(choices.values.all { it == 0L || it in users }) }
-    fun id(p: Purpose) = choices[p] ?: choices[Purpose.MAIN] ?: 0L
+    // Keep legacy roles readable without letting a stale profile own the active feed or history.
+    fun id(p: Purpose): Long = when (p) {
+        Purpose.MAIN, Purpose.HOME, Purpose.HISTORY -> choices[Purpose.MAIN] ?: 0L
+        Purpose.VIDEO -> choices[Purpose.VIDEO] ?: id(Purpose.MAIN)
+    }
     fun assign(p: Purpose, mid: Long?) = copy(choices = if (mid == null) choices - p else choices + (p to mid))
     fun replace(identity: Identity) = copy(users = users + (identity.id to identity))
     fun login(identity: Identity): Accounts {

@@ -80,13 +80,14 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("local_id",config.buvid ?: config.localId)
     put("buvid",config.buvid ?: config.localId)
     put("channel",config.channel ?: "master")
-    config.appId?.let {
+    val hd = config.mobiApp == "android_hd"
+    (config.appId ?: if (hd) 5 else null)?.let {
         put("statistics",org.json.JSONObject().put("appId",it).put("platform",3)
-            .put("version",device.version).put("abtest","").toString())
+            .put("version",if (hd) HD_VERSION else device.version).put("abtest","").toString())
     }
     put("mobi_app",config.mobiApp)
     put("platform","android")
-    put("build",device.build.toString())
+    put("build",if (hd) HD_BUILD.toString() else device.build.toString())
     put("c_locale",locale)
     put("s_locale",locale)
     put("disable_rcmd","0")
@@ -100,14 +101,3 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
         put("device_platform","android")
     }
 }
-
-internal fun loginRequest(device: DeviceInfo, config: MobileClient) = okhttp3.Request.Builder()
-    .header("buvid",config.buvid ?: config.localId)
-    .header("Referer","https://www.bilibili.com/")
-    .header("env","prod")
-    .header("x-bili-aurora-eid","")
-    .header("x-bili-aurora-zone","")
-    .header("app-key",config.mobiApp)
-    .header("User-Agent","BiCoBiCo/${device.version} (Android ${device.os})")
-    .header("x-bili-trace-id",biliTraceId())
-    .header("Accept-Language",Locale.getDefault().toLanguageTag())
