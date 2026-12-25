@@ -475,17 +475,24 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
             }
             if (open != null && comment.count > 0) {
                 val link = accent
-                Column(Modifier.fillMaxWidth().heightIn(min = 38.dp)
-                    .background(link.copy(alpha = .085f), RoundedCornerShape(12.dp)).target(open).padding(11.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    comment.preview.take(2).forEach { child ->
-                        EmoteText(child.message,child.emotes,15,21,3,author = child.author,
-                            authorId = child.mid,mentions = child.mentions,player = player,linkTitles = child.linkTitles,
-                            selectable = true,authorIsUploader = child.isUploader(uploaderId))
-                        if (child.pictures.isNotEmpty())
-                            Pictures(child.pictures,detail = false,comment = true,preview = true)
+                val summary = comment.replySummary
+                Column(Modifier.fillMaxWidth().background(link.copy(alpha = .085f), RoundedCornerShape(12.dp))) {
+                    // Keep the preview and footer as separate spatial hover targets.
+                    if (comment.preview.isNotEmpty()) Column(Modifier.fillMaxWidth().target(open)
+                        .padding(start = 11.dp,end = 11.dp,top = 11.dp,bottom = if (summary == null) 11.dp else 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        comment.preview.take(2).forEach { child ->
+                            EmoteText(child.message,child.emotes,15,21,3,author = child.author,
+                                authorId = child.mid,mentions = child.mentions,player = player,linkTitles = child.linkTitles,
+                                selectable = true,authorIsUploader = child.isUploader(uploaderId))
+                            if (child.pictures.isNotEmpty())
+                                Pictures(child.pictures,detail = false,comment = true,preview = true)
+                        }
                     }
-                    comment.replySummary?.let { Text("$it  ›", color = link, fontSize = 15.sp) }
+                    if (summary != null) Box(Modifier.fillMaxWidth().heightIn(min = 38.dp).target(open)
+                        .padding(horizontal = 11.dp),contentAlignment = Alignment.CenterStart) {
+                        Text("$summary  ›",color = link,fontSize = 15.sp)
+                    }
                 }
             }
         }
