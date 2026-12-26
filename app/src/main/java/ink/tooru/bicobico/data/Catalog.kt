@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class Channel(val label: String) {
-    HOME("推荐"), LIVE("直播"), HOT("热门"), SERIES("番剧"), CINEMA("影视"), FEED("动态"), MINE("我的")
+    HOME("推荐"), LIVE("直播"), HOT("热门"), SERIES("番剧"), CINEMA("影视"), FEED("动态"), MINE("我的"), RANK("分区")
 }
 
 data class Clip(

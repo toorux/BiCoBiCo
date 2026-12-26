@@ -206,6 +206,8 @@ internal class HomeState(val revision: Int) {
     var initialized = false
     var selectedChannel by mutableStateOf(Channel.HOME)
     var recommendationTab by mutableStateOf(Channel.HOME)
+    var rankZone by mutableStateOf(RankZone.ALL)
+    val rankFeeds = mutableMapOf<RankZone, Feed>()
     val feeds: Map<Channel, Feed> = Channel.entries.associateWith { Feed() }
     var season by mutableStateOf<Clip?>(null)
 }

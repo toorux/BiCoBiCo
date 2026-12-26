@@ -2,6 +2,7 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -12,6 +13,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,10 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -45,6 +51,65 @@ internal const val CATEGORY_UNDERLINE_RATIO = 0.60f
 internal const val LIVE_OVERFLOW_TAB_KEY = "__live_all_categories__"
 
 private val categoryUnderlineSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 480f)
+
+private fun DrawScope.drawTabUnderline(color: Color, centerX: Float, width: Float, bottom: Float = size.height) {
+    val h = 3.5.dp.toPx()
+    drawRoundRect(color, Offset(centerX - width / 2f, bottom - h - 2.dp.toPx()),
+        Size(width, h), CornerRadius(h / 2f, h / 2f))
+}
+
+@Composable
+internal fun RankSidebar(current: RankZone, select: (RankZone) -> Unit, icon: @Composable (RankZone) -> Unit) {
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (current.ordinal - 2).coerceAtLeast(0))
+    val indicator = pink
+    val row by animateFloatAsState(current.ordinal.toFloat(), categoryUnderlineSpring, label = "rankUnderline")
+    var label by remember { mutableStateOf<CategoryUnderline?>(null) }
+    LazyColumn(Modifier.padding(start = 32.dp).width(88.dp).fillMaxHeight().clipToBounds().drawBehind {
+        // Animate in list coordinates so scrolling never animates the indicator away from its label.
+        val layout = state.layoutInfo
+        val first = layout.visibleItemsInfo.firstOrNull() ?: return@drawBehind
+        val top = first.offset - layout.viewportStartOffset +
+            (row - first.index) * (first.size + layout.mainAxisItemSpacing)
+        label?.let { drawTabUnderline(indicator, it.centerX, it.width, top + first.size - 2.dp.toPx()) }
+    }, state = state, contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(RankZone.entries, key = { it.name }) { zone ->
+            RankTab(zone.label, zone == current, onLabel = { label = it },
+                onClick = { select(zone) }) { icon(zone) }
+        }
+    }
+}
+
+@Composable
+private fun RankTab(label: String, selected: Boolean, onLabel: (CategoryUnderline) -> Unit,
+                    onClick: () -> Unit, icon: @Composable () -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val tint by animateColorAsState(when {
+        selected -> pink
+        hovered || focused -> primary
+        else -> secondary
+    }, tween(160), label = "rankTabColor")
+    Row(Modifier.fillMaxWidth().height(48.dp)
+        .semantics { this.selected = selected }
+        .spatialHoverEffect { context ->
+            animation(hoverTween(durationMillis = if (context.isActive) 140 else 100)) {
+                scale(if (context.isActive) 1.06f else 1f)
+            }
+        }
+        .clickable(interactionSource = interactions, indication = null, role = Role.Tab, onClick = onClick),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon()
+        Text(label, color = tint, fontSize = 17.sp, maxLines = 1,
+            modifier = Modifier.onPlaced {
+                val width = it.size.width.toFloat()
+                if (selected) onLabel(CategoryUnderline(it.positionInParent().x + width / 2f,
+                    width * CATEGORY_UNDERLINE_RATIO))
+            },
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+    }
+}
 
 internal data class CategoryUnderline(val centerX: Float, val width: Float)
 
@@ -121,14 +186,7 @@ internal fun <T : Any> CategoryTabStrip(
             .then(if (scrollable) Modifier.horizontalScroll(scroll) else Modifier)
             .drawBehind {
                 if (!placed || width.value <= 0f) return@drawBehind
-                val w = width.value
-                val h = 3.5.dp.toPx()
-                drawRoundRect(
-                    color = indicatorColor,
-                    topLeft = Offset(centerX.value - w / 2f, size.height - h - 2.dp.toPx()),
-                    size = Size(w, h),
-                    cornerRadius = CornerRadius(h / 2f, h / 2f)
-                )
+                drawTabUnderline(indicatorColor, centerX.value, width.value)
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -337,7 +395,7 @@ private fun <T : Any> CategoryTabStripScope<T>.CategoryDropdownTab(
 @Composable
 internal fun RecommendationTabs(current: Channel, modifier: Modifier, select: (Channel) -> Unit) {
     CategoryTabStrip(current, modifier) {
-        listOf(Channel.HOME, Channel.HOT).forEach { tab ->
+        listOf(Channel.HOME, Channel.HOT, Channel.RANK).forEach { tab ->
             CategoryTab(tab, tab.label, current == tab) { select(tab) }
         }
     }

@@ -279,8 +279,10 @@ internal class Account(
     private suspend fun fetch(url: String, auth: String? = null, fields: Map<String, String>? = null,
                               owner: WebRequests = web): Pair<JSONObject,List<Cookie>> {
         val stamp = owner.verificationStamp()
-        val profileRequest = fields == null && url.startsWith("$API/") && isProfileEndpoint(url.toHttpUrl())
-        val client = if (profileRequest) owner.clientCookies() else ""
+        // Ranking must use the same web context as the navigation request that supplied its WBI keys.
+        val useContext = fields == null && url.startsWith("$API/") &&
+            url.toHttpUrl().let { isProfileEndpoint(it) || isRankEndpoint(it) }
+        val client = if (useContext) owner.clientCookies() else ""
         owner.checkSession()
         if (auth != null && auth != owner.auth) throw CancellationException()
         return try {

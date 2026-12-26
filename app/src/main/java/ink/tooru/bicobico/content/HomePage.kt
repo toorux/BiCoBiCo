@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.content
 
 import android.content.Context
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.verticalScroll
@@ -201,14 +202,15 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     }
     val feeds = homeState.feeds
     val section = if (channel == Channel.HOME) homeState.recommendationTab else channel
-    val feed = feeds.getValue(section)
+    val zone = homeState.rankZone.takeIf { section == Channel.RANK }
+    val feed = if (zone == null) feeds.getValue(section) else homeState.rankFeeds.getOrPut(zone) { Feed() }
     val control = key(section,feed) { rememberRefreshControl() }
     val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
     val inspect: (Clip) -> Unit = { clip ->
         if (!clip.live && (clip.season > 0 || clip.episode > 0)) homeState.season = clip else open(clip)
     }
-    val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT } }
+    val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT || it == Channel.RANK } }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !hidden && !navigation.homeHidden
     val tabWidth = 72.dp
@@ -285,6 +287,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                     val searches = context.getSharedPreferences(viewingPreferences(account.recommendationId),0)
                     SearchPage(account,searches,inspect,search.term) { navigation.search = null }
                 } else HomeSection(section,feed,control,account,recent,inspect,navigation.playingClip?.title,showPlayer,
+                    zone, { homeState.rankZone = it },
                     browse = { cards ->
                         val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
                         val cursor = if (section == Channel.HOME) feed.recommendationIndex else feed.loaded + 1
@@ -368,6 +371,7 @@ private fun NowPlaying(title: String,showPlayer: () -> Unit) {
 @Composable
 private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,account: Account,
                         recent: List<Clip>,open: (Clip) -> Unit,playerTitle: String?,showPlayer: () -> Unit,
+                        zone: RankZone?, selectZone: (RankZone) -> Unit,
                         browse: (List<Clip>) -> Unit, selectRecommendation: (Channel) -> Unit) {
     if (channel == Channel.MINE || channel == Channel.FEED) {
         CompositionLocalProvider(LocalRefresh provides control) {
@@ -421,6 +425,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             feed.loading = true
             var liveCount: Int? = null
             val items = when {
+                zone != null -> account.ranking(zone)
                 channel == Channel.HOME -> {
                     val index = homeRequestIndex(feed.page,feed.recommendationIndex)
                     account.recommendations(index,feed.page > 1)
@@ -442,7 +447,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 else -> Bili.catalog(account,channel,feed.page,feed.sort)
             }
             val cards = mergePage(channel,feed.page,feed.cards,items,feed.pageIndex)
-            feed.finished = items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
+            feed.finished = zone != null || items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
                 (live && (!followed || liveCount?.let { cards.size >= it } == true)) || (cinema && items.size < 24)
             if (feed.page == 1) feed.state.requestScrollToItem(0)
             feed.cards = cards
@@ -474,6 +479,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             val title = when (channel) {
                 Channel.HOT -> "全站热门"
+                Channel.RANK -> "分区排行"
                 Channel.HOME -> if (account.homeWeb.auth != null) "为你推荐" else "游客推荐"
                 Channel.LIVE -> "正在直播"
                 Channel.SERIES -> "番剧"
@@ -483,7 +489,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             }
             Text(title, color = primary, fontWeight = FontWeight.Bold, fontSize = 26.sp)
             when {
-                channel == Channel.HOME || channel == Channel.HOT -> RecommendationTabs(channel, Modifier.weight(1f)) { tab ->
+                channel == Channel.HOME || channel == Channel.HOT || zone != null -> RecommendationTabs(channel, Modifier.weight(1f)) { tab ->
                     if (channel == tab) control.reselect() else selectRecommendation(tab)
                 }
                 channel == Channel.SERIES -> SeriesTabs(feed.sort, Modifier.weight(1f)) { sort ->
@@ -529,80 +535,115 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             Box(Modifier.padding(horizontal = 32.dp)) {
                 CinemaFilters(account,feed.cinema,feed.filters,feed.refresh) { feed.filters = it; reset() }
             }
-        PullRefresh(enabled = !feed.loading,control = control,refreshing = feed.loading && feed.page == 1 && feed.refresh > 0,
-            refresh = ::refresh) {
-            if (cards.isEmpty() && (feed.cards.isEmpty() || feed.finished)) {
-                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-                    Notice(feed.error ?: when {
-                            feed.loading -> "正在获取内容…"
-                            followed -> "关注的主播暂未开播"
-                            cinema && feed.cinema == CinemaCategory.FOLLOW -> "还没有追剧，打开影片即可添加"
-                            cinema -> "没有符合条件的影片，试试其他筛选条件"
-                            else -> "暂无内容"
-                        },
-                        if (feed.error != null) control::refresh else null)
-                }
-            } else {
-                RefreshViewport(feed.state)
-                val end = rememberPageEnd(feed.state, cards.size, feed.refresh)
-                val cardWidth = when (channel) {
-                    Channel.SERIES, Channel.CINEMA -> 147.dp
-                    Channel.HOT -> 430.dp
-                    else -> 230.dp
-                }
-                if (homePrefs != null) {
-                    val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
-                    val limit by remember(feed,gap) { derivedStateOf {
-                        val layout = feed.state.layoutInfo
-                        val size = layout.visibleItemsInfo.firstOrNull { it.contentType == Channel.HOME }?.size
-                        if (size == null) 0 else twoScreenCount(layout.viewportSize.width,
-                            layout.viewportSize.height,size.width,size.height,gap)
-                    } }
-                    LaunchedEffect(feed,cards,limit) {
-                        if (limit <= 0 || cards.isEmpty()) return@LaunchedEffect
-                        val first = cards.take(limit)
-                        if (first == feed.savedHome?.cards) return@LaunchedEffect
-                        val snapshot = HomeRecommendations(first,feed.recommendationIndex)
-                        val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            snapshot.encode()
+        Row(Modifier.fillMaxSize()) {
+            if (zone != null) RankSidebar(zone, select = {
+                if (it == zone) control.reselect() else selectZone(it)
+            }) {
+                Image(painterResource(it.logo), contentDescription = null, modifier = Modifier.size(32.dp))
+            }
+            key(feed) {
+                PullRefresh(enabled = !feed.loading,control = control,refreshing = feed.loading && feed.page == 1 && feed.refresh > 0,
+                    refresh = ::refresh) {
+                    if (cards.isEmpty() && (feed.cards.isEmpty() || feed.finished)) {
+                        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                            Notice(feed.error ?: when {
+                                    feed.loading -> "正在获取内容…"
+                                    followed -> "关注的主播暂未开播"
+                                    cinema && feed.cinema == CinemaCategory.FOLLOW -> "还没有追剧，打开影片即可添加"
+                                    cinema -> "没有符合条件的影片，试试其他筛选条件"
+                                    else -> "暂无内容"
+                                },
+                                if (feed.error != null) control::refresh else null)
                         }
-                        homePrefs.edit().putString("homeRecommendations",json).apply()
-                        feed.savedHome = snapshot
-                    }
-                }
-                LazyVerticalGrid(GridCells.Adaptive(cardWidth), state = feed.state,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 36.dp)) {
-                    if (feed.error != null && feed.page == 1) item(span = { GridItemSpan(maxLineSpan) }) {
-                        Notice(feed.error.orEmpty(),control::refresh)
-                    }
-                    if (live && feed.group == LIVE_HOME && feed.following.isNotEmpty())
-                        item(key = "on-air", span = { GridItemSpan(maxLineSpan) }) {
-                            LiveFollowing(feed.following.filterNot { "mid:${it.mid}" in account.hidden || it.key in account.hidden },open)
+                    } else {
+                        RefreshViewport(feed.state)
+                        val end = rememberPageEnd(feed.state, cards.size, feed.refresh)
+                        val cardWidth = when (channel) {
+                            Channel.SERIES, Channel.CINEMA -> 147.dp
+                            Channel.HOT -> 430.dp
+                            Channel.RANK -> if (zone?.seasonType != 0) 147.dp else 430.dp
+                            else -> 230.dp
                         }
-                    if (timetable && feed.days.isNotEmpty()) item(key = "calendar", span = { GridItemSpan(maxLineSpan) }) {
-                        SeriesCalendar(feed.days, feed.date, { feed.date = it }, open)
-                    }
-                    items(cards, key = { it.key }, contentType = { channel }) { c ->
-                        if (channel == Channel.HOT) PopularCard(c) { open(c) }
-                        else CoverCard(c) { open(c) }
-                    }
-                    item(key = end.key, span = { GridItemSpan(maxLineSpan) }) {
-                        when {
-                            feed.error != null && feed.page > 1 -> Notice(feed.error.orEmpty()) { feed.refresh++ }
-                            feed.loading && feed.page > 1 -> Notice("正在加载…")
-                            !feed.finished && !feed.loading && feed.error == null && feed.loaded == feed.page ->
-                                end.LoadMore(feed.page) {
-                                    feed.loading = true
-                                    feed.page++
+                        if (homePrefs != null) {
+                            val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
+                            val limit by remember(feed,gap) { derivedStateOf {
+                                val layout = feed.state.layoutInfo
+                                val size = layout.visibleItemsInfo.firstOrNull { it.contentType == Channel.HOME }?.size
+                                if (size == null) 0 else twoScreenCount(layout.viewportSize.width,
+                                    layout.viewportSize.height,size.width,size.height,gap)
+                            } }
+                            LaunchedEffect(feed,cards,limit) {
+                                if (limit <= 0 || cards.isEmpty()) return@LaunchedEffect
+                                val first = cards.take(limit)
+                                if (first == feed.savedHome?.cards) return@LaunchedEffect
+                                val snapshot = HomeRecommendations(first,feed.recommendationIndex)
+                                val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                    snapshot.encode()
                                 }
+                                homePrefs.edit().putString("homeRecommendations",json).apply()
+                                feed.savedHome = snapshot
+                            }
+                        }
+                        LazyVerticalGrid(GridCells.Adaptive(cardWidth), state = feed.state,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 36.dp)) {
+                            if (feed.error != null && feed.page == 1) item(span = { GridItemSpan(maxLineSpan) }) {
+                                Notice(feed.error.orEmpty(),control::refresh)
+                            }
+                            if (live && feed.group == LIVE_HOME && feed.following.isNotEmpty())
+                                item(key = "on-air", span = { GridItemSpan(maxLineSpan) }) {
+                                    LiveFollowing(feed.following.filterNot { "mid:${it.mid}" in account.hidden || it.key in account.hidden },open)
+                                }
+                            if (timetable && feed.days.isNotEmpty()) item(key = "calendar", span = { GridItemSpan(maxLineSpan) }) {
+                                SeriesCalendar(feed.days, feed.date, { feed.date = it }, open)
+                            }
+                            items(cards, key = { it.key }, contentType = { channel }) { c ->
+                                if (channel == Channel.HOT || (channel == Channel.RANK && c.season == 0L)) PopularCard(c) { open(c) }
+                                else CoverCard(c) { open(c) }
+                            }
+                            item(key = end.key, span = { GridItemSpan(maxLineSpan) }) {
+                                when {
+                                    feed.error != null && feed.page > 1 -> Notice(feed.error.orEmpty()) { feed.refresh++ }
+                                    feed.loading && feed.page > 1 -> Notice("正在加载…")
+                                    !feed.finished && !feed.loading && feed.error == null && feed.loaded == feed.page ->
+                                        end.LoadMore(feed.page) {
+                                            feed.loading = true
+                                            feed.page++
+                                        }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+// Official /x/v2/region/index logos use legacy IDs, separate from ranking RIDs.
+private val RankZone.logo: Int get() = when (this) {
+    RankZone.ALL -> R.drawable.rank_all
+    RankZone.ANIME -> R.drawable.rank_anime
+    RankZone.DOMESTIC -> R.drawable.rank_domestic
+    RankZone.ANIMATION -> R.drawable.rank_animation
+    RankZone.MUSIC -> R.drawable.rank_music
+    RankZone.DANCE -> R.drawable.rank_dance
+    RankZone.GAME -> R.drawable.rank_game
+    RankZone.KNOWLEDGE -> R.drawable.rank_knowledge
+    RankZone.TECH -> R.drawable.rank_tech
+    RankZone.SPORTS -> R.drawable.rank_sports
+    RankZone.CAR -> R.drawable.rank_car
+    RankZone.FOOD -> R.drawable.rank_food
+    RankZone.ANIMAL -> R.drawable.rank_animal
+    RankZone.KICHIKU -> R.drawable.rank_kichiku
+    RankZone.FASHION -> R.drawable.rank_fashion
+    RankZone.ENTERTAINMENT -> R.drawable.rank_entertainment
+    RankZone.FILM -> R.drawable.rank_film
+    RankZone.DOCUMENTARY -> R.drawable.rank_documentary
+    RankZone.MOVIE -> R.drawable.rank_movie
+    RankZone.TV -> R.drawable.rank_tv
+    RankZone.VARIETY -> R.drawable.rank_variety // 综艺 has no logo of its own. Use 放映厅.
 }
 
 @Composable
