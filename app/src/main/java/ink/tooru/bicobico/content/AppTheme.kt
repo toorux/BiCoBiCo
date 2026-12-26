@@ -6,11 +6,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.RectangleShape
@@ -62,6 +64,8 @@ private fun SharedPreferences.themeSettings() = ThemeSettings(
     getInt("nightEnd",7 * 60).coerceIn(0,1439)
 )
 
+internal val SakuraPink = Color(0xFFFB7299)
+
 private val LocalSettings = compositionLocalOf { ThemeSettings() }
 private val LocalTint = compositionLocalOf { Color.Transparent }
 
@@ -69,6 +73,22 @@ private val LocalTint = compositionLocalOf { Color.Transparent }
 internal fun Modifier.themeSurface(shape: Shape = RectangleShape): Modifier {
     val tint = LocalTint.current
     return if (tint == Color.Transparent) this else background(tint,shape)
+}
+
+@Composable
+internal fun Modifier.playerBarGlass(shape: Shape): Modifier {
+    val tint = LocalTint.current
+    val dark = primary.red > .5f
+    val veil = when {
+        tint != Color.Transparent -> tint.copy(alpha = tint.alpha * .36f)
+        dark -> Color(0xFF0A0C14).copy(alpha = .14f)
+        else -> Color.White.copy(alpha = .12f)
+    }
+    val rim = Brush.verticalGradient(
+        if (dark) listOf(Color.White.copy(alpha = .24f), Color.White.copy(alpha = .06f))
+        else listOf(Color.White.copy(alpha = .58f), Color.White.copy(alpha = .16f))
+    )
+    return background(veil,shape).border(1.dp,rim,shape)
 }
 
 @Composable

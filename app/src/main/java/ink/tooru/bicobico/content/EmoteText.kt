@@ -31,7 +31,7 @@ import ink.tooru.bicobico.player.Playback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
-internal val vipOutline = Brush.horizontalGradient(listOf(Color(0xFFF2509E),Color(0xFF308BCD)))
+internal val vipOutline = Brush.horizontalGradient(listOf(SakuraPink,Color(0xFF308BCD)))
 internal val BulletInk.colored: Boolean get() = rgb != null && rgb in 0 until 0xffffff
 internal fun BulletInk.foreground(default: Color): Color =
     if (colored) Color(rgb!! or 0xff000000.toInt()) else default

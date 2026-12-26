@@ -606,11 +606,6 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
     when (category) {
         0 -> {
             Group("画面与播放") {
-                if (feed == null) {
-                    DropdownSetting("播放控制样式",opts.multiLineControls,listOf(false,true),
-                        { if (it) "多行" else "单行" },opts::changeControlStyle)
-                    Separator()
-                }
                 DropdownSetting("播放控制栏模式",opts.autoHideControls,listOf(false,true),
                     { if (it) "自动隐藏" else "常驻" },opts::changeAutoHideControls)
                 if (opts.autoHideControls) {

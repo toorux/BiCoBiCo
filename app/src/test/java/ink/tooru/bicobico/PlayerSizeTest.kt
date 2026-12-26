@@ -92,9 +92,10 @@ class PlayerSizeTest {
 
     @Test fun sideWindowsStopAboveOverhangingControlsAndOtherwiseReachTheirBottom() {
         val layout = PlayerSize(504,896)
+        val fullBarBottom = 504 + PlayerSize.BAR_GAP + 104
         assertEquals(504,layout.sideHeight(897,104,true))
-        assertEquals(616,layout.sideHeight(896,104,true))
-        assertEquals(616,layout.barBottom(104,true))
+        assertEquals(fullBarBottom,layout.sideHeight(896,104,true))
+        assertEquals(fullBarBottom,layout.barBottom(104,true))
         assertEquals(596,layout.barBottom(56,false))
         assertEquals(596,layout.sideHeight(810,56,false))
         assertEquals(504,layout.sideHeight(0,0,false))
@@ -288,5 +289,22 @@ class PlayerSizeTest {
         assertEquals(1,state.right)
         state.toggleFocus(1400,21f/9)
         assertTrue(PlayerSize.fit(state.focusHeight!!,21f/9).width <= 2700)
+    }
+
+    @Test fun stackedBarEnforcesMinimumWidthAndSidePanelsAvoidOverhang() {
+        assertEquals(580,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = false,hasNavigation = false))
+        assertEquals(600,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = true,hasNavigation = false))
+        assertEquals(672,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = false,hasNavigation = true))
+        assertEquals(684,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = true,hasNavigation = true))
+        assertEquals(740,ink.tooru.bicobico.content.stackedBarWidth(1200,live = false,hasReturnHome = true,hasNavigation = false))
+        assertEquals(492,ink.tooru.bicobico.content.stackedBarWidth(400,live = true,hasReturnHome = true,hasNavigation = false))
+        val narrow = PlayerSize.fit(480,1f)
+        val barWidth = ink.tooru.bicobico.content.stackedBarWidth(narrow.windowWidth,live = false,hasReturnHome = true,hasNavigation = false)
+        assertTrue(narrow.barOverhangs(barWidth))
+        assertEquals(narrow.height,narrow.sideHeight(barWidth,96,belowPicture = true,matchPicture = false))
+        val wide = PlayerSize.fit(520,16f/9)
+        val wideBar = ink.tooru.bicobico.content.stackedBarWidth(wide.windowWidth,live = false,hasReturnHome = true,hasNavigation = false)
+        assertFalse(wide.barOverhangs(wideBar))
+        assertEquals(wide.barBottom(96,true),wide.sideHeight(wideBar,96,belowPicture = true,matchPicture = false))
     }
 }

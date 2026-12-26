@@ -250,7 +250,7 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
                                 Text(label,color = Color.Black,fontSize = 21.sp,fontWeight = FontWeight.Bold,
                                     maxLines = 1,overflow = TextOverflow.Ellipsis)
                                 if (enabled) Text(label,highlight.clearAndSetSemantics {}.background(Color.White),
-                                    color = Color(0xFFB92E61),fontSize = 21.sp,fontWeight = FontWeight.Bold,
+                                    color = SakuraPink,fontSize = 21.sp,fontWeight = FontWeight.Bold,
                                     maxLines = 1,overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -447,7 +447,7 @@ private fun SeasonEpisode(ep: Clip, selected: Boolean, pick: () -> Unit) {
             .then(if (selected) Modifier.border(3.dp,pink,shape) else Modifier)) {
             if (ep.cover.isNotBlank()) ListImage(ep.cover,Modifier.fillMaxSize(),600)
             if (selected || ep.badge.isNotBlank()) Text(if (selected) "已选" else ep.badge,
-                Modifier.padding(10.dp).background(if (selected) Color(0xFFB92E61) else Color.Black.copy(.66f),CircleShape)
+                Modifier.padding(10.dp).background(if (selected) SakuraPink else Color.Black.copy(.66f),CircleShape)
                     .padding(10.dp,4.dp),color = Color.White,fontSize = 14.sp,fontWeight = FontWeight.Medium)
             if (ep.duration > 0) Text(timeLabel(ep.duration),Modifier.align(Alignment.BottomEnd).padding(9.dp)
                 .background(Color.Black.copy(.7f),RoundedCornerShape(6.dp)).padding(7.dp,3.dp),color = Color.White,fontSize = 14.sp)

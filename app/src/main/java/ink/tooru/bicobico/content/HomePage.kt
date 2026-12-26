@@ -58,7 +58,7 @@ import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
 import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.CancellationException
 
-internal val pink @Composable get() = if (primary.red > 0.5f) Color(0xFFFF9EBE) else Color(0xFFAF245C) // design-style: fixed-figma-color BiCoBiCo screenshot tryGesture13.png · app accent
+internal val pink @Composable get() = SakuraPink
 internal val primary @Composable get() = PicoTheme.colorScheme.labelPrimary
 internal val panelBacking @Composable get() = if (primary.red > .5f) Color.Black.copy(.90f) else Color.White.copy(.92f)
 internal val secondary @Composable get() = PicoTheme.colorScheme.labelSecondary
@@ -760,7 +760,7 @@ private fun CoverArtwork(c: Clip, preview: PreviewFocus) {
         if (c.season > 0 && c.badge.isNotBlank()) {
             Text(c.badge, color = Color.White, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                    .background(Color(0xE6BC3A66), RoundedCornerShape(7.dp)).padding(7.dp,3.dp)) // design-style: fixed-figma-color BiCoBiCo screenshot seriesPadFinal.png · selected filter and cover badge
+                    .background(SakuraPink.copy(alpha = .90f), RoundedCornerShape(7.dp)).padding(7.dp,3.dp))
         }
         if (!history && !c.live && c.season == 0L && c.episode == 0L) {
             if (c.duration > 0) Text(timeLabel(c.duration),color = Color.White,fontSize = 14.sp,

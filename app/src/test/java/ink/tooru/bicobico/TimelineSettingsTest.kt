@@ -47,27 +47,15 @@ class TimelineSettingsTest {
         assertEquals(wheel.copy(mode = GestureMode.TRADITIONAL),PlaybackOptions(prefs).gestures)
     }
 
-    @Test fun multiLineControlsAreEnabledByDefaultAndRemainUserSelectable() {
-        val prefs = preferences()
-        assertTrue(PlaybackOptions(prefs).multiLineControls)
-        PlaybackOptions(prefs).changeControlStyle(false)
-        assertFalse(PlaybackOptions(prefs).multiLineControls)
-        PlaybackOptions(prefs).changeControlStyle(true)
-        assertTrue(PlaybackOptions(prefs).multiLineControls)
-    }
-
-    @Test fun controlsStayVisibleByDefaultAndRememberVisibilitySeparatelyFromRowStyle() {
+    @Test fun controlsStayVisibleByDefaultAndRememberVisibility() {
         val prefs = preferences()
         val options = PlaybackOptions(prefs)
         assertFalse(options.autoHideControls)
         options.changeAutoHideControls(true)
-        options.changeControlStyle(false)
         val reopened = PlaybackOptions(prefs)
         assertTrue(reopened.autoHideControls)
-        assertFalse(reopened.multiLineControls)
         reopened.changeAutoHideControls(false)
         assertFalse(PlaybackOptions(prefs).autoHideControls)
-        assertFalse(PlaybackOptions(prefs).multiLineControls)
     }
 
     @Test fun sidePanelsDefaultToFullHeightAndRememberAlignmentAcrossControlModes() {

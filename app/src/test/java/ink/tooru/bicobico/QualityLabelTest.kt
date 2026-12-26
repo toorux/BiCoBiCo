@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.content
 
+import ink.tooru.bicobico.R
 import ink.tooru.bicobico.data.Stream
 import ink.tooru.bicobico.data.qualityLabel
 import org.junit.Assert.assertEquals
@@ -33,5 +34,23 @@ class QualityLabelTest {
         assertEquals("杜比视界",qualityLabel(126))
         assertEquals("HDR",qualityLabel(125))
         assertEquals("智能修复",qualityLabel(100))
+    }
+
+    @Test fun qualityIconMatchesFormatFamily() {
+        assertEquals(R.drawable.ic_quality_8k,qualityIcon(stream(127)))
+        assertEquals(R.drawable.ic_quality_dv,qualityIcon(stream(126)))
+        assertEquals(R.drawable.ic_quality_hdr,qualityIcon(stream(125)))
+        assertEquals(R.drawable.ic_quality_hdr,qualityIcon(stream(129)))
+        assertEquals(R.drawable.ic_quality_4k,qualityIcon(stream(120)))
+        assertEquals(R.drawable.ic_quality_60p,qualityIcon(stream(116)))
+        assertEquals(R.drawable.ic_quality_fhd_plus,qualityIcon(stream(112)))
+        assertEquals(R.drawable.ic_quality_ai,qualityIcon(stream(100)))
+        assertEquals(R.drawable.ic_quality_fhd,qualityIcon(stream(80)))
+        assertEquals(R.drawable.ic_quality_720,qualityIcon(stream(74)))
+        assertEquals(R.drawable.ic_quality_720,qualityIcon(stream(64)))
+        assertEquals(R.drawable.ic_quality_480,qualityIcon(stream(32)))
+        assertEquals(R.drawable.ic_quality_360,qualityIcon(stream(16)))
+        assertEquals(R.drawable.ic_quality_240,qualityIcon(stream(6)))
+        assertEquals(R.drawable.ic_quality_hd,qualityIcon(null))
     }
 }

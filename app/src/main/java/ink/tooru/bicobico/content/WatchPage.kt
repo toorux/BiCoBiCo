@@ -544,10 +544,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val detachedBar = opts.autoHideControls
     val layout = PlayerSize.fit(panels.focusHeight ?: pictureHeight,aspect,detachedBar)
     val portrait = sourceAspect < 1f || aspect < 1f
-    val multiLine = feed != null || (opts.multiLineControls && !portrait)
-    val controls = layout.controlsFor(portrait)
-    val stacked = multiLine && !panels.locked
-    val belowPicture = detachedBar || stacked || (portrait && !panels.locked)
+    val belowPicture = detachedBar || !panels.locked
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     val barWidth = with(density) { barSize.width.toDp().value.roundToInt() }
     val barHeight = with(density) { barSize.height.toDp().value.roundToInt() }
@@ -593,7 +590,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val previousPart = parts.getOrNull(currentIndex - 1)
     val showParts = parts.size > 1 && currentIndex >= 0
     val navigationButtons = when {
-        clip.live || !multiLine -> null
+        clip.live -> null
         feed != null -> PlayerNavigation(
             previous = if (feed.queue.history.size > 1) feed::back else null,
             next = if (feed.queue.upcoming.isNotEmpty()) ({ feed.advance() }) else null
@@ -618,7 +615,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     val qualityMenu: @Composable () -> Unit = {
-        val inset = if (stacked) layout.stackedMenuInset(barWidth).dp else null
+        val inset = if (!panels.locked) layout.stackedMenuInset(barWidth).dp else null
         QualityMenu(input,active,source.live,inset,opts.audioQuality,::switchQuality) { retry(it) }
     }
     val stageNavigator = LocalSpatialNavigator.current
@@ -764,25 +761,11 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (category == 0 && !clip.live && !multiLine &&
-                        controls.timelineWidth < (if (account.autoHideHome) 190 else 142)) Timeline(session, width = 296)
-                    if (category == 0 && !clip.live && !controls.showSkips) {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
-                            Tool(R.drawable.ic_skip_back_10,"后退 10 秒",active) { session?.seek(session.position - 10000) }
-                            Tool(R.drawable.ic_skip_forward_10,"前进 10 秒",active) { session?.seek(session.position + 10000) }
-                        }
-                    }
-                    if (category == 0 && !controls.showExtras) Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
-                        stereoTool()
-                        formatTool()
-                        VolumeTool(session,active)
-                        danTool()
-                    }
                     if (conversionFailed) Text("实时转换不可用，已恢复 2D", color = pink)
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
                     PlaybackSettings(panels,category,framing,session,clip.live,opts,videoSpeed,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
                         input,ordinary,selectedLine,::selectLine,
-                        feed,barOverhangs = barWidth > layout.windowWidth,openCommunitySettings = { communityOpen = true })
+                        feed,barOverhangs = layout.barOverhangs(barWidth),openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
                         SettingHint(archive.failure ?: if (archive.filtered) "没有符合显示条件的弹幕" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
                 }
@@ -1035,24 +1018,21 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(10f)) {
         key(maxWidth) {
             if (immersive) {
-                com.pico.spatial.ui.design.windows.Toolbar {
-                    if ((!active || session.recovering) && failure == null) LoadingTool()
-                    else Tool(if (session.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-                        if (session.playing) "暂停" else "播放") { session.toggle() }
-                    if (!source.live) Timeline(session,300)
-                    Box {
-                        var formatOpen by remember(clip.key) { mutableStateOf(false) }
-                        Tool(R.drawable.ic_video_format,"全景设置",selected = formatOpen) { formatOpen = true }
-                        if (formatOpen) FormatPopup(session.stageFormat,session,portrait,
-                            { formatOpen = false },{ toggleStage() }) { choice ->
-                            if (choice == null) session.look(ViewAngle())
-                            else session.changeStageFormat(choice)
+                ImmersivePlayerTools(session,active,source.live,
+                    loading = (!active || session.recovering) && failure == null,
+                    formatTool = {
+                        Box {
+                            var formatOpen by remember(clip.key) { mutableStateOf(false) }
+                            Tool(R.drawable.ic_video_format,"全景设置",selected = formatOpen) { formatOpen = true }
+                            if (formatOpen) FormatPopup(session.stageFormat,session,portrait,
+                                { formatOpen = false },{ toggleStage() }) { choice ->
+                                if (choice == null) session.look(ViewAngle())
+                                else session.changeStageFormat(choice)
+                            }
                         }
-                    }
-                    Tool(R.drawable.ic_player_focus_exit,"退出全景",selected = true) { toggleStage() }
-                }
-            } else PlayerTools(session,active,source.live,controls,settings = settingsVisible,focused = focused,locked = panels.locked,
-                stacked = stacked, belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
+                    },exitImmersive = { toggleStage() })
+            } else PlayerTools(session,active,source.live,layout,settings = settingsVisible,focused = focused,locked = panels.locked,
+                belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
                 bottomTiltDegrees = opts.playerBarTiltDegrees,
                 returnHome = returnHome,
                 unlock = { panels.locked = false },

@@ -110,12 +110,6 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
             .putString("wheelDistance",next.distance.name).apply()
     }
 
-    var multiLineControls by mutableStateOf(prefs.getBoolean("multiLineControls",true))
-        private set
-    fun changeControlStyle(multiLine: Boolean) {
-        multiLineControls = multiLine
-        prefs.edit().putBoolean("multiLineControls",multiLine).apply()
-    }
     var autoHideControls by mutableStateOf(prefs.getBoolean("autoHideControls",false))
         private set
     fun changeAutoHideControls(enabled: Boolean) {

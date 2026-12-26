@@ -138,7 +138,7 @@ internal fun TopTimeline(player: Playback, timeline: VideoTimeline, state: Playe
                         if (chapter != null) state.jump(chapter) else player.seek(position)
                     }
                 })
-            val accent = Color(0xFFFF398C)
+            val accent = SakuraPink
             @Composable
             fun Tick(t: Long, color: Color, modifier: Modifier = Modifier) {
                 Spacer(modifier.offset(x=x(t)-.5.dp,y= -gap-1.5.dp)

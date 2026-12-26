@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -31,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,8 +56,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pico.spatial.core.platform.SpatialBuild
 import com.pico.spatial.ui.design.*
 import com.pico.spatial.ui.design.windows.*
+import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.tween as hoverTween
 import com.pico.spatial.ui.foundation.tooltip
 import com.pico.spatial.ui.graphics.TooltipDirection
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
@@ -145,28 +153,53 @@ internal fun PlayerPopup(content: @Composable () -> Unit) {
 
 internal val LocalToolTipDirection = staticCompositionLocalOf { TooltipDirection.Bottom }
 
+private val PLAYER_BAR_RADIUS = 30.dp
+
+internal fun stackedBarWidth(windowWidth: Int, live: Boolean, hasReturnHome: Boolean, hasNavigation: Boolean): Int {
+    val minimum = when {
+        live && hasReturnHome -> 492
+        live -> 448
+        hasReturnHome && hasNavigation -> 684
+        hasNavigation -> 672
+        hasReturnHome -> 600
+        else -> 580
+    }
+    return (windowWidth * .8f).roundToInt().coerceIn(minimum,maxOf(740,minimum))
+}
+
+@Composable
+private fun barContentColor(enabled: Boolean, selected: Boolean): Color = when {
+    selected -> pink
+    enabled && LocalPlayerBar.current && primary.red < .5f -> primary.copy(alpha = primary.alpha * .82f)
+    else -> primary
+}
+
+@Composable
+private fun BarDivider() {
+    Spacer(Modifier.padding(horizontal = 3.dp).width(1.dp).height(18.dp).background(primary.copy(.14f)))
+}
+
 @Composable
 internal fun Tool(icon: Int, label: String, enabled: Boolean = true, selected: Boolean = false,
-                  description: String = "", click: () -> Unit) {
-    ToolButton(label,enabled,selected,click,description) {
-        Icon(painterResource(icon), null, Modifier.size(if (LocalPlayerBar.current) 23.dp else 20.dp))
+                  description: String = "", iconSize: Dp? = null, buttonSize: Dp? = null,
+                  containerColor: Color = Color.Transparent, click: () -> Unit) {
+    ToolButton(label,enabled,selected,click,description,buttonSize,containerColor) {
+        val size = iconSize ?: if (LocalPlayerBar.current) 21.dp else 20.dp
+        Icon(painterResource(icon), null, Modifier.size(size))
     }
 }
 
 @Composable
 private fun ToolButton(label: String, enabled: Boolean, selected: Boolean, click: () -> Unit,
-                       description: String = "", content: @Composable () -> Unit) {
+                       description: String = "", buttonSize: Dp? = null,
+                       containerColor: Color = Color.Transparent, content: @Composable () -> Unit) {
     IconButton(onClick = click, shape = CircleShape, enabled = enabled,
         modifier = Modifier.clip(CircleShape)
             .semantics { contentDescription = if (description.isEmpty()) label else "$label，$description" }
             .tooltip(text = label,description = description,direction = LocalToolTipDirection.current),
-        size = IconButtonDefaults.iconButtonSize(if (LocalPlayerBar.current) 48.dp else 38.dp),
+        size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) 40.dp else 38.dp),
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = Color.Transparent, contentColor = when {
-                selected -> pink
-                enabled && LocalPlayerBar.current && primary.red < .5f -> primary.copy(alpha = primary.alpha * .80f)
-                else -> primary
-            })) {
+            containerColor = containerColor, contentColor = barContentColor(enabled,selected))) {
         content()
     }
 }
@@ -178,15 +211,17 @@ internal fun LoadingTool(label: String = "正在加载视频") {
         infiniteRepeatable(tween(760,easing = LinearEasing)),label = "播放加载旋转")
     IconButton(onClick = {}, shape = CircleShape,
         modifier = Modifier.clip(CircleShape).tooltip(text = label,direction = LocalToolTipDirection.current),
-        size = IconButtonDefaults.iconButtonSize(if (LocalPlayerBar.current) 48.dp else 38.dp),
-        colors = IconButtonDefaults.iconButtonColors(contentColor = primary)) {
-        Icon(painterResource(R.drawable.ic_refresh),label,Modifier.size(if (LocalPlayerBar.current) 23.dp else 20.dp).rotate(angle))
+        size = IconButtonDefaults.iconButtonSize(if (LocalPlayerBar.current) 46.dp else 38.dp),
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (LocalPlayerBar.current) primary.copy(.10f) else Color.Transparent,
+            contentColor = primary)) {
+        Icon(painterResource(R.drawable.ic_refresh),label,Modifier.size(if (LocalPlayerBar.current) 22.dp else 20.dp).rotate(angle))
     }
 }
 
 @Composable
 internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize,
-                         stacked: Boolean, belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
+                         belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
                          bottomTiltDegrees: Int, returnHome: (() -> Unit)?,
                          settings: Boolean, focused: Boolean, locked: Boolean, unlock: () -> Unit, toggleFocus: () -> Unit,
                          reconnect: () -> Unit, toggleSettings: () -> Unit, settingsContent: @Composable () -> Unit,
@@ -194,22 +229,25 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                          loading: Boolean = false) {
     PlayerBarWindow(belowPicture, layout, bottomTiltDegrees, bar) {
         CompositionLocalProvider(LocalPlayerBar provides true) {
-            val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(24.dp))
-                .observeBarActivity(bar).padding(4.dp)
-            val showSkips = stacked || layout.showSkips
+            val baseSurface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(PLAYER_BAR_RADIUS))
+                .observeBarActivity(bar)
             val homeTool: @Composable () -> Unit = {
                 if (returnHome != null) Tool(R.drawable.ic_arrow_left,"返回主窗口",click = returnHome)
             }
             val transport: @Composable () -> Unit = {
-                if (live) RefreshButton("重新连接直播", onClick = reconnect)
-                else if (navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
-                if (!live && showSkips) Tool(R.drawable.ic_skip_back_10, "后退 10 秒", active) { p?.seek(p.position - 10000) }
-                val playing = p?.playing == true
-                if (loading) LoadingTool()
-                else Tool(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-                    when { playing -> "暂停"; p?.ended == true -> "重播"; else -> "播放" }, active) { p?.toggle() }
-                if (!live && showSkips) Tool(R.drawable.ic_skip_forward_10, "前进 10 秒", active) { p?.seek(p.position + 10000) }
-                if (navigation != null) Tool(R.drawable.ic_player_next,"下一个",navigation.next != null) { navigation.next?.invoke() }
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (live) RefreshButton("重新连接直播", onClick = reconnect)
+                    else if (navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
+                    if (!live) Tool(R.drawable.ic_skip_back_10, "后退 10 秒", active, iconSize = 20.dp) { p?.seek(p.position - 10000) }
+                    val playing = p?.playing == true
+                    if (loading) LoadingTool()
+                    else Tool(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+                        when { playing -> "暂停"; p?.ended == true -> "重播"; else -> "播放" },
+                        active, iconSize = 24.dp, buttonSize = 46.dp, containerColor = primary.copy(.10f)) { p?.toggle() }
+                    if (!live) Tool(R.drawable.ic_skip_forward_10, "前进 10 秒", active, iconSize = 20.dp) { p?.seek(p.position + 10000) }
+                    if (navigation != null) Tool(R.drawable.ic_player_next,"下一个",navigation.next != null) { navigation.next?.invoke() }
+                }
             }
             val settingsTool: @Composable () -> Unit = {
                 Box {
@@ -231,21 +269,25 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                 Tool(if (focused) R.drawable.ic_player_focus_exit else R.drawable.ic_player_focus_enter,
                     if (focused) "退出聚焦模式" else "聚焦模式",selected = focused,click = toggleFocus)
             }
-            if (stacked) {
-                // The live row also needs room for Home beside the quality picker.
-                val minimum = when {
-                    live && returnHome != null -> 488
-                    live -> 432
-                    else -> 500
+            if (locked) {
+                Row(baseSurface.padding(horizontal = 12.dp, vertical = 7.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
                 }
-                val width = (layout.windowWidth * .8f).roundToInt().coerceIn(minimum,800)
-                Column(surface.width(width.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Keep hints outside the two rows so they never cover the timeline controls.
+            } else {
+                // Keep all controls in one balanced top row and give the slim scrubber the full bottom width.
+                val width = stackedBarWidth(layout.windowWidth,live,returnHome != null,navigation != null)
+                Column(baseSurface.width(width.dp)
+                    .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
                     val direction = if (live) TooltipDirection.Bottom else TooltipDirection.Top
                     CompositionLocalProvider(LocalToolTipDirection provides direction) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
-                                if (live) homeTool()
+                                homeTool()
+                                if (!live) {
+                                    VolumeTool(p,active)
+                                    BarDivider()
+                                }
                                 formatTool()
                                 stereoTool()
                                 quality()
@@ -257,56 +299,63 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                                 if (live) {
                                     VolumeTool(p,active)
                                     danTool()
-                                    settingsTool()
+                                    BarDivider()
                                     focusTool()
+                                    settingsTool()
                                 } else {
                                     speedTool()
                                     SubtitleTool(subtitles)
                                     danTool()
+                                    BarDivider()
+                                    focusTool()
+                                    settingsTool()
                                 }
                             }
                         }
                     }
                     if (!live) {
-                        val gap = 8
-                        val buttons = if (returnHome == null) 3 else 4
-                        val timelineWidth = (width - buttons * 48 - 3 * gap).coerceAtLeast(120)
-                        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                            homeTool()
-                            VolumeTool(p,active)
-                            Spacer(Modifier.width(gap.dp))
-                            Timeline(p,timelineWidth)
-                            Spacer(Modifier.width((2 * gap).dp))
-                            focusTool()
-                            settingsTool()
-                        }
+                        Timeline(p, width = 0, compact = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
                     }
                 }
-            } else {
-                Row(surface,verticalAlignment = Alignment.CenterVertically) {
-                    if (locked) {
-                        Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
-                        return@Row
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ImmersivePlayerTools(p: Playback, active: Boolean, live: Boolean, loading: Boolean,
+                                  formatTool: @Composable () -> Unit, exitImmersive: () -> Unit) {
+    Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
+        contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) {
+        Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) {
+            CompositionLocalProvider(LocalPlayerBar provides true,
+                LocalToolTipDirection provides if (live) TooltipDirection.Bottom else TooltipDirection.Top) {
+                Column(Modifier.width(if (live) 320.dp else 480.dp)
+                    .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
+                            formatTool()
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (!live) Tool(R.drawable.ic_skip_back_10,"后退 10 秒",active,iconSize = 20.dp) { p.seek(p.position - 10000) }
+                            if (loading) LoadingTool()
+                            else Tool(if (p.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+                                if (p.playing) "暂停" else "播放",active,
+                                iconSize = 24.dp,buttonSize = 46.dp,containerColor = primary.copy(.10f)) { p.toggle() }
+                            if (!live) Tool(R.drawable.ic_skip_forward_10,"前进 10 秒",active,iconSize = 20.dp) { p.seek(p.position + 10000) }
+                        }
+                        Row(Modifier.weight(1f),horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Tool(R.drawable.ic_player_focus_exit,"退出全景",selected = true,click = exitImmersive)
+                        }
                     }
-                    homeTool()
-                    transport()
                     if (!live) {
-                        val trackWidth = layout.timelineWidth - if (returnHome != null) 48 else 0
-                        if (trackWidth >= 142) Timeline(p,trackWidth)
-                        else Text(timeLabel((p?.position ?: 0L)/1000),fontSize = 14.sp,color = secondary,maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 7.dp))
+                        Timeline(p,width = 0,compact = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
                     }
-                    quality()
-                    if (layout.showExtras) {
-                        stereoTool()
-                        formatTool()
-                        VolumeTool(p,active)
-                        danTool()
-                    }
-                    if (!live) SubtitleTool(subtitles)
-                    Spacer(Modifier.width(1.dp).height(19.dp).background(primary.copy(.18f)))
-                    settingsTool()
-                    focusTool()
                 }
             }
         }
@@ -333,7 +382,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             // Keep the upper control row anchored beside the picture, then tilt
             // the rest of the bar upward around that edge.
             rotation3D = Rotation3D(bottomTiltDegrees.toFloat(),RotationAxis3D.X,NormalizedPoint3D.TopFront),
-            cornerRadius = 24.dp,
+            cornerRadius = PLAYER_BAR_RADIUS,
             enableMaterialBackground = visible) {
             val view = LocalView.current
             if (!visible && view.rootView !== playerView.rootView) DisposableEffect(view) {
@@ -342,7 +391,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
                 onDispose { surface?.setTouchableRegion(null) }
             }
             // Keep the system handle in place without placing hidden controls.
-            val panel = if (visible) Modifier.themeSurface(RoundedCornerShape(24.dp)) else Modifier.layout { measurable, constraints ->
+            val panel = if (visible) Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS)) else Modifier.layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
                 layout(child.width,child.height) {}
             }
@@ -373,7 +422,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
         }
     } else {
         Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
-            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { Box(Modifier.themeSurface(RoundedCornerShape(24.dp))) { content() } }
+            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) { content() } }
     }
 }
 
@@ -547,8 +596,8 @@ internal fun VerticalControl(level: Float,label: String,height: androidx.compose
             progressHighColor = track,thumbColor = Color.White,thumbHighColor = Color.White))
 }
 
-// Consume a physical drag once, on release. Slider's setProgress action
-// stays available for accessibility and uses the same playback seek path.
+// Consume a physical click or drag once, on release. Clicking any point on the
+// track jumps preview immediately and drags smoothly from that position.
 internal fun Modifier.timelineInput(player: Playback?, enabled: Boolean, thumbRadius: Dp,
                                     chapters: List<VideoMark> = emptyList()) =
     pointerInput(player,enabled,thumbRadius,chapters) {
@@ -561,8 +610,9 @@ internal fun Modifier.timelineInput(player: Playback?, enabled: Boolean, thumbRa
             val origin = player.position
             val base = (origin.toFloat()/duration).coerceIn(0f,1f)
             val widthPx = size.width.toFloat()
+            val startRatio = timelineRatio(down.position.x,down.position.x,base,widthPx,radius)
             down.consume()
-            player.previewMs = origin
+            player.previewMs = (duration * startRatio.toDouble()).toLong()
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -588,30 +638,109 @@ internal fun Modifier.timelineInput(player: Playback?, enabled: Boolean, thumbRa
     }
 
 @Composable
-internal fun Timeline(p: Playback?, width: Int = 322) {
+internal fun Timeline(p: Playback?, width: Int = 322, compact: Boolean = false, modifier: Modifier = Modifier) {
     val duration = p?.duration ?: 0L
+    val dragging = p?.previewMs != null
     val displayed = if (p == null) 0L else p.seekFeedback.displayedMs(p.position)
     val ratio = (displayed.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
     val elapsed = timeLabel(displayed/1000)
     val total = timeLabel(duration/1000)
     val enabled = p != null && duration > 0 && !p.locked
-    Row(Modifier.width(width.dp).height(48.dp),verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        val timeWidth = if (duration >= 3600000L) 55.dp else 39.dp
-        Text(elapsed,Modifier.width(timeWidth),fontSize = 14.sp,color = if (p?.previewMs != null) pink else primary,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End,maxLines = 1)
-        // Own the physical gesture at the track boundary. The native slider supplies
-        // its PICO visuals and the accessible setProgress action.
-        Box(Modifier.weight(1f).height(48.dp)
-            .timelineInput(p,enabled,16.dp),contentAlignment = Alignment.Center) {
-            Slider(value = ratio,modifier = Modifier.fillMaxWidth().height(38.dp).semantics { contentDescription = "播放进度" },
+    val rowModifier = if (width > 0) modifier.width(width.dp) else modifier
+    // Place more hit-zone height above the slim bar (22dp above, 16dp below) so looking slightly
+    // above the slim track triggers reliably without competing with the top row's icon magnets.
+    val rowHeight = if (compact) 46.dp else 44.dp
+    val visualOffsetY = if (compact) 3.dp else 0.dp
+    val timeStyle = TextStyle(fontSize = if (compact) 13.sp else 14.sp, fontFeatureSettings = "tnum")
+    val spatial = remember { SpatialBuild.isSpatialPlatform() }
+    val barGroup = remember { SpatialHoverEffectGroup.obtain() }
+    var hovered by remember(p,enabled) { mutableStateOf(false) }
+    val pointerExpanded = enabled && (hovered || dragging)
+    val expandedProgress by animateFloatAsState(if (pointerExpanded) 1f else 0f,
+        tween(durationMillis = if (pointerExpanded) 160 else 130),label = "进度条展开")
+    Row(rowModifier.height(rowHeight),verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val timeWidth = if (duration >= 3600000L) 54.dp else 38.dp
+        Text(elapsed,Modifier.width(timeWidth).offset(y = visualOffsetY),style = timeStyle,
+            color = if (dragging) SakuraPink else primary.copy(alpha = .78f),
+            textAlign = TextAlign.End,maxLines = 1)
+        // Own the physical gesture at the track boundary. Keep the native PICO Slider
+        // visuals untouched: slim pill + dot at rest, tall capsule Slider on gaze/hover/drag.
+        Box(Modifier.weight(1f).fillMaxHeight()
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Enter -> hovered = true
+                            // Ignore pressed Move from eye-hand pinch drag (which sends no Exit on release).
+                            PointerEventType.Move -> if (event.changes.none { it.pressed }) hovered = true
+                            PointerEventType.Exit, PointerEventType.Press, PointerEventType.Release -> hovered = false
+                        }
+                    }
+                }
+            }
+            .timelineInput(p,enabled,16.dp),contentAlignment = Alignment.CenterStart) {
+            val slimModifier = when {
+                spatial && enabled && !pointerExpanded ->
+                    Modifier.spatialHoverEffectGroup(barGroup.behavior(SpatialHoverEffectGroup.Behavior.Responder))
+                        .spatialHoverEffect { ctx ->
+                            animation(hoverTween(durationMillis = if (ctx.isActive) 140 else 130)) {
+                                alpha(if (ctx.isActive) 0f else 1f)
+                            }
+                        }
+                spatial -> Modifier.graphicsLayer { alpha = if (pointerExpanded) 0f else 1f }
+                else -> Modifier.graphicsLayer { alpha = 1f - expandedProgress }
+            }
+            val wideModifier = when {
+                spatial && enabled && !pointerExpanded ->
+                    Modifier.spatialHoverEffectGroup(barGroup.behavior(SpatialHoverEffectGroup.Behavior.Responder))
+                        .spatialHoverEffect { ctx ->
+                            animation(hoverTween(durationMillis = if (ctx.isActive) 160 else 130)) {
+                                alpha(if (ctx.isActive) 1f else 0f)
+                                scale(1f,if (ctx.isActive) 1f else .42f,origin = TransformOrigin.Center)
+                            }
+                        }
+                spatial -> Modifier.graphicsLayer {
+                    alpha = if (pointerExpanded) 1f else 0f
+                    scaleY = if (pointerExpanded) 1f else .42f
+                }
+                else -> Modifier.graphicsLayer {
+                    alpha = expandedProgress
+                    scaleY = .42f + .58f * expandedProgress
+                }
+            }
+            // Resting slim native slider (exact native colors & capsule ends).
+            Slider(value = ratio,modifier = Modifier.fillMaxWidth().height(if (compact) 28.dp else 34.dp)
+                .offset(y = visualOffsetY).then(slimModifier).clearAndSetSemantics { },
+                sliderSpec = SliderDefaults.sliderSpec(thumbAreaSize = 26.dp,thumbSize = 15.dp,
+                    thumbHoverSize = 15.dp,thumbPressedSize = 18.dp,trackHeight = 8.dp),
+                enabled = enabled,onValueChange = {})
+            // Expanded tall capsule native slider on gaze/hover/drag.
+            Slider(value = ratio,modifier = Modifier.fillMaxWidth().height(if (compact) 32.dp else 38.dp)
+                .offset(y = visualOffsetY).then(wideModifier).semantics { contentDescription = "播放进度" },
                 sliderSpec = SliderDefaults.sliderSpec(thumbAreaSize = 32.dp,thumbSize = 20.dp,
-                    thumbHoverSize = 23.dp,thumbPressedSize = 24.dp,trackHeight = 24.dp),
+                    thumbHoverSize = 22.dp,thumbPressedSize = 24.dp,trackHeight = 24.dp),
                 enabled = enabled,onValueChange = { value ->
                     if (enabled && p?.previewMs == null) p?.seek((duration*value.toDouble()).toLong())
                 })
+            // Split the frontmost gaze trigger into 6 tiles sharing the same barGroup so
+            // left, center and right sections each have a local eye-gaze magnet center.
+            if (spatial && enabled) {
+                Row(Modifier.matchParentSize()) {
+                    repeat(6) {
+                        Box(Modifier.weight(1f).fillMaxHeight()
+                            .spatialHoverEffectGroup(barGroup.behavior(SpatialHoverEffectGroup.Behavior.Trigger))
+                            .spatialHoverEffect { _ -> alpha(1f) })
+                    }
+                }
+            }
         }
-        if (width >= 190) Text(total,Modifier.width(timeWidth),fontSize = 14.sp,color = secondary,maxLines = 1)
+        if (width == 0 || width >= 190) {
+            Text(total,Modifier.width(timeWidth).offset(y = visualOffsetY),style = timeStyle,color = secondary,
+                textAlign = TextAlign.Start,maxLines = 1)
+        }
     }
 }
 
@@ -646,6 +775,26 @@ internal fun qualityButtonLabel(input: Stream?, live: Boolean): String {
     }
 }
 
+internal fun qualityIcon(input: Stream?, live: Boolean = false): Int {
+    val quality = input?.quality ?: return R.drawable.ic_quality_hd
+    if (live) return if (quality in 1..150) R.drawable.ic_quality_sd else R.drawable.ic_quality_hd
+    return when (quality) {
+        127 -> R.drawable.ic_quality_8k
+        126 -> R.drawable.ic_quality_dv
+        125, 129 -> R.drawable.ic_quality_hdr
+        120 -> R.drawable.ic_quality_4k
+        116 -> R.drawable.ic_quality_60p
+        112 -> R.drawable.ic_quality_fhd_plus
+        100 -> R.drawable.ic_quality_ai
+        80 -> R.drawable.ic_quality_fhd
+        74, 64 -> R.drawable.ic_quality_720
+        32 -> R.drawable.ic_quality_480
+        16 -> R.drawable.ic_quality_360
+        6 -> R.drawable.ic_quality_240
+        else -> R.drawable.ic_quality_hd
+    }
+}
+
 @Composable
 internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stackedInset: Dp?,
                          preferredAudio: AudioQuality, changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit) {
@@ -653,11 +802,8 @@ internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stacked
     val quality = input?.quality ?: 0
     Box {
         val resolution = qualityButtonLabel(input,live)
-        Box(Modifier.height(48.dp).widthIn(min = 62.dp).tooltip(text = if (live) "画质" else "画质与音质",direction = LocalToolTipDirection.current)
-            .then(if (active) Modifier.target(CircleShape) { expanded = true } else Modifier).padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center) {
-            Text(resolution,fontSize = 14.sp,fontWeight = FontWeight.Bold,color = if (expanded) pink else primary,maxLines = 1)
-        }
+        val tip = if (live) "画质 · $resolution" else "画质与音质 · $resolution"
+        Tool(qualityIcon(input,live),tip,active,expanded) { expanded = true }
         if (expanded && input != null) PlayerPopup {
             PlayerMenu(positionProvider = LocalPlayerMenuPosition.current ?: aboveBar(stackedInset),
                 onDismissRequest = { expanded = false }) {

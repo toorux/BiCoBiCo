@@ -97,5 +97,18 @@ class InboxAndInputTest {
         assertEquals(0f,timelineRatio(-40f,55f,.5f,100f,10f),0f)
         assertEquals(1f,timelineRatio(101f,55f,.5f,100f,10f),0f)
         assertEquals(.25f,timelineRatio(30f,30f,.5f,100f,10f),.001f)
+        assertEquals(.5f,timelineRatio(50f,30f,.5f,100f,10f),.001f)
+    }
+
+    @Test fun timelineThumbHitAndHoverHelpersStayWithinBounds() {
+        assertEquals(50f,ink.tooru.bicobico.content.timelineThumbCenter(.5f,100f,10f),.001f)
+        assertEquals(.25f,ink.tooru.bicobico.content.timelinePositionRatio(30f,100f,10f),.001f)
+        assertEquals(0f,ink.tooru.bicobico.content.timelinePositionRatio(0f,100f,10f),0f)
+        assertEquals(1f,ink.tooru.bicobico.content.timelinePositionRatio(120f,100f,10f),0f)
+        assertTrue(ink.tooru.bicobico.content.isTimelineThumbHit(56f,.5f,100f,10f,12f))
+        assertFalse(ink.tooru.bicobico.content.isTimelineThumbHit(72f,.5f,100f,10f,12f))
+        assertEquals(0f,ink.tooru.bicobico.content.timelineTooltipLeft(10f,50f,200f),0f)
+        assertEquals(150f,ink.tooru.bicobico.content.timelineTooltipLeft(195f,50f,200f),0f)
+        assertEquals(75f,ink.tooru.bicobico.content.timelineTooltipLeft(100f,50f,200f),0f)
     }
 }

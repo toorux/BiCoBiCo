@@ -50,8 +50,10 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
     fun barBottom(barHeight: Int, belowPicture: Boolean) =
         if (belowPicture) height + BAR_GAP + barHeight else windowHeight + barHeight / 2
 
+    fun barOverhangs(barWidth: Int) = barWidth > windowWidth
+
     fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean, matchPicture: Boolean = false): Int =
-        if (detachedBar || matchPicture || barWidth > windowWidth || barHeight <= 0) height
+        if (detachedBar || matchPicture || barOverhangs(barWidth) || barHeight <= 0) height
         else barBottom(barHeight,belowPicture)
 
     val showSkips get() = windowWidth >= 572
@@ -65,7 +67,7 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
     }
 
     companion object {
-        const val BAR_GAP = 8
+        const val BAR_GAP = 14
         const val DEFAULT = 520
         const val TOOLBAR_FRACTION = 64f / 568f
         const val MIN = 360
