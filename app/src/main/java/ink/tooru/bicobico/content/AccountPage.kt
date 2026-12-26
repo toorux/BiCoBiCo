@@ -303,6 +303,8 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Spacer(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(primary.copy(.07f)))
                     Setting("我的消息角标",account.showBadge,change = account::setBadge)
                 }
+                Text("网络",color = secondary,fontSize = 16.sp)
+                NetworkSettings()
                 Text("隐私",color = secondary,fontSize = 16.sp)
                 Row(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp)).target(RoundedCornerShape(22.dp)) {
                     back = target
@@ -320,6 +322,30 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
             else -> LibraryContent(account, target, false, open,refreshId = refresh,recent = recent) { back = target; target = it }
             }
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetworkSettings() {
+    Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp))
+        .padding(18.dp,10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var options by remember { mutableStateOf(NetworkCompatibility.options) }
+        fun save(next: NetworkOptions) {
+            NetworkCompatibility.save(next)
+            options = next
+        }
+        Setting("智能网络兼容",options.enabled,hint = "连接失败时尝试其他地址，保留播放器原有线路选择。") {
+            save(options.copy(enabled = it))
+        }
+        if (options.enabled) {
+            DropdownSetting("备用 DNS",options.backup,BackupDns.entries,{ it.label }) {
+                save(options.copy(backup = it))
+            }
+            SettingHint("自动模式按需向阿里、腾讯查询站点域名。选择仅系统可停用公共 DNS 回退。")
+            Setting("优先 IPv4",options.ipv4First,hint = "IPv6 不稳定时可开启。") {
+                save(options.copy(ipv4First = it))
             }
         }
     }

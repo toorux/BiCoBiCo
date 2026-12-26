@@ -24,6 +24,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import ink.tooru.bicobico.data.NetworkCompatibility
+import ink.tooru.bicobico.data.smartNetwork
+import ink.tooru.bicobico.data.singleAttempt
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import android.net.Uri
@@ -62,11 +66,27 @@ import ink.tooru.bicobico.data.playingAudio
 import ink.tooru.bicobico.data.softwareDolbyAvailable
 import kotlinx.coroutines.delay
 
-internal fun playbackHttp(dash: Boolean, live: Boolean = false) = DefaultHttpDataSource.Factory()
-    .setUserAgent(if (dash || live) Bili.WEB_UA else Bili.UA)
-    .setConnectTimeoutMs(3500)
-    .setDefaultRequestProperties(if (live) mapOf("Referer" to "https://live.bilibili.com/") else
+// Keep media independent of API cookies, metrics and the API's whole-call timeout.
+internal fun playbackClient(dash: Boolean, recovery: ink.tooru.bicobico.data.NetworkRecovery = NetworkCompatibility.recovery) =
+    okhttp3.OkHttpClient.Builder().singleAttempt().smartNetwork(recovery)
+        .connectTimeout(3500,java.util.concurrent.TimeUnit.MILLISECONDS)
+        .readTimeout(if (dash) 3500L else DefaultHttpDataSource.DEFAULT_READ_TIMEOUT_MILLIS.toLong(),
+            java.util.concurrent.TimeUnit.MILLISECONDS)
+        .followSslRedirects(false).build()
+
+private val dashClient by lazy { playbackClient(true) }
+private val streamClient by lazy { playbackClient(false) }
+
+internal fun playbackHttp(dash: Boolean, live: Boolean = false): HttpDataSource.Factory {
+    val agent = if (dash || live) Bili.WEB_UA else Bili.UA
+    val factory: HttpDataSource.Factory = if (NetworkCompatibility.options.enabled)
+        OkHttpDataSource.Factory(if (dash) dashClient else streamClient).setUserAgent(agent)
+    else DefaultHttpDataSource.Factory().setUserAgent(agent).setConnectTimeoutMs(3500).apply {
+        if (dash) setReadTimeoutMs(3500)
+    }
+    return factory.setDefaultRequestProperties(if (live) mapOf("Referer" to "https://live.bilibili.com/") else
         mapOf("Referer" to "https://www.bilibili.com/", "Origin" to "https://www.bilibili.com"))
+}
 
 internal fun mediaFailure(error: IOException): Long {
     if (error is HttpDataSource.InvalidResponseCodeException) return error.responseCode.toLong()
@@ -558,7 +578,6 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
 
     private fun openCompatibility(stream: Stream, start: Long, input: Surface) {
         val http = playbackHttp(stream.audio != null,live)
-        if (stream.audio != null) http.setReadTimeoutMs(3500)
         val builder = ExoPlayer.Builder(context)
             .setAudioAttributes(audioMode.audioAttributes, false)
         if (live) builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()

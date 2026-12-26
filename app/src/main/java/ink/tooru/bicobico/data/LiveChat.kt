@@ -24,7 +24,7 @@ import org.json.JSONObject
 
 internal const val LIVE_CHAT_INFO = "/xlive/web-room/v1/index/getDanmuInfo"
 private const val MAX_PACKET = 2 * 1024 * 1024
-private val socketClient = OkHttpClient.Builder().singleAttempt().followRedirects(false).followSslRedirects(false)
+private val socketClient = OkHttpClient.Builder().singleAttempt().smartNetwork().followRedirects(false).followSslRedirects(false)
     .build()
 
 internal fun historicalChat(row: JSONObject): Comment? {

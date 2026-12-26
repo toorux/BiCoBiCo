@@ -1,7 +1,7 @@
 package ink.tooru.bicobico.platform
 
 import android.content.Context
-import android.net.InetAddresses
+import java.net.Inet4Address
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -25,26 +25,18 @@ internal fun Context.wifiSample(caps: NetworkCapabilities?): List<Long> {
         info?.linkSpeed?.takeIf { it > 0 }?.toLong() ?: -1L)
 }
 
-internal fun publicDns(client: OkHttpClient, system: List<InetAddress>, type: Int): List<Long> {
+internal data class PublicCheck(val counts: List<Long>, val https: List<Long>)
+
+internal fun publicCheck(client: OkHttpClient, system: List<InetAddress>, dns: Dns): PublicCheck {
     val start = System.nanoTime()
-    return try {
-        val record = if (type == 1) "A" else "AAAA"
-        val req = Request.Builder().url("https://dns.alidns.com/resolve?name=$HOST&type=$record").build()
-        client.newCall(req).execute().use {
-            if (!it.isSuccessful) return listOf(-1,-1,-6)
-            val json = JSONObject(it.peekBody(32768).string())
-            if (json.optInt("Status",-1) != 0) return listOf(-1,-1,-2)
-            val answers = json.optJSONArray("Answer")
-            val ips = (0 until (answers?.length() ?: 0)).mapNotNull { i ->
-                val row = answers?.optJSONObject(i) ?: return@mapNotNull null
-                val ip = row.optString("data")
-                if (row.optInt("type") == type && InetAddresses.isNumericAddress(ip))
-                    InetAddresses.parseNumericAddress(ip) else null
-            }.distinct()
-            listOf(ips.size.toLong(),ips.count { ip -> ip in system }.toLong(),elapsed(start))
-        }
-    } catch (e: IOException) { listOf(-1,-1,failure(e)) }
-      catch (_: org.json.JSONException) { listOf(-1,-1,-6) }
+    val ips = try { dns.lookup(HOST).distinct() } catch (e: IOException) {
+        val error = failure(e)
+        return PublicCheck(listOf(-1L,-1L,error,-1L,-1L,error),listOf(error,-1L,-1L))
+    }
+    val ms = elapsed(start)
+    val (v4,v6) = ips.partition { it is Inet4Address }
+    fun counts(list: List<InetAddress>) = listOf(list.size.toLong(),list.count { it in system }.toLong(),ms)
+    return PublicCheck(counts(v4)+counts(v6),familyHttps(client,v4+v6))
 }
 
 internal fun familyHttps(client: OkHttpClient, addresses: List<InetAddress>): List<Long> {

@@ -51,7 +51,7 @@ class NetworkProbeTest {
         assertEquals(5,calls.size)
         assertEquals(1,calls.count { it == backup })
         assertEquals(listOf<Long>(-4,-1,-1,206,22,8000000,403,-1,-1),result.drop(13))
-        val row = DiagnosticRow(1,"PROBE",List(53) { -1L } + result)
+        val row = DiagnosticRow(1,"PROBE",List(53) { -1L } + result + List(6) { -1L })
         assertEquals(row,DiagnosticRow.parse(row.encode()))
         val report = DiagnosticReport(2,emptyList(),listOf(row))
         val details = report.summary.probes.single().details.toMap()

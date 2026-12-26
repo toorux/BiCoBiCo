@@ -56,7 +56,8 @@ internal enum class Metric(val columns: String) {
     DEPTH("sessionStartMs,backend,width,height,sourceFps,samples,minMs,meanMs,p95Ms,maxMs,thermal"),
     DEVICE("availableMemoryMiB,heapUsedMiB,freeStorageMiB,thermal,batteryPercent,networkValidated"),
     PROBE("vpn,systemProxy,privateDns,dnsMs,ipv4Count,ipv6Count,ipv4TcpMs,ipv6TcpMs,pingReplies,pingAvgMs,httpCode,apiCode,apiMs,tlsMs,directHttp,directCode,directMs,cdnBytes,cdnMs,cdnStatus,routeChanged,pingSent,minMs,p50Ms,p95Ms,maxMs,jitterTenthsMs,ipFamily,mtu,dnsServers,rssiDbm,frequencyMHz,linkMbps,publicA,sharedA,aMs,publicAAAA,sharedAAAA,aaaaMs,v4Http,v4Code,v4Ms,v6Http,v6Code,v6Ms,videoStatus,videoBytes,videoMs,backupStatus,idleTcpMs,idleSamples,loadedTcpMs,loadedSamples,dashStatus,dashBackupStatus,dashState,dashQuality,dashCodec,audioStatus,audioBackup,avc,avcBackup,hevc,hevcBackup,av1,av1Backup," +
-        "cosStatus,cosFirstByteMs,cosBps,cosOvStatus,cosOvFirstByteMs,cosOvBps,aliOvStatus,aliOvFirstByteMs,aliOvBps");
+        "cosStatus,cosFirstByteMs,cosBps,cosOvStatus,cosOvFirstByteMs,cosOvBps,aliOvStatus,aliOvFirstByteMs,aliOvBps," +
+        "aliHttp,aliCode,aliMs,tencentHttp,tencentCode,tencentMs");
     val count = columns.split(',').size
 }
 
@@ -80,7 +81,7 @@ internal data class DiagnosticRow(val time: Long, val type: String, val values: 
                 return DiagnosticRow(time,type,media = MediaDetail.parse(parts[2]) ?: return null)
             val metric = Metric.entries.find { it.name == type } ?: return null
             val size = parts.size-2
-            if (size != metric.count && !(metric == Metric.PLAY && size == 12 || metric == Metric.PROBE && size in listOf(30,55,66))) return null
+            if (size != metric.count && !(metric == Metric.PLAY && size == 12 || metric == Metric.PROBE && size in listOf(30,55,66,75))) return null
             return DiagnosticRow(time,type,parts.drop(2).map { it.toLongOrNull() ?: return null } + List(metric.count-size) { -1L })
         }
     }

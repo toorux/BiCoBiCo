@@ -24,7 +24,8 @@ internal fun trackStatus(code: Long) = when (code) {
 }
 
 internal class ProbeResult(row: DiagnosticRow) {
-    private val v = row.values
+    private val v = row.values + List((81-row.values.size).coerceAtLeast(0)) { -1L }
+    private fun ok(i: Int) = v[i] == 200L && v[i+1] == 0L
     val time = row.time
     val localTime: String = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))
@@ -74,8 +75,12 @@ internal class ProbeResult(row: DiagnosticRow) {
             if (v[32] > 0) "协商 ${v[32]} Mbps" else null
         )
         add("Wi-Fi" to wifi.joinToString(" · ").ifEmpty { "系统未提供" })
-        add("公共 DNS · A" to publicResult(33))
-        add("公共 DNS · AAAA" to publicResult(36))
+        add("阿里 DNS · A" to publicResult(33))
+        add("阿里 DNS · AAAA" to publicResult(36))
+        if (v[75] != -1L || v[78] != -1L) {
+            add("阿里 DNS · HTTPS" to "${response(75)} · ${ms(77)}")
+            add("腾讯 DNS · HTTPS" to "${response(78)} · ${ms(80)}")
+        }
         add("系统 DNS" to "$dns · IPv4 × ${v[4]} · IPv6 × ${v[5]}")
         if (v[28] > 0) add("链路 MTU" to "${v[28]} 字节")
         if (v[29] >= 0) add("DNS 服务器" to "${v[29]} 个")
@@ -132,6 +137,8 @@ internal class ProbeResult(row: DiagnosticRow) {
     }
     val advice = when {
         changed -> "测试期间网络发生切换，请保持同一路径重新测试。"
+        v[1] == 0L && v[10] in listOf(-2L,-4L,-5L) && !ok(39) && !ok(42) && (ok(75) || ok(78)) ->
+            "系统路径失败，使用${if (ok(75)) "阿里" else "腾讯"} DNS 返回的地址可正常访问接口。建议开启智能网络兼容并使用自动备用 DNS。"
         v[14] != -1L && success && (v[14] != 200L || v[15] != 0L) ->
             "系统路径成功，忽略 HTTP 代理后${response(14)}。请对照代理的域名解析和路由设置。"
         !success && v[14] == 200L && v[15] == 0L -> "忽略 HTTP 代理后接口正常，请检查系统代理配置。"

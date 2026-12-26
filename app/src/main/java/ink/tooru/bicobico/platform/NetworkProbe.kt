@@ -219,8 +219,8 @@ internal suspend fun Context.runNetworkProbe(longTest: Boolean = false, account:
     val icmp = async(Dispatchers.IO) { ping(target,longTest) }
     val tcp4 = async(Dispatchers.IO) { tcp(v4.firstOrNull()) }
     val tcp6 = async(Dispatchers.IO) { tcp(v6.firstOrNull()) }
-    val dns4 = async(Dispatchers.IO) { publicDns(client,addresses,1) }
-    val dns6 = async(Dispatchers.IO) { publicDns(client,addresses,28) }
+    val ali = async(Dispatchers.IO) { publicCheck(client,addresses,ink.tooru.bicobico.data.PublicResolvers.ali) }
+    val tencent = async(Dispatchers.IO) { publicCheck(client,addresses,ink.tooru.bicobico.data.PublicResolvers.tencent) }
     val https4 = async(Dispatchers.IO) { familyHttps(client,v4) }
     val https6 = async(Dispatchers.IO) { familyHttps(client,v6) }
     val primary = api.await()
@@ -234,7 +234,8 @@ internal suspend fun Context.runNetworkProbe(longTest: Boolean = false, account:
     val timings = listOf(tcp4.await(),tcp6.await())
     progress("正在测量图片 CDN 下载速度…")
     val speed = withContext(Dispatchers.IO) { download(client,primary.covers) }
-    val extra = wifiSample(caps) + dns4.await() + dns6.await() + https4.await() + https6.await()
+    val extra = wifiSample(caps) + ali.await().counts + https4.await() + https6.await()
+    val publicHttps = ali.await().https + tencent.await().https
     progress("正在测量视频主备线路和下载时延…")
     val video = withContext(Dispatchers.IO) { videoTest(client,primary.clip?.let { "bvid=${it.bvid}&cid=${it.cid}" },target) }
     if (account?.user != null) progress("正在检测 DASH 音视频、主备线路、云镜像和编码…")
@@ -248,5 +249,5 @@ internal suspend fun Context.runNetworkProbe(longTest: Boolean = false, account:
             other.http,other.code,other.ms) + speed + listOf(flag(changed),replies.sent,replies.min,
             replies.median,replies.p95,replies.max,replies.jitter,when(target) {
                 is Inet4Address -> 4L; is Inet6Address -> 6L; else -> -1L
-            },link?.mtu?.toLong() ?: -1L,link?.dnsServers?.size?.toLong() ?: -1L) + extra + video + dash)
+            },link?.mtu?.toLong() ?: -1L,link?.dnsServers?.size?.toLong() ?: -1L) + extra + video + dash + publicHttps)
 }

@@ -29,6 +29,7 @@ internal class SpatialApplication : Application(), ImageLoaderFactory, MobilePro
 
     override fun onCreate() {
         super.onCreate()
+        ink.tooru.bicobico.data.NetworkCompatibility.start(this)
         Diagnostics.start(noBackupFilesDir) { sampleDeviceState() }
         launch(::mainApp)
     }
