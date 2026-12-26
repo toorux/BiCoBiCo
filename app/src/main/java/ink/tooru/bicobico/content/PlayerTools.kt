@@ -173,10 +173,16 @@ internal fun stackedBarWidth(windowWidth: Int, live: Boolean, hasReturnHome: Boo
 }
 
 @Composable
-private fun barContentColor(enabled: Boolean, selected: Boolean): Color = when {
-    selected -> pink
-    enabled && LocalPlayerBar.current && primary.red < .5f -> primary.copy(alpha = primary.alpha * .82f)
-    else -> primary
+private fun barContentColor(icon: Int, enabled: Boolean, selected: Boolean): Color {
+    val color = if (selected) pink else primary
+    if (!enabled || !LocalPlayerBar.current) return color
+    val baseAlpha = if (!selected && color.red < .5f) color.alpha * .82f else color.alpha
+    val emphasis = when {
+        icon == R.drawable.ic_player_play || icon == R.drawable.ic_player_pause -> 1f
+        selected -> .85f
+        else -> .75f
+    }
+    return color.copy(alpha = baseAlpha * emphasis)
 }
 
 @Composable
@@ -188,14 +194,14 @@ private fun BarDivider() {
 internal fun Tool(icon: Int, label: String, enabled: Boolean = true, selected: Boolean = false,
                   description: String = "", iconSize: Dp? = null, buttonSize: Dp? = null,
                   containerColor: Color = Color.Transparent, click: () -> Unit) {
-    ToolButton(label,enabled,selected,click,description,buttonSize,containerColor) {
+    ToolButton(label,enabled,barContentColor(icon,enabled,selected),click,description,buttonSize,containerColor) {
         val size = iconSize ?: if (LocalPlayerBar.current) 21.dp else 20.dp
         Icon(painterResource(icon), null, Modifier.size(size))
     }
 }
 
 @Composable
-private fun ToolButton(label: String, enabled: Boolean, selected: Boolean, click: () -> Unit,
+private fun ToolButton(label: String, enabled: Boolean, contentColor: Color, click: () -> Unit,
                        description: String = "", buttonSize: Dp? = null,
                        containerColor: Color = Color.Transparent, content: @Composable () -> Unit) {
     IconButton(onClick = click, shape = CircleShape, enabled = enabled,
@@ -204,7 +210,7 @@ private fun ToolButton(label: String, enabled: Boolean, selected: Boolean, click
             .tooltip(text = label,description = description,direction = LocalToolTipDirection.current),
         size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) 40.dp else LocalHomeScale.current.control(38.dp)),
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = containerColor, contentColor = barContentColor(enabled,selected))) {
+            containerColor = containerColor, contentColor = contentColor)) {
         content()
     }
 }
