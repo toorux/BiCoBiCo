@@ -7,6 +7,70 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeReturnTest {
+    @Test fun replacementCannotInheritResumeFromHiddenHome() {
+        val navigation = HomeNavigation()
+        navigation.attachHome(HomeWindow({ false }, { false })) {}
+        navigation.homeResumed = true
+        navigation.attachHome(HomeWindow({ false }, { false })) {}
+        assertFalse(navigation.homeResumed)
+    }
+
+    @Test fun acceptedOpenWithoutReplacementRevealsOriginalHome() {
+        val navigation = HomeNavigation()
+        var shown = 0
+        var restored = 0
+        val home = HomeWindow({ false }, { shown++; true },
+            restoreContainer = { restored++; true }, hideTask = { { true } })
+        navigation.attachHome(home) {}
+        home.hide(42)
+        navigation.markHomeHidden()
+        val check = navigation.watchHomeReturn(home)
+        assertTrue(home.restore()) // openWindowContainer returned normally, but no new Home arrived.
+        assertEquals(0, shown)
+        check()
+        assertEquals(1, shown)
+        assertEquals(1, restored)
+        assertFalse(navigation.homeHidden)
+        assertFalse(home.hiddenByPlayerNow)
+    }
+
+    @Test fun returnCheckTargetsOnlyTheCurrentHomeAndNeverInterruptsNewPlayback() {
+        val navigation = HomeNavigation()
+        val old = HomeWindow({ false }, { error("retired Home") })
+        navigation.attachHome(old) {}
+        val check = navigation.watchHomeReturn(old)
+        var restores = 0
+        var onstage = false
+        val replacement = HomeWindow({ false }, { error("already visible") },
+            restoreContainer = { restores++; true }, isOnstage = { onstage })
+        navigation.attachHome(replacement) {}
+        navigation.homeResumed = true
+        check()
+        assertEquals(1, restores)
+        onstage = true
+        navigation.watchHomeReturn(old).invoke()
+        assertEquals(1, restores)
+        val stale = navigation.watchHomeReturn(old)
+        navigation.markHomeHidden()
+        onstage = false
+        stale()
+        assertTrue(navigation.homeHidden)
+        assertEquals(1, restores)
+    }
+
+    @Test fun pausedReplacementIsRaisedWhenContainerRestoreFails() {
+        val navigation = HomeNavigation()
+        val original = HomeWindow({ false }, { error("retired Home") })
+        navigation.attachHome(original) {}
+        navigation.homeResumed = true
+        val check = navigation.watchHomeReturn(original)
+        var raised = 0
+        navigation.attachHome(HomeWindow({ false }, { false },
+            restoreContainer = { false }, bringToFront = { raised++ })) {}
+        check()
+        assertEquals(1, raised)
+    }
+
     @Test fun dockResumeClearsFailedTaskRestoreAndAllowsNextHide() {
         var hides = 0
         val home = HomeWindow({ error("decor") },{ error("decor") },hideTask = {

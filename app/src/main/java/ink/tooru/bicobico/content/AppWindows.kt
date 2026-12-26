@@ -23,6 +23,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.platform.LaunchActivity
 import ink.tooru.bicobico.platform.PlayerActivity
@@ -241,6 +243,7 @@ internal class HomeNavigation {
 
     fun attachHome(home: HomeWindow, close: () -> Unit) {
         val previous = homeWindow
+        if (previous !== home) homeResumed = false
         val previousClose = activeHomeClose
         if (previous != null && previous !== home && previousClose != null) {
             retiredHomes += {
@@ -277,6 +280,30 @@ internal class HomeNavigation {
     var playingClip by mutableStateOf<Clip?>(null)
     var homeMaskDismissed by mutableStateOf(false)
     var homeHidden by mutableStateOf(false)
+    private var returnGeneration = 0
+
+    fun markHomeHidden() {
+        returnGeneration++
+        homeHidden = true
+    }
+
+    // Opening a container is asynchronous. During system focus mode the SDK can
+    // accept the request while only the original, still invisible task survives.
+    fun watchHomeReturn(original: HomeWindow): () -> Unit {
+        val generation = ++returnGeneration
+        return check@{
+            if (generation != returnGeneration) return@check
+            val current = homeWindow ?: return@check
+            if (current === original) {
+                if (!homeHidden || !current.revealInPlace()) return@check
+                homeHidden = false
+            } else if (homeResumed && current.isOnstage()) return@check
+            if (!current.restoreContainer() && (!homeResumed || !current.isOnstage())) {
+                current.bringToFront()
+            }
+        }
+    }
+
     var restoreHomeContainer: (() -> Boolean)? = null
     private var homeRestarted = false
 
@@ -325,6 +352,8 @@ internal class HomeNavigation {
 // Only restore a window that this player actually minimized.
 internal class HomeWindow(private val minimize: () -> Boolean, private val show: () -> Boolean,
                           val minimizeContainer: () -> Boolean = { false }, val restoreContainer: () -> Boolean = { false },
+                          val isOnstage: () -> Boolean = { true },
+                          val bringToFront: () -> Unit = {},
                           private val hideTask: (Int) -> (() -> Boolean)? = { null }) {
     private var restoreTask: (() -> Boolean)? = null
     private var hiddenByPlayer = false
@@ -336,6 +365,11 @@ internal class HomeWindow(private val minimize: () -> Boolean, private val show:
         hiddenByPlayer = false
     }
     fun requestReturn(): Boolean = restoreTask?.invoke() ?: (!hiddenByPlayer || restore())
+    fun revealInPlace(): Boolean {
+        if (!show()) return false
+        onTaskResumed()
+        return true
+    }
     fun hide(playerTaskId: Int? = null) {
         if (hiddenByPlayer) return
         restoreTask = playerTaskId?.let(hideTask)
@@ -396,6 +430,7 @@ internal class AppWindows {
         AppTheme {
             WindowName(LocalContext.current.getString(R.string.app_name))
             val navigator = LocalSpatialNavigator.current
+            val container = LocalSpatialContainerStateManager.current
             val updater by rememberUpdatedState(LocalWindowContainerParamsUpdater.current)
             val openScope = rememberCoroutineScope()
             val activity = LocalView.current.context.hostActivity() as? LaunchActivity
@@ -417,7 +452,17 @@ internal class AppWindows {
                     }
                 }
                 activity?.onHomeTouch = caption::onTouch
-                val home = HomeWindow(
+                lateinit var home: HomeWindow
+                home = HomeWindow(
+                    isOnstage = { container.isOnstage.value },
+                    bringToFront = {
+                        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                            runCatching {
+                                activity.getSystemService(ActivityManager::class.java)
+                                    ?.moveTaskToFront(activity.taskId, 0)
+                            }.onFailure { Log.w("HomeTask","Could not raise Home task",it) }
+                        }
+                    },
                     hideTask = hideTask@{ playerTaskId ->
                         // Keep LaunchActivity as a visible task so Android 15 BAL still allows
                         // restoring Home if the user closes Player via the system menu after
@@ -430,36 +475,37 @@ internal class AppWindows {
                         if (shared?.autoHideHome == true) caption.hide()
                         activity.decorHiddenByPlayer = true
                         localHidden = true
-                        navigation.homeHidden = true
+                        navigation.markHomeHidden()
                         Log.i("HomeTask","Hidden Home in-task task=${activity.taskId} player=$playerTaskId")
                         var replacementTag: String? = null
                         val restore: () -> Boolean = {
                             if (activity.isDestroyed || activity.isFinishing) false
                             else {
                                 val tag = replacementTag ?: navigation.nextHomeTag().also { replacementTag = it }
+                                val checkReturn = navigation.watchHomeReturn(home)
                                 runCatching {
                                     Log.i("HomeTask","Opening fresh Home container tag=$tag")
                                     navigator.openWindowContainer(HOME_WINDOW, tag = tag)
+                                    // The Player composition is about to be disposed and the
+                                    // hidden Home may still be stopped. Neither owns this check.
+                                    Handler(Looper.getMainLooper()).postDelayed({ checkReturn() }, 800L)
                                     true
                                 }.recoverCatching { err ->
                                     Log.w("HomeTask","Fresh Home open failed, falling back in-place", err)
                                     replacementTag = null
-                                    activity.decorHiddenByPlayer = false
-                                    localHidden = false
-                                    navigation.homeHidden = false
-                                    caption.restore()
-                                    runCatching {
-                                        activity.getSystemService(ActivityManager::class.java)
-                                            ?.moveTaskToFront(activity.taskId, 0)
-                                    }
-                                    true
+                                    checkReturn()
+                                    !localHidden
                                 }.getOrDefault(false)
                             }
                         }
                         restore
                     },
                     minimizeContainer = { navigator.minimizeWindowContainer() },
-                    restoreContainer = { navigator.restoreWindowContainer() },
+                    restoreContainer = {
+                        runCatching { navigator.restoreWindowContainer() }
+                            .onFailure { Log.w("HomeTask","Container restore failed",it) }
+                            .getOrDefault(false)
+                    },
                     minimize = {
                         if (activity == null || activity.isFinishing ||
                             !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) false
@@ -471,7 +517,7 @@ internal class AppWindows {
                                 activity.decorHiddenByPlayer = true
                             }
                             localHidden = true
-                            navigation.homeHidden = true
+                            navigation.markHomeHidden()
                             Log.i("BiCoBiCo","Home hidden task=${activity.taskId} minimized=$minimized")
                             true
                         }
