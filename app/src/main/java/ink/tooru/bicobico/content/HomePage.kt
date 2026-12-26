@@ -342,7 +342,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                     homeState.recommendationTab = it
                 }
             }
-            if (detail != null) SeasonPage(account,detail,open) { homeState.season = null }
+            if (detail != null) SeasonPage(account,detail,prefs,historyVersion,open) { homeState.season = null }
         }
         if (maskClip != null) PlaybackMask(maskClip,showPlayer) { navigation.homeMaskDismissed = true }
     }

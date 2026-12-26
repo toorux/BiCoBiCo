@@ -148,17 +148,17 @@ internal val accent @Composable get() = if (primary.red > .5f) Color(0xFFAFC8FF)
 
 @Composable
 internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: PlayerPanels, tilt: Int, sideHeight: Int, live: Boolean,
-                          hasPlaylist: Boolean, player: Playback?, queue: @Composable () -> Unit,
+                          player: Playback?,
                           feedSettings: (@Composable () -> Unit)?, danmaku: @Composable () -> Unit) = with(state) {
-    val floatingLive = live && !hasPlaylist && feedSettings == null
+    val floatingLive = live && feedSettings == null
     PlayerSideWindow(SubwindowPlacement.Right,tilt,sideHeight,transparent = floatingLive) {
         if (floatingLive) {
             Box(Modifier.fillMaxSize()) { danmaku() }
             return@PlayerSideWindow
         }
         val parent = thread
-        val tab = panels.rightTab(live,hasPlaylist,feedSettings != null)
-        val tabs = rightPanelTabs(live,hasPlaylist,feedSettings != null)
+        val tab = panels.rightTab(live,hasPlaylist = false,inFeed = feedSettings != null)
+        val tabs = rightPanelTabs(live,playlist = false,feed = feedSettings != null)
         val motion = rememberPanelMotion(tabs,tab) { panels.right = it }
         val swipe = if (parent == null) Modifier.panelSwipe(tabs,motion) else Modifier
         Box(Modifier.fillMaxSize()) {
@@ -169,10 +169,9 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
                         Text(parent.replySummary ?: "回复",color = primary,fontSize = 17.sp)
                     } else {
                         val number = total?.toLong() ?: count
-                        if (0 in tabs) PlayerTab("播放列表",tab == 0,motion,tabs.indexOf(0),Modifier.weight(1.18f)) { panels.right = 0 }
                         if (3 in tabs) PlayerTab(FEED_TITLE,tab == 3,motion,tabs.indexOf(3),Modifier.weight(.92f)) { panels.right = 3 }
                         PlayerTab(if (live) "直播弹幕" else "弹幕",tab == 1,motion,tabs.indexOf(1),
-                            Modifier.weight(if (hasPlaylist) .75f else 1.18f)) { if (!live) panels.right = 1 }
+                            Modifier.weight(1.18f)) { if (!live) panels.right = 1 }
                         if (!live) PlayerTab("评论"+(number?.let { " "+countLabel(it) } ?: ""),
                             tab == 2,motion,tabs.indexOf(2),Modifier.weight(if (feedSettings != null) 1.4f else 1.18f)) { panels.right = 2 }
                     }
@@ -180,7 +179,6 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
                 PlayerPanelDivider()
                 PanelPager(tabs,motion,enabled = false) { page ->
                     when {
-                        page == 0 -> queue()
                         page == 1 -> danmaku()
                         page == 3 && feedSettings != null -> feedSettings()
                         parent != null -> key(parent.id) { ReplyList(clip.aid,state.repliesFor(parent),parent,player = player,clip = clip) }

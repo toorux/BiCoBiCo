@@ -74,27 +74,7 @@ object Bili {
                 liveDetail(source,data) { Html.fromHtml(it,Html.FROM_HTML_MODE_COMPACT).toString().trim() }
             }
             source.episode > 0 || source.season > 0 -> {
-                val j = account.seasonInfo(source)
-                val episodes = j.episodeGroups().firstOrNull { (_,items) ->
-                    source.episode == 0L || items.any { it.optLong("id") == source.episode }
-                }?.second.orEmpty().filter { it.optLong("id") > 0 && it.optLong("cid") > 0 }
-                val regular = episodes.filterNot { it.str("badge") in setOf("预告","花絮","预告片") }
-                val parts = (if (source.episode == 0L) regular.ifEmpty { episodes } else episodes).map { ep ->
-                    val label = ep.str("show_title").ifBlank {
-                        val number = ep.str("title")
-                        if (number.toIntOrNull() != null) "第${number}集" else number.ifBlank { "正片" }
-                    }
-                    source.copy(season = j.optLong("season_id"),seasonType = j.optInt("type"),cinema = source.cinema || j.optInt("type") in setOf(2,3,5,7), title = j.str("title") + " · " + label,
-                        bvid = ep.str("bvid"), episode = ep.optLong("id"), aid = ep.optLong("aid"),
-                        cid = ep.optLong("cid"), info = j.str("evaluate"), author = ep.str("long_title"), duration = ep.optLong("duration") / 1000,
-                        cover = ep.str("cover").secureUrl(),
-                        videoAspect = ep.videoAspect() ?: source.videoAspect.takeIf { source.episode == ep.optLong("id") })
-                }
-                Detail(parts.firstOrNull { source.episode == 0L || it.episode == source.episode }
-                    ?: throw ServiceError("该内容尚未上线或暂不可播放"), parts,
-                    VideoInfo(tags = j.seasonStyles()),
-                    episodeMarks = episodes.associate { it.optLong("id") to seasonMarks(it) },
-                    seasons = j.seasonEntries())
+                seasonDetail(account.seasonInfo(source),source)
             }
             else -> {
                 ordinaryDetail(source,account.videoDetail(source.bvid,source.aid))

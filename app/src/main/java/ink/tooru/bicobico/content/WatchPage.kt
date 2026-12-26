@@ -4,10 +4,10 @@ import android.content.Context
 import android.graphics.Region
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -188,7 +188,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         catch (e: Exception) { streamError = e.readable() }
     }
     var relatedRequest by remember { mutableIntStateOf(0) }
-    val requestRelated = feed == null || panels.left == "相关视频"
+    var requestRelated by remember(feed,clip.key) { mutableStateOf(feed == null) }
     LaunchedEffect(detail?.clip?.key,relatedRequest,reload,requestRelated,account.recommendationId) {
         if (detail == null || !requestRelated) return@LaunchedEffect
         recError = false
@@ -797,30 +797,55 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
 
     val commentScope = rememberCoroutineScope()
     val commentState = remember { Replies(commentScope).apply { newest = panels.newest } }
-    val descending = panels.descending
     val seasons = detail?.seasons.orEmpty()
     var browseId by remember(clip.season,seasons) { mutableLongStateOf(clip.season) }
     val browsing = seasons.firstOrNull { it.season == browseId }
     val otherSeason = browsing?.takeIf { it.season != clip.season }
     var retrySeason by remember(otherSeason) { mutableIntStateOf(0) }
-    var browseParts by remember(otherSeason) { mutableStateOf<List<Clip>?>(null) }
+    var browseDetail by remember(otherSeason) { mutableStateOf<Detail?>(null) }
     var seasonError by remember(otherSeason) { mutableStateOf<String?>(null) }
     LaunchedEffect(otherSeason,retrySeason,account.revision) {
         if (otherSeason == null) return@LaunchedEffect
         seasonError = null
         try {
-            browseParts = account.details(otherSeason).parts
+            browseDetail = account.details(otherSeason)
         } catch (e: Exception) { seasonError = e.readable() }
     }
-    val displayed = if (otherSeason == null) parts else browseParts.orEmpty()
-    val ordered = remember(displayed,descending) { if (descending) displayed.asReversed() else displayed }
-    val hasEpisodes = parts.size > 1 || seasons.isNotEmpty()
+    val browsed = if (otherSeason == null) detail else browseDetail
+    val groups = browsed?.episodeGroups.orEmpty()
+    var group by remember(browseId,groups,clip.key) {
+        mutableIntStateOf(groups.indexOfFirst { (_,items) -> items.any { it.key == clip.key } }.coerceAtLeast(0))
+    }
+    val displayed = groups.getOrNull(group)?.second ?: browsed?.parts.orEmpty()
+    val hasEpisodes = parts.size > 1 || seasons.isNotEmpty() || groups.size > 1
+    val introState = rememberSaveableStateHolder()
+    var listWindow by remember(clip.key) { mutableStateOf<PlayerList?>(null) }
+    val listContent: @Composable (PlayerList,Boolean) -> Unit = { list,full ->
+        val changeView = { listWindow = if (full) null else list }
+        when (list) {
+            PlayerList.EPISODES -> EpisodeList(seasons,browseId,{ browseId = it },groups,group,{ group = it },
+                displayed,clip,panels,full,changeView,loading = otherSeason != null && browseDetail == null,
+                error = seasonError,retry = { retrySeason++ }) { part ->
+                    listWindow = null
+                    open(part)
+                }
+            PlayerList.QUEUE -> VideoQueue(playlist,feed,clip,panels.locked,full,changeView) {
+                listWindow = null
+                open(it)
+            }
+        }
+    }
     val suggestions = recommendations.filterNot { it.key in account.hidden || "mid:${it.mid}" in account.hidden }
-    val sections = listOfNotNull("简介","章节".takeIf { timeline.showChapterTab },
-        "选集".takeIf { hasEpisodes },"相关视频")
-    val leftTab = panels.leftTab(hasEpisodes).takeIf { it in sections } ?: "简介"
+    val sections = listOfNotNull("简介","章节".takeIf { timeline.showChapterTab })
+    val leftTab = panels.left.takeIf { it in sections } ?: "简介"
     val leftTransparent = clip.live && !panels.settingsOpen && !videoActions.previewCard
-    if (!focused && !immersive) PlayerSideWindow(SubwindowPlacement.Left,opts.panelTilt,sideHeight,transparent = leftTransparent) {
+    val activeList = listWindow.takeUnless { panels.settingsOpen || videoActions.previewCard || clip.live }
+    if (!focused && !immersive && activeList != null) {
+        // Use a separate side window at the same hinge, leaving the video unobstructed.
+        PlayerSideWindow(SubwindowPlacement.Left,opts.panelTilt,sideHeight) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { listContent(activeList,true) }
+        }
+    } else if (!focused && !immersive) PlayerSideWindow(SubwindowPlacement.Left,opts.panelTilt,sideHeight,transparent = leftTransparent) {
         if (panels.settingsOpen) {
             settingsContent()
         } else if (videoActions.previewCard) {
@@ -843,70 +868,51 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         } else {
             val motion = rememberPanelMotion(sections,leftTab) { panels.left = it }
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).panelSwipe(sections,motion)) {
-                Row(Modifier.fillMaxWidth().height(48.dp).tabIndicator(motion)) {
-                    sections.forEachIndexed { index,name ->
-                        val label = if (name != "相关视频") name else when {
-                            feed != null && sections.size >= 4 -> "相关"
-                            clip.live -> "相关直播"
-                            clip.cinema -> "相关影视"
-                            clip.season > 0 -> "相关番剧"
-                            else -> name
+                if (sections.size > 1) {
+                    Row(Modifier.fillMaxWidth().height(48.dp).tabIndicator(motion)) {
+                        sections.forEachIndexed { index,name ->
+                            PlayerTab(name,leftTab == name,motion,index,Modifier.weight(1f)) { panels.left = name }
                         }
-                        val weight = when {
-                            name == "相关视频" && label != "相关" -> 1.45f
-                            else -> 1f
-                        }
-                        PlayerTab(label,leftTab == name,motion,index,Modifier.weight(weight)) { panels.left = name }
                     }
+                    PlayerPanelDivider()
                 }
-                PlayerPanelDivider()
                 PanelPager(sections,motion,enabled = false) { section ->
                     if (section == "章节") {
                         ChapterList(session,timeline.chapters,panels.locked)
-                    } else key(if (section == "选集") browseId else 0L) {
-                        PullRefresh(refresh = { if (section == "选集" && otherSeason != null) retrySeason++ else reload++ }) {
-                            LazyColumn(Modifier.fillMaxSize(),state = refreshList(),contentPadding = PaddingValues(bottom = 18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (section == "简介") item {
-                                    Column(Modifier.padding(top = 12.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        VideoDetails(clip, detail?.info,videoActions,session,loadTags = feed == null) { navigation.searchTag(context,it) }
+                    } else introState.SaveableStateProvider(clip.key) {
+                        PullRefresh(refresh = { if (otherSeason != null) retrySeason++ else reload++ }) {
+                            IntroList {
+                                item(key = "intro") {
+                                    Column(Modifier.padding(top = 16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        VideoDetails(clip,detail?.info,videoActions,session,loadTags = feed == null) { navigation.searchTag(context,it) }
                                         if (clip.season > 0) FollowSeason(account,clip.season,clip.cinema)
                                     }
                                 }
-                                if (section == "选集") {
-                                    if (browsing != null && seasons.size > 1) item {
-                                        Text(browsing.title,color = secondary,fontSize = 16.sp,modifier = Modifier.padding(top = 10.dp))
-                                    }
-                                    if (otherSeason != null && browseParts == null) item {
-                                        if (seasonError == null) Notice("正在加载选集…")
-                                        else Notice(seasonError.orEmpty()) { retrySeason++ }
-                                    } else {
-                                        item {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Section("选集 · ${ordered.size}")
-                                                Spacer(Modifier.weight(1f))
-                                                Tool(if (descending) R.drawable.ic_list_sort_up else R.drawable.ic_list_sort_down,
-                                                    if (descending) "正序" else "倒序") { panels.descending = !descending }
-                                            }
-                                        }
-                                        items(ordered) { part ->
-                                            Text(if (part.episode > 0) part.title.substringAfter(" · ") else part.title,
-                                                color = if (clip.key == part.key) pink else primary,
-                                                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                                                    .choiceTarget(clip.key == part.key,RoundedCornerShape(13.dp)) { if (!panels.locked) open(part.copy(explicitPart = true)) }.padding(10.dp,8.dp), fontSize = 16.sp, lineHeight = 22.sp)
-                                        }
+                                if (hasEpisodes) item("parts") {
+                                    Column(Modifier.fillMaxWidth()) { listContent(PlayerList.EPISODES,false) }
+                                }
+                                if (feed != null || queue.isNotEmpty()) item("queue") {
+                                    Column(Modifier.fillMaxWidth()) { listContent(PlayerList.QUEUE,false) }
+                                }
+                                item(key = "related",contentType = "related") {
+                                    LaunchedEffect(Unit) { requestRelated = true }
+                                    PlayerPanelDivider()
+                                    Section(when {
+                                        recError -> "热门推荐"
+                                        clip.cinema -> "相关影视"
+                                        clip.season > 0 -> "相关番剧"
+                                        else -> "相关视频"
+                                    })
+                                }
+                                if (suggestions.isEmpty()) item(contentType = "related") {
+                                    when {
+                                        recLoading -> Text("正在查找相关内容…",color = secondary)
+                                        recError || infoError != null -> Notice("推荐暂不可用") { reload++ }
+                                        else -> Notice("暂无相关推荐") { relatedRequest++ }
                                     }
                                 }
-                                if (section == "相关视频") {
-                                    item { Section(when { clip.live -> "相关直播"; clip.cinema -> "相关影视"; recError -> "热门推荐"; clip.season > 0 -> "相关番剧"; else -> "相关推荐" }) }
-                                    if (suggestions.isEmpty()) item {
-                                        when {
-                                            recLoading -> Text("正在查找相关内容…",color = secondary)
-                                            recError || infoError != null -> Notice("推荐暂不可用") { reload++ }
-                                            else -> Notice("暂无相关推荐") { relatedRequest++ }
-                                        }
-                                    }
-                                    items(suggestions.take(12)) { item -> Related(item) { if (!panels.locked) open(item) } }
+                                items(suggestions.take(12),contentType = { "related" }) { item ->
+                                    Related(item) { if (!panels.locked) open(item) }
                                 }
                             }
                         }
@@ -1082,44 +1088,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     if (!focused && !immersive) CommentPanel(clip, detail?.info?.replies, commentState, panels,tilt = opts.panelTilt,sideHeight = sideHeight,
-        live = source.live, hasPlaylist = playlist != null || feed != null || seasons.isNotEmpty(), player = session, queue = {
-            if (feed != null) {
-                FeedPlaylist(feed,panels.locked)
-            } else if (seasons.isNotEmpty()) {
-                Section("系列 · ${seasons.size} 部")
-                LazyColumn(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(seasons,key = { it.season }) { entry ->
-                        Row(Modifier.fillMaxWidth().choiceTarget(entry.season == browseId,RoundedCornerShape(14.dp)) {
-                            if (!panels.locked) {
-                                browseId = entry.season
-                                panels.settingsOpen = false
-                                panels.left = "选集"
-                            }
-                        }.padding(10.dp),verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (entry.cover.isNotBlank()) ListImage(entry.cover,Modifier.size(66.dp,90.dp).clip(RoundedCornerShape(8.dp)),200)
-                            Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(entry.title,color = primary,fontSize = 18.sp,fontWeight = FontWeight.Medium)
-                                if (entry.author.isNotBlank()) Text(entry.author,color = secondary,fontSize = 15.sp)
-                                if (entry.season == clip.season) {
-                                    val playing = session?.ready == true && session.playing && !session.ended
-                                    Text(if (playing) "正在播放" else "当前条目",color = pink,fontSize = 14.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (playlist != null) {
-                Section("${playlist.title} · ${queue.size} 个视频")
-                LazyColumn(Modifier.fillMaxSize(),state = androidx.compose.foundation.lazy.rememberLazyListState(queueIndex.coerceAtLeast(0)),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(queue,key = { it.bvid }) { item ->
-                        if (item.bvid == clip.bvid) Text("正在播放",color = pink,fontSize = 14.sp)
-                        Related(item) { if (!panels.locked && item.bvid != clip.bvid) open(item) }
-                    }
-                }
-            }
-        },feedSettings = if (feed == null) null else ({
+        live = source.live,player = session,feedSettings = if (feed == null) null else ({
             if (panels.locked) Notice("解锁播放控制后可调整设置")
             else FeedSettings(feed,exit = { open(source) })
         }),danmaku = {

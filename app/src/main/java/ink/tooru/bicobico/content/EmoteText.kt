@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.text.*
+import androidx.compose.foundation.clickable
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Icon
 import ink.tooru.bicobico.R
@@ -40,14 +42,16 @@ internal fun BulletInk.foreground(default: Color): Color =
 internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line: Int, lines: Int = Int.MAX_VALUE,
                        author: String = "", authorId: Long = 0, mentions: Map<String,Long> = emptyMap(),
                        player: Playback? = null, textColor: Color = primary, linkTitles: Map<String,String>? = null,
-                       selectable: Boolean = false, authorIsUploader: Boolean = false, ink: BulletInk = BulletInk()) {
+                       selectable: Boolean = false, authorIsUploader: Boolean = false, ink: BulletInk = BulletInk(),
+                       onExpand: (() -> Unit)? = null) {
     val foreground = ink.foreground(textColor)
     val detectLinks = linkTitles != null
     val duration = if (player != null && !player.live && player.ready) player.duration else 0L
     val links = remember(body,detectLinks) { if (detectLinks) webLinks(body) else emptyList() }
     fun overlapsLink(range: IntRange) = links.any { it.range.first <= range.last && range.first <= it.range.last }
     val times = remember(body,duration,links) { videoTimes(body,duration).filterNot { overlapsLink(it.range) } }
-    if (!ink.gradient && icons.isEmpty() && author.isBlank() && mentions.isEmpty() && times.isEmpty() && links.isEmpty()) {
+    val plain = !ink.gradient && icons.isEmpty() && author.isBlank() && mentions.isEmpty() && times.isEmpty() && links.isEmpty()
+    if (plain && onExpand == null) {
         if (selectable) SelectableBody(AnnotatedString(body),
             PicoTheme.typography.bodyMedium.copy(color = foreground,fontSize = font.sp,lineHeight = line.sp),lines)
         else Text(body,fontSize = font.sp,lineHeight = line.sp,color = foreground,maxLines = lines,overflow = TextOverflow.Ellipsis)
@@ -152,8 +156,10 @@ internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line:
             }
         }
     }
-    val style = TextStyle(color = foreground,fontSize = font.sp,lineHeight = line.sp)
-    if (selectable) SelectableBody(annotated,style,lines,inline,ink.gradient)
+    val style = if (plain) PicoTheme.typography.bodyMedium.copy(color = foreground,fontSize = font.sp,lineHeight = line.sp)
+        else TextStyle(color = foreground,fontSize = font.sp,lineHeight = line.sp)
+    if (onExpand != null) CollapsedBody(annotated,style,lines,inline,onExpand)
+    else if (selectable) SelectableBody(annotated,style,lines,inline,ink.gradient)
     else if (ink.gradient) {
         var layout by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
         BasicText(annotated,style = style,inlineContent = inline,maxLines = lines,overflow = TextOverflow.Ellipsis,
@@ -162,6 +168,56 @@ internal fun EmoteText(body: String, icons: Map<String,String>, font: Int, line:
             })
     } else BasicText(annotated,style = style,
         inlineContent = inline,maxLines = lines,overflow = TextOverflow.Ellipsis)
+}
+
+// Keep the disclosure in the same line layout as links, timestamps and text.
+@Composable
+private fun CollapsedBody(text: AnnotatedString, style: TextStyle, lines: Int,
+                          inline: Map<String,InlineTextContent>, expand: () -> Unit) {
+    val measurer = rememberTextMeasurer()
+    val placeholders = text.getStringAnnotations(0,text.length).mapNotNull { span ->
+        inline[span.item]?.let { AnnotatedString.Range(it.placeholder,span.start,span.end) }
+    }
+    val width = with(LocalDensity.current) {
+        (measurer.measure("… 展开",style,softWrap = false).size.width.toDp() + 10.dp).toSp()
+    }
+    val more = Placeholder(width,style.lineHeight,PlaceholderVerticalAlign.TextCenter)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val limit = Constraints(maxWidth = constraints.maxWidth)
+        val end = remember(text,style,lines,placeholders,more,measurer,limit) {
+            val full = measurer.measure(text,style,placeholders = placeholders,maxLines = lines,constraints = limit)
+            if (!full.hasVisualOverflow) null else {
+                val last = full.getLineEnd(full.lineCount - 1,visibleEnd = true)
+                val units = BodySelection(text.text,placeholders.map { it.start until it.end })
+                var cut = last
+                while (cut > 0) {
+                    val trial = text.subSequence(0,cut) + AnnotatedString("…")
+                    val spans = placeholders.filter { it.end <= cut } + AnnotatedString.Range(more,cut,cut+1)
+                    val result = measurer.measure(trial,style,placeholders = spans,maxLines = lines,constraints = limit)
+                    if (!result.hasVisualOverflow && result.placeholderRects.last() != null) break
+                    cut = units.unitAt(cut - 1).first
+                }
+                cut
+            }
+        }
+        if (end == null) SelectableBody(text,style,lines,inline)
+        else {
+            val preview = buildAnnotatedString {
+                append(text.subSequence(0,end))
+                appendInlineContent("expand","…")
+            }
+            val button = InlineTextContent(more) {
+                Row(Modifier.fillMaxSize().semantics { contentDescription = "展开简介" }.textTarget(expand),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("… ",style = style,maxLines = 1)
+                    Text("展开",style = style,color = pink,maxLines = 1)
+                }
+            }
+            Box(Modifier.clickable(onClick = expand)) {
+                SelectableBody(preview,style,lines,inline + ("expand" to button))
+            }
+        }
+    }
 }
 
 private val LinkGap = 3.dp

@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.content
 
+import android.content.SharedPreferences
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.menu.rememberMenuPositionProvider
+import com.pico.spatial.ui.design.windows.popup.HorizontalPlacement
 import com.pico.spatial.core.platform.SpatialBuild
 import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -73,7 +76,8 @@ private enum class SeasonTab(val label: String) {
 }
 
 @Composable
-internal fun SeasonPage(account: Account, source: Clip, open: (Clip) -> Unit, back: () -> Unit) {
+internal fun SeasonPage(account: Account, source: Clip, prefs: SharedPreferences, historyVersion: Int,
+                        open: (Clip) -> Unit, back: () -> Unit) {
     var request by remember(source) { mutableStateOf(source) }
     var retry by remember { mutableIntStateOf(0) }
     key(request,retry) {
@@ -92,7 +96,7 @@ internal fun SeasonPage(account: Account, source: Clip, open: (Clip) -> Unit, ba
                     if (error == null) Notice("正在加载详情…") else Notice(error.orEmpty()) { retry++ }
                 }
             }
-        } else SeasonContent(account,data,request,request != source,open,back) { id ->
+        } else SeasonContent(account,data,request,prefs,historyVersion,request != source,open,back) { id ->
             request = Clip(data.title,"","",season = id,cinema = source.cinema)
         }
     }
@@ -169,10 +173,10 @@ private fun HeroPlayButton(enabled: Boolean, click: () -> Unit,
 }
 
 @Composable
-private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: () -> Unit,
+private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, action: String, reading: Boolean, back: () -> Unit,
                        play: () -> Unit, onScrollDown: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     val first = data.groups.firstOrNull()?.second?.firstOrNull()
-    val artwork = clip?.cover?.takeIf { clip != first && it.isNotBlank() } ?: data.backdrop
+    val artwork = clip?.cover?.takeIf { clip.episode != first?.episode && it.isNotBlank() } ?: data.backdrop
     // Sibling offsets are relative to the window. Keep the image and both gradients at zero.
     val foreground = Modifier.zOffset { 40.dp.toPx() }
     BoxWithConstraints(Modifier.fillMaxSize().seasonCoverInput(onScrollDown).background(Color(0xFF101115))) {
@@ -236,7 +240,7 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
             Row(foreground.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (clip != null) {
-                    val enabled = clip.cid > 0 && opening == null
+                    val enabled = clip.cid > 0 && opening == null && !reading
                     HeroPlayButton(enabled,play) { highlight ->
                         Row(Modifier.padding(30.dp,16.dp),verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -244,7 +248,8 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
                             val label = when {
                                 clip.cid <= 0 -> "暂不可播放"
                                 opening == clip.key -> "加载中…"
-                                else -> "播放  " + clip.title
+                                reading -> "读取进度…"
+                                else -> action + "  " + clip.title
                             }
                             Box {
                                 Text(label,color = Color.Black,fontSize = 21.sp,fontWeight = FontWeight.Bold,
@@ -263,7 +268,8 @@ private fun SeasonHero(data: SeasonInfo, clip: Clip?, opening: String?, back: ()
 }
 
 @Composable
-private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, showEpisodes: Boolean, open: (Clip) -> Unit,
+private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, prefs: SharedPreferences,
+                          historyVersion: Int, showEpisodes: Boolean, open: (Clip) -> Unit,
                           back: () -> Unit, switch: (Long) -> Unit) {
     val pager = rememberPagerState(initialPage = if (showEpisodes) 1 else 0) { 2 }
     val scope = rememberCoroutineScope()
@@ -274,22 +280,34 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
             tab = SeasonTab.Episodes
         }
     }
-    var group by remember { mutableIntStateOf(data.groups.indexOfFirst { (_,clips) ->
-        clips.any { it.episode == source.episode }
-    }.coerceAtLeast(0)) }
-    val clips = data.groups.getOrNull(group)?.second.orEmpty()
-    var picked by remember(group) { mutableStateOf(clips.find { it.episode == source.episode }
-        ?: clips.find { it.cid > 0 && it.badge !in setOf("预告","预告片","花絮") } ?: clips.firstOrNull()) }
-    var interacted by remember { mutableStateOf(false) }
-    LaunchedEffect(data.id) {
-        if (source.episode == 0L && data.id > 0 && account.historyWeb.auth != null) {
-            try {
-                val progress = seasonBookmark(account.get("/pgc/view/web/season/user/status?season_id=${data.id}"))
-                if (!interacted) clips.find { it.episode == progress?.episode }?.let { picked = it }
-            } catch (e: Exception) { e.readable() }
-        }
+    val local = remember(prefs,historyVersion) { data.localEpisode(prefs) }
+    val sync = data.id > 0 && account.syncProgress && account.historyUser != null && !source.explicitPart
+    var cloud by remember(sync,prefs) { mutableStateOf<Clip?>(null) }
+    var loading by remember(sync,prefs) { mutableStateOf(sync) }
+    LaunchedEffect(sync,prefs) {
+        if (sync) try {
+            cloud = account.cloudEpisode(data,local)
+        } catch (e: Exception) { e.readable() }
+        finally { loading = false }
     }
-    val clip = picked
+    val initialLocal = remember(sync,prefs) { local }
+    val history = if (local != initialLocal) local else latestEpisode(local,cloud)
+    val resume = remember(history) { data.resumeEpisode(source,history) }
+    var selectedGroup by remember(local?.episode) { mutableStateOf<Int?>(null) }
+    val group = selectedGroup ?: remember(resume?.episode) {
+        data.groups.indexOfFirst { (_,items) -> items.any { it.episode == resume?.episode } }.coerceAtLeast(0)
+    }
+    val clips = data.groups.getOrNull(group)?.second.orEmpty()
+    var picked by remember(group,local?.episode) { mutableStateOf<Clip?>(null) }
+    val clip = picked ?: resume?.takeIf { selectedGroup == null || clips.any { ep -> ep.episode == it.episode } }
+        ?: clips.find { it.cid > 0 && it.badge !in setOf("预告","预告片","花絮") } ?: clips.firstOrNull()
+    val reading = loading && picked == null && selectedGroup == null
+    val action = when {
+        clip == null || history == null || clip.episode != resume?.episode -> "播放"
+        history.episode != clip.episode && (history.historyMs ?: 0L) >= 0 -> "播放"
+        history.episode == clip.episode && (history.historyMs ?: 0L) < 0 -> "重新播放"
+        else -> "继续播放"
+    }
     val replies = remember(clip?.aid) { Replies() }
     val thread = replies.thread
     val opening = LocalOpening.current.value
@@ -297,15 +315,14 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
     val movie = data.groups.firstOrNull()?.second?.firstOrNull()?.seasonType == 2
     fun label(item: SeasonTab) = if (item == SeasonTab.Episodes && movie) "版本与花絮" else item.label
     fun select(item: SeasonTab) {
-        interacted = true
         tab = item
         replies.thread = null
         if (pager.settledPage == 0) scope.launch { pager.animateScrollToPage(1) }
     }
     val play = {
-        if (clip != null && clip.cid > 0 && opening == null) {
-            interacted = true
-            open(clip.copy(title = data.title + " · " + clip.title))
+        if (clip != null && clip.cid > 0 && opening == null && !reading) {
+            val target = history?.takeIf { it.episode == clip.episode } ?: clip
+            open(target.copy(title = data.title + " · " + clip.title,explicitPart = true))
         }
     }
     VerticalPager(
@@ -314,7 +331,7 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
         flingBehavior = PagerDefaults.flingBehavior(state = pager,snapPositionalThreshold = .12f)
     ) { page ->
         if (page == 0) {
-            SeasonHero(data,clip,opening,back,play,onScrollDown = {
+            SeasonHero(data,clip,opening,action,reading,back,play,onScrollDown = {
                 if (!pager.isScrollInProgress) select(SeasonTab.Episodes)
             }) {
                 tabs.forEach { item ->
@@ -326,7 +343,10 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
             return@VerticalPager
         }
         Row(Modifier.fillMaxSize()) {
-            SeasonPoster(data,clip,opening,play) {
+            val grid = key(group,reading) {
+                rememberLazyGridState(clips.indexOfFirst { it.episode == clip?.episode }.coerceAtLeast(0))
+            }
+            SeasonPoster(data,clip,opening,action,reading,play) {
                 if (thread != null) replies.thread = null else returnToCover()
             }
             Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp)) {
@@ -338,45 +358,41 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
                         }
                     }
                     if (tab == SeasonTab.Comments && thread != null) Action("返回评论") { replies.thread = null }
-                    if (tab == SeasonTab.Episodes && clips.isNotEmpty())
+                    if (tab == SeasonTab.Episodes && clips.isNotEmpty()) {
                         Text("${clips.size} 项",color = secondary,fontSize = 16.sp)
+                        val position = rememberMenuPositionProvider(horizontalPlacement = HorizontalPlacement.alignEnd())
+                        CompositionLocalProvider(LocalPlayerMenuPosition provides position) {
+                            if (data.groups.size > 1) EpisodeGroups(data.groups,group) { selectedGroup = it }
+                            if (clips.size > 50) key(grid) {
+                                EpisodeJumps(clips,columns = if (clips.size <= 100) 2 else 4,visibleIndex = {
+                                    // A range can begin in the middle of a grid row.
+                                    val visible = grid.layoutInfo.visibleItemsInfo
+                                    if (!grid.canScrollForward && grid.canScrollBackward) clips.lastIndex
+                                    else visible.lastOrNull { it.row == visible.first().row }?.index ?: grid.firstVisibleItemIndex
+                                }) { grid.scrollToItem(it) }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(.11f)))
                 Spacer(Modifier.height(16.dp))
-                if (tab == SeasonTab.Episodes) {
-                    if (data.seasons.size > 1) {
-                        LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(
-                            initialFirstVisibleItemIndex = data.seasons.indexOfFirst { it.first == data.id }.coerceAtLeast(0)),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(data.seasons) { (id,name) ->
-                                Action(name,id == data.id) { if (id != data.id) switch(id) }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    if (data.groups.size > 1) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            data.groups.forEachIndexed { index, pair ->
-                                val active = index == group
-                                Column(Modifier.target { interacted = true; group = index }.padding(horizontal = 6.dp,vertical = 5.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(pair.first,color = if (active) primary else secondary,fontSize = 17.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
-                                    Spacer(Modifier.padding(top = 6.dp).size(24.dp,3.dp).background(if (active) pink else Color.Transparent,CircleShape))
-                                }
-                            }
+                if (tab == SeasonTab.Episodes && data.seasons.size > 1) {
+                    CategoryTabStrip(data.id,Modifier.fillMaxWidth()) {
+                        data.seasons.forEach { (id,name) ->
+                            CategoryTab(id,name,id == data.id) { if (id != data.id) switch(id) }
                         }
                     }
+                    Spacer(Modifier.height(16.dp))
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (tab) {
-                        SeasonTab.Episodes -> if (clips.isEmpty()) Notice("暂无可播放内容") else key(group) {
+                        SeasonTab.Episodes -> if (clips.isEmpty()) Notice("暂无可播放内容") else {
                             LazyVerticalGrid(GridCells.Adaptive(232.dp),horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                state = grid,
                                 verticalArrangement = Arrangement.spacedBy(22.dp),contentPadding = PaddingValues(bottom = 28.dp)) {
                                 items(clips,key = { it.episode }) { ep ->
-                                    SeasonEpisode(ep,ep == clip) {
-                                        interacted = true
+                                    SeasonEpisode(ep,ep.episode == clip?.episode) {
+                                        selectedGroup = group
                                         picked = ep
                                         returnToCover()
                                     }
@@ -397,7 +413,8 @@ private fun SeasonContent(account: Account, data: SeasonInfo, source: Clip, show
 }
 
 @Composable
-private fun SeasonPoster(data: SeasonInfo, clip: Clip?, opening: String?, play: () -> Unit, back: () -> Unit) {
+private fun SeasonPoster(data: SeasonInfo, clip: Clip?, opening: String?, action: String, reading: Boolean,
+                         play: () -> Unit, back: () -> Unit) {
     Box(Modifier.fillMaxWidth(.295f).fillMaxHeight().background(Color(0xFF101115))) {
         ListImage(data.cover.ifBlank { data.backdrop },Modifier.fillMaxSize(),960)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
@@ -420,7 +437,7 @@ private fun SeasonPoster(data: SeasonInfo, clip: Clip?, opening: String?, play: 
                     Modifier.padding(top = 10.dp),color = Color.White.copy(.84f),fontSize = 17.sp,lineHeight = 24.sp,
                     maxLines = 2,overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(24.dp))
-                val enabled = clip.cid > 0 && opening == null
+                val enabled = clip.cid > 0 && opening == null && !reading
                 Row(Modifier.fillMaxWidth().height(54.dp)
                     .then(if (enabled) Modifier.target(CircleShape,play) else Modifier.clip(CircleShape))
                     .background(Color.White.copy(if (enabled) 1f else .65f)),
@@ -430,7 +447,8 @@ private fun SeasonPoster(data: SeasonInfo, clip: Clip?, opening: String?, play: 
                     Text(when {
                         clip.cid <= 0 -> "暂不可播放"
                         opening == clip.key -> "加载中…"
-                        else -> "播放"
+                        reading -> "读取进度…"
+                        else -> action
                     },fontSize = 19.sp,fontWeight = FontWeight.Bold,color = Color.Black)
                 }
             }

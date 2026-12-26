@@ -1,8 +1,6 @@
 package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,26 +35,6 @@ internal fun EmptyFeed(feed: WatchFeed, exit: () -> Unit) {
                     Action("退出",onClick = exit)
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun FeedPlaylist(feed: WatchFeed, locked: Boolean) {
-    val queue = feed.queue
-    val current = queue.current ?: return
-    Section("${feed.channel.label} · ${queue.upcoming.size + 1} 个视频")
-    LazyColumn(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(key = current.bvid) {
-            Text("正在播放",color = pink,fontSize = 14.sp)
-            Related(current,enabled = false) {}
-        }
-        items(queue.upcoming,key = { it.bvid }) { item ->
-            Related(item,enabled = !locked) { feed.advance(item) }
-        }
-        if (feed.loading) item { Text("正在补充视频…",color = secondary) }
-        else if (feed.notice != null || queue.upcoming.isEmpty()) item {
-            Notice(feed.notice ?: "没有更多符合条件的视频",if (locked) null else feed::request)
         }
     }
 }

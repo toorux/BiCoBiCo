@@ -35,6 +35,33 @@ internal class VideoActions(private val account: Account,private val aid: Long,p
     var uncertain by mutableStateOf(false)
         private set
 
+    var following by mutableStateOf<Boolean?>(null)
+        private set
+    var followBusy by mutableStateOf(false)
+        private set
+
+    fun updateFollow(mid: Long, toggle: Boolean = false) {
+        if (followBusy) return
+        if (account.user == null) {
+            if (toggle) message = "请先在「我的」登录"
+            return
+        }
+        val previous = following
+        followBusy = true
+        scope.launch {
+            try {
+                if (toggle && previous != null) {
+                    account.relation(mid,if (previous) 2 else 1)
+                    following = !previous
+                    message = if (previous) "已取消关注" else "已关注"
+                } else following = account.creator(mid).following
+            } catch (e: Exception) {
+                following = null
+                message = e.readable()
+            } finally { followBusy = false }
+        }
+    }
+
     suspend fun refresh() {
         if (busy || account.user == null || aid <= 0) return
         busy = true
@@ -84,8 +111,12 @@ internal class VideoActions(private val account: Account,private val aid: Long,p
 internal fun rememberVideoActions(clip: Clip,reload: Int): VideoActions {
     val account = LocalAccount.current
     val scope = rememberCoroutineScope()
-    val state = remember(account.revision,clip.aid,clip.bvid) { VideoActions(account,clip.aid,clip.bvid,scope) }
+    val state = remember(account.revision,clip.aid,clip.bvid,clip.mid) { VideoActions(account,clip.aid,clip.bvid,scope) }
     LaunchedEffect(state,reload) { if (!clip.live) state.refresh() }
+    LaunchedEffect(state, reload) {
+        if (!clip.live && clip.episode == 0L && clip.mid > 0 && clip.mid != account.user?.id)
+            state.updateFollow(clip.mid)
+    }
     return state
 }
 

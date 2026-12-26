@@ -150,6 +150,8 @@ internal class ProgressSync(private val account: Account) {
             source.localHistory && source.historyMs != null && source.viewedAt > 0 && source.key == c.key ->
                 Bookmark(c.cid,prefs.getLong(c.key,source.historyMs),c.episode)
             active != null -> Bookmark(active.clip.cid,active.seconds*1000,active.clip.episode)
+            source.explicitPart && source.episode > 0 && source.episode == c.episode && source.historyMs != null ->
+                Bookmark(c.cid,source.historyMs,c.episode)
             else -> try {
                 val bookmark = if (source.episode == 0L && !source.explicitPart && c.season > 0) {
                     seasonBookmark(account.get("/pgc/view/web/season/user/status?season_id=${c.season}"))

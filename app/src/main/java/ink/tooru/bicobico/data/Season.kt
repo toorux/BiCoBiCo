@@ -58,6 +58,44 @@ internal fun JSONObject.seasonEntries(): List<Clip> {
         season = current,seasonType = optInt("type"),cinema = optInt("type") in setOf(2,3,5,7))) + entries
 }
 
+// Keep the playback sequence within the selected group. Extras remain browseable
+// without becoming the next episode after the last main feature.
+internal fun seasonDetail(j: JSONObject, source: Clip): Detail {
+    val season = j.optLong("season_id").takeIf { it > 0 } ?: source.season
+    val type = j.optInt("type")
+    val title = j.str("title").ifBlank { source.title }
+    val summary = j.str("evaluate")
+    val groups = j.episodeGroups().mapNotNull { (name,entries) ->
+        val episodes = entries.filter { it.optLong("id") > 0 && it.optLong("cid") > 0 }.distinctBy { it.optLong("id") }
+        if (episodes.isEmpty()) null else name to episodes
+    }
+    val index = groups.indexOfFirst { (_,episodes) ->
+        source.episode == 0L || episodes.any { it.optLong("id") == source.episode }
+    }
+    if (index < 0) throw ServiceError("该内容尚未上线或暂不可播放")
+    val playable = groups.map { (name,entries) ->
+        name to entries.map { ep ->
+            val label = ep.str("show_title").ifBlank {
+                val number = ep.str("title")
+                if (number.toIntOrNull() != null) "第${number}集" else number.ifBlank { name }
+            }
+            source.copy(season = season,seasonType = type,cinema = source.cinema || type in setOf(2,3,5,7),
+                title = "$title · $label",bvid = ep.str("bvid"),episode = ep.optLong("id"),aid = ep.optLong("aid"),
+                cid = ep.optLong("cid"),info = summary,author = ep.str("long_title"),duration = ep.optLong("duration") / 1000,
+                cover = ep.str("cover").secureUrl(),
+                historyMs = source.historyMs.takeIf { source.episode == ep.optLong("id") },
+                localHistory = source.localHistory && source.episode == ep.optLong("id"),
+                viewedAt = if (source.episode == ep.optLong("id")) source.viewedAt else 0L,
+                videoAspect = ep.videoAspect() ?: source.videoAspect.takeIf { source.episode == ep.optLong("id") })
+        }
+    }
+    val parts = playable[index].second
+    return Detail(parts.first { source.episode == 0L || it.episode == source.episode },parts,
+        VideoInfo(tags = j.seasonStyles()),
+        episodeMarks = groups[index].second.associate { it.optLong("id") to seasonMarks(it) },
+        seasons = j.seasonEntries(),episodeGroups = playable)
+}
+
 internal fun parseSeason(j: JSONObject, source: Clip): SeasonInfo = with(j) {
     val id = optLong("season_id").takeIf { it > 0 } ?: source.season
     val title = str("title").ifBlank { source.title }
