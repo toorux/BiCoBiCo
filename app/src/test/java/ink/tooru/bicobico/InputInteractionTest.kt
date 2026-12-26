@@ -239,12 +239,16 @@ class InputInteractionTest {
         val comment = Any()
         val danmaku = Any()
         hold.acquire(comment,true)
+        assertTrue(hold.owns(comment))
         assertFalse(hold.acquire(danmaku,false))
+        assertFalse(hold.owns(comment))
+        assertTrue(hold.owns(danmaku))
         assertFalse(hold.release(comment))
         assertTrue(hold.active)
         assertTrue(hold.release(danmaku))
         hold.acquire(comment,true)
         hold.cancel()
+        assertFalse(hold.owns(comment))
         assertFalse(hold.release(comment))
     }
 

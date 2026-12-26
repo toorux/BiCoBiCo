@@ -160,10 +160,10 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
         val tab = panels.rightTab(live,hasPlaylist,feedSettings != null)
         val tabs = rightPanelTabs(live,hasPlaylist,feedSettings != null)
         val motion = rememberPanelMotion(tabs,tab) { panels.right = it }
-        val swipe = if (parent == null) Modifier.panelSwipe(tabs,tab) { panels.right = it } else Modifier
+        val swipe = if (parent == null) Modifier.panelSwipe(tabs,motion) else Modifier
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().height(48.dp).then(swipe).then(if (parent == null) Modifier.tabIndicator(motion) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).then(swipe)) {
+                Row(Modifier.fillMaxWidth().height(48.dp).then(if (parent == null) Modifier.tabIndicator(motion) else Modifier), verticalAlignment = Alignment.CenterVertically) {
                     if (parent != null) {
                         BackButton { thread = null }
                         Text(parent.replySummary ?: "回复",color = primary,fontSize = 17.sp)
@@ -178,7 +178,7 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
                     }
                 }
                 PlayerPanelDivider()
-                PanelPager(tabs,motion,enabled = parent == null) { page ->
+                PanelPager(tabs,motion,enabled = false) { page ->
                     when {
                         page == 0 -> queue()
                         page == 1 -> danmaku()

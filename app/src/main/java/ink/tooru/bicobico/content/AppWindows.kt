@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.platform.LaunchActivity
@@ -59,9 +60,10 @@ import ink.tooru.bicobico.player.PictureRatio
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.PlayerSize
 
-internal const val DEFAULT_PANEL_TILT = 10
+internal const val DEFAULT_PANEL_TILT_ENABLED = true
+internal const val DEFAULT_PANEL_TILT = 25
 internal val panelTiltRange = 1..30
-internal const val DEFAULT_PLAYER_BAR_TILT = 6
+internal const val DEFAULT_PLAYER_BAR_TILT = 20
 internal val playerBarTiltRange = 0..20
 
 // Earlier versions stored the negative of the displayed tilt magnitude.
@@ -160,9 +162,17 @@ internal fun PanelMenu(onDismissRequest: () -> Unit, content: @Composable Column
     }
 }
 
-internal class VideoFraming {
+internal class VideoFraming(private val prefs: SharedPreferences) {
     var ratio by mutableStateOf(PictureRatio.AUTO)
-    var fit by mutableStateOf(PictureFit.FIT)
+    var fit by mutableStateOf(prefs.getString("pictureFit",null).let { saved ->
+        PictureFit.entries.find { it.name == saved } ?: PictureFit.FIT
+    })
+        private set
+
+    fun changeFit(next: PictureFit) {
+        fit = next
+        prefs.edit().putString("pictureFit",next.name).apply()
+    }
 }
 
 /** These choices belong to the open player window, not to an individual clip. */

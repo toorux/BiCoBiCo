@@ -598,7 +598,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
     changeQuality: (AudioQuality) -> Unit, preserveAudioPosition: () -> Unit,
     stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
-    feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit) {
+    feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit,practiceWheel: (() -> Unit)?) {
     if (category == 1) {
         DanmakuSettings(opts,stereo)
         return
@@ -625,7 +625,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 Separator()
                 ModeSetting("显示方式") {
                     OptionGrid(PictureFit.entries.map { it.label },framing.fit.ordinal,3) {
-                        framing.fit = PictureFit.entries[it]
+                        framing.changeFit(PictureFit.entries[it])
                     }
                 }
                 Separator()
@@ -746,6 +746,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                         WheelDistance.MEDIUM -> "拖到轮盘外沿锁定功能"
                         WheelDistance.LONG -> "拖出轮盘一段距离后锁定功能"
                     },Modifier.padding(4.dp))
+                    if (practiceWheel != null) {
+                        Separator()
+                        Row(Modifier.fillMaxWidth().height(49.dp).target(practiceWheel).padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("轮盘教学",Modifier.weight(1f),color = primary,fontSize = 16.sp)
+                            Box(Modifier.rotate(-90f)) { DropdownArrow(false) }
+                        }
+                    }
                 }
             }
             if (!live && gestures.mode == GestureMode.TRADITIONAL) {
@@ -786,9 +794,13 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
     SettingsReset {
         when (category) {
             0 -> {
-                framing.ratio = PictureRatio.AUTO; framing.fit = PictureFit.FIT; opts.brightness = 1f
+                opts.changeSidePanelHeight()
+                framing.ratio = PictureRatio.AUTO
+                framing.changeFit(PictureFit.FIT)
+                opts.brightness = 1f
                 opts.autoNext = false; opts.pauseOnInput = true; videoSpeed.reset(); p?.adjustVolume(1f)
                 if (!opts.cinema.enabled) preserveAudioPosition()
+                changeAudio(AudioMode.OBJECT)
                 opts.cinema = Cinema()
                 opts.balance = AudioBalance.OFF
                 if (!live) {
@@ -797,9 +809,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     changeQuality(AudioQuality.AUTO)
                 }
             }
-            2 -> { opts.holdSpeed = 2f; opts.tiltEnabled = false; opts.tiltDegrees = DEFAULT_PANEL_TILT
+            2 -> {
+                opts.changeGestures(GestureSettings())
+                opts.holdSpeed = 2f
+                opts.tiltEnabled = DEFAULT_PANEL_TILT_ENABLED
+                opts.tiltDegrees = DEFAULT_PANEL_TILT
                 opts.playerBarTiltDegrees = DEFAULT_PLAYER_BAR_TILT
-                if (!live) opts.timeline = TimelineOptions() }
+                if (!live) opts.timeline = TimelineOptions()
+            }
             3 -> opts.resetStereo()
         }
     }

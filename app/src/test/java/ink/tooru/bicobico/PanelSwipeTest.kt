@@ -32,11 +32,26 @@ class PanelSwipeTest {
         assertEquals(listOf(1),rightPanelTabs(true,true,true))
     }
 
-    @Test fun tapsVerticalAndDiagonalDragsDoNotSwitchTabs() {
-        assertFalse(horizontalIntent(0f,20f))
-        assertFalse(horizontalIntent(-20f,19f))
-        assertTrue(horizontalIntent(-40f,10f))
-        assertTrue(horizontalIntent(40f,-10f))
+    @Test fun verticalAndDiagonalDragsStayVerticalUntilRelease() {
+        for ((dx,dy) in listOf(0f to 10f,-3f to -15f,-20f to 19f,16f to -9f,20f to 10f)) {
+            val axis = PanelAxis.UNDECIDED.resolve(dx,dy,10f)
+            assertEquals(PanelAxis.VERTICAL,axis)
+            assertEquals(PanelAxis.VERTICAL,axis.resolve(120f,0f,10f))
+            assertEquals(PanelAxis.VERTICAL,axis.resolve(-120f,1f,10f))
+        }
+    }
+
+    @Test fun earlyHorizontalJitterDoesNotStealVerticalDrag() {
+        var axis = PanelAxis.UNDECIDED.resolve(8f,-5f,10f)
+        assertEquals(PanelAxis.UNDECIDED,axis)
+        axis = axis.resolve(12f,2f,10f)
+        assertEquals(PanelAxis.UNDECIDED,axis)
+        assertEquals(PanelAxis.VERTICAL,axis.resolve(12f,12f,10f))
+    }
+
+    @Test fun clearHorizontalSwipesStillWorkInEitherDirection() {
+        assertEquals(PanelAxis.HORIZONTAL,PanelAxis.UNDECIDED.resolve(-40f,10f,10f))
+        assertEquals(PanelAxis.HORIZONTAL,PanelAxis.UNDECIDED.resolve(40f,-10f,10f))
         assertNull(swipeTarget(listOf(0,1),0,-41f,42f))
         assertEquals(1,swipeTarget(listOf(0,1),0,-42f,42f))
     }

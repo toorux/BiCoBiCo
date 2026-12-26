@@ -59,9 +59,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     navigation: HomeNavigation, feed: WatchFeed?, singlePreview: VideoPreview?, open: (Clip) -> Unit, record: (Clip) -> Unit) {
     val account = LocalAccount.current
     val ownerRevision = remember { account.revision }
-    val framing = remember { VideoFraming() }
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
+    val prefs = remember(storage) { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
+    val framing = remember(prefs) { VideoFraming(prefs) }
     val preview = (feed?.currentPreview ?: singlePreview)?.takeIf { it.source.key == source.key }
     var previousAspect by remember {
         mutableFloatStateOf(preview?.aspect ?: source.videoAspect
@@ -729,6 +729,17 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     fun setSettings(open: Boolean) {
         if (focused) panels.focusSettings = open else panels.settingsOpen = open
     }
+    var guideToken by remember(session,opts) { mutableStateOf(WheelGuide()) }
+    fun practiceWheel() {
+        val next = WheelGuide()
+        if (session?.pauseForGuide(next,manual = true) == true) {
+            guideToken = next
+            if (opts.guidePage == GestureGuidePage.CHOOSE) opts.chooseGestureMode(GestureMode.WHEEL)
+            setSettings(false)
+        } else if (session?.pausedFor(guideToken) == true) {
+            setSettings(false)
+        } else qualityNotice = "请在视频加载完成后再试"
+    }
     val subtitles = rememberSubtitles(detail?.clip,cachedSubtitles,settingsVisible && panels.settingsTab == 0,prefs)
     val settingsContent: @Composable () -> Unit = {
         var communityOpen by remember(panels.settingsTab,clip.live,panels.locked,settingsVisible) { mutableStateOf(false) }
@@ -765,7 +776,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
                     PlaybackSettings(panels,category,framing,session,clip.live,opts,videoSpeed,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
                         input,ordinary,selectedLine,::selectLine,
-                        feed,barOverhangs = layout.barOverhangs(barWidth),openCommunitySettings = { communityOpen = true })
+                        feed,barOverhangs = layout.barOverhangs(barWidth),openCommunitySettings = { communityOpen = true },
+                        practiceWheel = if (immersive) null else ::practiceWheel)
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
                         SettingHint(archive.failure ?: if (archive.filtered) "没有符合显示条件的弹幕" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
                 }
@@ -829,9 +841,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 onRefresh = { reload++; relatedRequest++ },
                 onOpen = { if (!panels.locked) open(it) })
         } else {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                val motion = rememberPanelMotion(sections,leftTab) { panels.left = it }
-                Row(Modifier.fillMaxWidth().height(48.dp).tabIndicator(motion).panelSwipe(sections,leftTab) { panels.left = it }) {
+            val motion = rememberPanelMotion(sections,leftTab) { panels.left = it }
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).panelSwipe(sections,motion)) {
+                Row(Modifier.fillMaxWidth().height(48.dp).tabIndicator(motion)) {
                     sections.forEachIndexed { index,name ->
                         val label = if (name != "相关视频") name else when {
                             feed != null && sections.size >= 4 -> "相关"
@@ -848,7 +860,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     }
                 }
                 PlayerPanelDivider()
-                PanelPager(sections,motion) { section ->
+                PanelPager(sections,motion,enabled = false) { section ->
                     if (section == "章节") {
                         ChapterList(session,timeline.chapters,panels.locked)
                     } else key(if (section == "选集") browseId else 0L) {
@@ -941,10 +953,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     val spatial = LocalSpatialContainerStateManager.current
                     val windowFocused = spatial.isFocused.value
                     val showOverlay = windowFocused || (spatial.isOnstage.value && spatial.isSighted.value)
+                    val wheelMode = opts.gestures.mode == GestureMode.WHEEL
+                    val guide = activeGestureGuide(session,opts,guideToken,!panels.locked && !immersive)
+                    val practice = guide?.takeIf { opts.guidePage == GestureGuidePage.PRACTICE }
+                    val dialogOpen = guide != null && practice == null
                     Box(Modifier.aspectRatio(aspect).observeBarActivity(bar)
-                        .panoramaInput(session,panels.locked || opts.gestures.mode == GestureMode.WHEEL,bar)) {
-                        PlaybackGestures(session,clip,opts,panels.locked,bar,timeline.chapters,bullets = { links ->
-                            if (!immersive && overlayOpacity > 0f && showOverlay)
+                        .panoramaInput(session,panels.locked || wheelMode || dialogOpen,bar)) {
+                        PlaybackGestures(session,clip,opts,panels.locked || dialogOpen,bar,timeline.chapters,practice,bullets = { links ->
+                            if (guide == null && !immersive && overlayOpacity > 0f && showOverlay)
                                 BulletLayer(session,bullets,chat,overlayOpacity,size,rows,opts.danDuration,windowFocused,opts.spatialDan,links,opts.danStyle)
                         }) {
                             if (!session.stereo && !format.vr && framing.fit == PictureFit.FIT) {
@@ -964,9 +980,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                             }
                             VideoPanel(session,input,start,framing.fit,windowFocused)
                         }
-                        if (showOverlay) subtitles.timeline?.let {
+                        if (guide == null && showOverlay) subtitles.timeline?.let {
                             SubtitleLayer(session,it,Modifier.align(Alignment.BottomCenter).zOffset { 14.dp.toPx() })
                         }
+                    }
+                    // Keep the controls outside the gesture target, even on narrow portrait videos.
+                    if (guide != null) {
+                        val resume = { session.inputBlurred(guide) }
+                        if (practice != null) WheelGuideMenu(practice,session.live,session.playRequested,resume)
+                        else GestureModeDialog(opts.guidePage,opts::chooseGestureMode,resume)
                     }
                 }
             }

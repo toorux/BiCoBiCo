@@ -28,23 +28,25 @@ import kotlin.math.roundToInt
 
 internal enum class GestureMode(val label: String) { TRADITIONAL("传统模式"), WHEEL("轮盘模式") }
 internal enum class WheelDelay(val label: String, val millis: Long) {
-    FAST("快",300), MEDIUM("中",450), SLOW("慢",650)
+    FAST("快",200), MEDIUM("中",450), SLOW("慢",650)
 }
 internal enum class WheelDistance(val label: String, val dp: Int) {
     SHORT("短",72), MEDIUM("中",100), LONG("长",132)
 }
 
 internal data class GestureSettings(
-    val mode: GestureMode = GestureMode.TRADITIONAL,
-    val delay: WheelDelay = WheelDelay.MEDIUM,
+    val mode: GestureMode = GestureMode.WHEEL,
+    val delay: WheelDelay = WheelDelay.FAST,
     val distance: WheelDistance = WheelDistance.MEDIUM
 ) {
     companion object {
-        fun read(prefs: SharedPreferences) = GestureSettings(
-            GestureMode.entries.find { it.name == prefs.getString("gestureMode",null) } ?: GestureMode.TRADITIONAL,
-            WheelDelay.entries.find { it.name == prefs.getString("wheelDelay",null) } ?: WheelDelay.MEDIUM,
-            WheelDistance.entries.find { it.name == prefs.getString("wheelDistance",null) } ?: WheelDistance.MEDIUM
-        )
+        fun read(prefs: SharedPreferences) = GestureSettings().run {
+            copy(
+                mode = GestureMode.entries.find { it.name == prefs.getString("gestureMode",null) } ?: mode,
+                delay = WheelDelay.entries.find { it.name == prefs.getString("wheelDelay",null) } ?: delay,
+                distance = WheelDistance.entries.find { it.name == prefs.getString("wheelDistance",null) } ?: distance
+            )
+        }
     }
 }
 

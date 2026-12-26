@@ -12,6 +12,7 @@ import ink.tooru.bicobico.content.playerBarTiltRange
 import ink.tooru.bicobico.content.restorePlayerBarTilt
 import ink.tooru.bicobico.content.DEFAULT_PLAYER_BAR_TILT
 import ink.tooru.bicobico.content.DEFAULT_PANEL_TILT
+import ink.tooru.bicobico.content.DEFAULT_PANEL_TILT_ENABLED
 import com.pico.spatial.ui.design.windows.SubwindowPlacement
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
 import org.junit.Assert.*
@@ -90,21 +91,22 @@ class PlayerSizeTest {
         assertFalse(home.restore())
     }
 
-    @Test fun sideWindowsStopAboveOverhangingControlsAndOtherwiseReachTheirBottom() {
+    @Test fun fullHeightSideWindowsStopAboveOverhangingControlsAndOtherwiseReachTheirBottom() {
         val layout = PlayerSize(504,896)
         val fullBarBottom = 504 + PlayerSize.BAR_GAP + 104
-        assertEquals(504,layout.sideHeight(897,104,true))
-        assertEquals(fullBarBottom,layout.sideHeight(896,104,true))
+        assertEquals(504,layout.sideHeight(897,104,true,matchPicture = false))
+        assertEquals(fullBarBottom,layout.sideHeight(896,104,true,matchPicture = false))
         assertEquals(fullBarBottom,layout.barBottom(104,true))
         assertEquals(596,layout.barBottom(56,false))
-        assertEquals(596,layout.sideHeight(810,56,false))
-        assertEquals(504,layout.sideHeight(0,0,false))
-        assertEquals(504,PlayerSize.fit(504,9f/16).sideHeight(740,56,true))
+        assertEquals(596,layout.sideHeight(810,56,false,matchPicture = false))
+        assertEquals(504,layout.sideHeight(0,0,false,matchPicture = false))
+        assertEquals(504,PlayerSize.fit(504,9f/16).sideHeight(740,56,true,matchPicture = false))
     }
 
     @Test fun persistentControlsCanAlignBothSidePanelsToThePictureOrTheBarBottom() {
         val layout = PlayerSize(504,896)
         for ((belowPicture,barHeight) in listOf(false to 56,true to 104)) {
+            assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture))
             assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture,matchPicture = true))
             assertEquals(layout.barBottom(barHeight,belowPicture),
                 layout.sideHeight(810,barHeight,belowPicture,matchPicture = false))
@@ -160,7 +162,9 @@ class PlayerSizeTest {
     @Test fun tiltLimitsAndSavedAnglesUsePositiveDegrees() {
         assertEquals(1..30,panelTiltRange)
         assertEquals(0..20,playerBarTiltRange)
-        assertEquals(6,DEFAULT_PLAYER_BAR_TILT)
+        assertTrue(DEFAULT_PANEL_TILT_ENABLED)
+        assertEquals(25,DEFAULT_PANEL_TILT)
+        assertEquals(20,DEFAULT_PLAYER_BAR_TILT)
         for (angle in 0..12) assertEquals(angle,restorePlayerBarTilt(-angle))
         for (angle in playerBarTiltRange) assertEquals(angle,restorePlayerBarTilt(angle))
         assertEquals(20,restorePlayerBarTilt(21))
@@ -270,12 +274,9 @@ class PlayerSizeTest {
 
     @Test fun ratioAndFocusDoNotResetOpenPanels() {
         val state = PlayerPanels().apply { left = "选集"; right = 1; settingsOpen = true }
-        val framing = ink.tooru.bicobico.content.VideoFraming()
-        assertEquals(PictureRatio.AUTO,framing.ratio)
-        assertEquals(9f/16,framing.ratio.resolve(9f/16),.001f)
-        assertEquals(16f/9,framing.ratio.resolve(Float.NaN),.001f)
-        framing.ratio = PictureRatio.CLASSIC
-        val aspect = framing.ratio.resolve(16f/9)
+        assertEquals(9f/16,PictureRatio.AUTO.resolve(9f/16),.001f)
+        assertEquals(16f/9,PictureRatio.AUTO.resolve(Float.NaN),.001f)
+        val aspect = PictureRatio.CLASSIC.resolve(16f/9)
         assertEquals(PlayerSize(408,544),PlayerSize.fit(408,aspect))
         state.toggleFocus(408,aspect)
         assertEquals(612,state.focusHeight)

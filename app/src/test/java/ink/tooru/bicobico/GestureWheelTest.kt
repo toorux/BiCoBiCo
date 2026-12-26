@@ -1,11 +1,76 @@
 package ink.tooru.bicobico.content
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.*
 import com.pico.spatial.ui.platform.HandController
+import java.lang.reflect.Proxy
+import kotlin.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class GestureWheelTest {
+    @Test fun practiceCapturesThePinchBeforeTheVideoSurfaceWhileNormalPlaybackWaitsForLinks() {
+        for (practice in listOf(true,false)) {
+            val point = Offset(437f,745f)
+            val down = PointerInputChange(PointerId(0),100L,point,true,90L,point,false,false)
+            val scopeType = AwaitPointerEventScope::class.java
+            val scope = Proxy.newProxyInstance(scopeType.classLoader,arrayOf(scopeType)) { _,method,args ->
+                assertEquals("awaitPointerEvent",method.name)
+                assertEquals(if (practice) PointerEventPass.Initial else PointerEventPass.Main,args[0])
+                PointerEvent(listOf(down))
+            } as AwaitPointerEventScope
+            val receive: suspend AwaitPointerEventScope.() -> PointerInputChange = { awaitCanvasDown(practice) }
+            var result: Result<PointerInputChange>? = null
+            receive.startCoroutine(scope,Continuation(EmptyCoroutineContext) { result = it })
+            assertSame(down,requireNotNull(result).getOrThrow())
+        }
+    }
+
+    @Test fun guideFollowsTheLockedActionAndWaitsForAdjustmentAndRelease() {
+        for (action in WheelAction.entries) {
+            val guide = WheelGuide()
+            assertEquals(GuideStep.HOLD,guide.step)
+            guide.opened(true)
+            assertTrue(guide.above)
+            assertEquals(GuideStep.DIRECTION,guide.step)
+            guide.locked(action)
+            assertEquals(GuideStep.ADJUST,guide.step)
+            val axis = when (action) {
+                WheelAction.BRIGHTNESS, WheelAction.VOLUME -> "上下"
+                WheelAction.SPEED, WheelAction.SEEK -> "左右"
+            }
+            assertTrue(guide.hint(false).contains(axis))
+            assertTrue(guide.hint(false).contains(action.label))
+            guide.adjusted()
+            assertEquals(GuideStep.RELEASE,guide.step)
+            guide.released(true)
+            assertEquals(GuideStep.PRACTICE,guide.step)
+            assertFalse(guide.above)
+            assertNull(guide.action)
+            guide.opened(false)
+            guide.released(false)
+            assertEquals(GuideStep.PRACTICE,guide.step)
+        }
+    }
+
+    @Test fun incompleteOrCancelledPracticeDoesNotCountAndLiveShowsOnlyAvailableDirections() {
+        val guide = WheelGuide()
+        guide.opened(false)
+        assertTrue(guide.hint(true).contains("向左选亮度"))
+        assertTrue(guide.hint(true).contains("向右选音量"))
+        guide.released(true)
+        assertEquals(GuideStep.HOLD,guide.step)
+        guide.opened(false)
+        guide.locked(WheelAction.VOLUME)
+        guide.released(true)
+        assertEquals(GuideStep.HOLD,guide.step)
+        guide.opened(false)
+        guide.locked(WheelAction.VOLUME)
+        guide.adjusted()
+        guide.released(false)
+        assertEquals(GuideStep.HOLD,guide.step)
+    }
+
     @Test fun speedStripKeepsTheDisplayedWheelCenterEvenNearTopAndBottom() {
         for (press in listOf(8f,235f,591f)) {
             val wheelCenter = wheelOverlayStart(press,600,200,200) + 100

@@ -2,6 +2,7 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -17,6 +18,8 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -25,7 +28,15 @@ import kotlin.math.abs
 internal fun rightPanelTabs(live: Boolean, playlist: Boolean, feed: Boolean): List<Int> =
     if (live) listOf(1) else listOfNotNull(0.takeIf { playlist },3.takeIf { feed },1,2)
 
-internal fun horizontalIntent(dx: Float, dy: Float) = abs(dx) > abs(dy) * 1.25f
+internal enum class PanelAxis { UNDECIDED, VERTICAL, HORIZONTAL }
+
+// Decide once per press, including at the ends of a list where it may stop consuming motion.
+internal fun PanelAxis.resolve(dx: Float, dy: Float, slop: Float): PanelAxis = when {
+    this != PanelAxis.UNDECIDED -> this
+    abs(dx) >= 1.5f * slop && abs(dx) > 2f * abs(dy) -> PanelAxis.HORIZONTAL
+    abs(dy) >= slop || (abs(dx) >= slop && abs(dx) <= 2f * abs(dy)) -> PanelAxis.VERTICAL
+    else -> PanelAxis.UNDECIDED
+}
 
 internal fun <T> swipeTarget(tabs: List<T>, current: T, dx: Float, threshold: Float): T? {
     val index = tabs.indexOf(current)
@@ -33,30 +44,64 @@ internal fun <T> swipeTarget(tabs: List<T>, current: T, dx: Float, threshold: Fl
     return tabs.getOrNull(index + if (dx < 0) 1 else -1)
 }
 
-internal fun <T> Modifier.panelSwipe(tabs: List<T>, current: T, select: (T) -> Unit): Modifier {
+// Pointer events supply absolute offsets so slow frames can skip intermediate moves.
+private class PanelDrag(private val pager: PagerState) {
+    val start = pager.currentPage
+    var target = start
+    val offsets = Channel<Float>(Channel.CONFLATED)
+
+    suspend fun followHand() {
+        pager.scroll(MutatePriority.UserInput) {
+            val stride = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
+            var position = (pager.currentPage - start + pager.currentPageOffsetFraction) * stride
+            for (offset in offsets) position += scrollBy(offset - position)
+        }
+        pager.animateScrollToPage(target,animationSpec = panelSnap)
+    }
+}
+
+internal fun <T : Any> Modifier.panelSwipe(tabs: List<T>, motion: PanelMotion): Modifier {
     if (tabs.size < 2) return this
-    return pointerInput(tabs,current) {
+    val pager = motion.pager
+    return pointerInput(pager) {
         val slop = viewConfiguration.touchSlop
-        val threshold = maxOf(42.dp.toPx(),slop * 2)
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            var horizontal = false
-            while (true) {
-                // Main pass gives nested sliders, text selection and scrolling children first refusal.
-                val event = awaitPointerEvent()
-                val change = event.changes.singleOrNull() ?: break
-                if (change.id != down.id || change.isConsumed) break
-                val delta = change.position - down.position
-                if (!horizontal) {
-                    if (!change.pressed) break
-                    if (maxOf(abs(delta.x),abs(delta.y)) <= slop) continue
-                    if (!horizontalIntent(delta.x,delta.y)) break
-                    horizontal = true
-                }
-                change.consume()
-                if (!change.pressed) {
-                    swipeTarget(tabs,current,delta.x,threshold)?.let(select)
-                    break
+        val minimum = maxOf(42.dp.toPx(),slop * 2)
+        coroutineScope {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val width = size.width.toFloat()
+                val threshold = maxOf(minimum,width * .15f)
+                var axis = PanelAxis.UNDECIDED
+                var drag: PanelDrag? = null
+                try {
+                    while (true) {
+                        // Main pass lets lists, pull-to-refresh and child controls claim the press first.
+                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                        if (change.id != down.id || change.isConsumed) break
+                        val delta = change.position - down.position
+                        if (!change.pressed) {
+                            if (drag != null) {
+                                change.consume()
+                                val next = swipeTarget(tabs,tabs[drag.start],delta.x,threshold)
+                                if (next != null) drag.target = tabs.indexOf(next)
+                            }
+                            break
+                        }
+                        axis = axis.resolve(delta.x,delta.y,slop)
+                        when (axis) {
+                            PanelAxis.VERTICAL -> break
+                            PanelAxis.UNDECIDED -> continue
+                            PanelAxis.HORIZONTAL -> change.consume()
+                        }
+                        if (drag == null) {
+                            val active = PanelDrag(pager)
+                            drag = active
+                            launch { active.followHand() }
+                        }
+                        drag.offsets.trySend((-delta.x).coerceIn(-width,width))
+                    }
+                } finally {
+                    drag?.offsets?.close()
                 }
             }
         }

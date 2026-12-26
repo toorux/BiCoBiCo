@@ -52,7 +52,7 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
 
     fun barOverhangs(barWidth: Int) = barWidth > windowWidth
 
-    fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean, matchPicture: Boolean = false): Int =
+    fun sideHeight(barWidth: Int, barHeight: Int, belowPicture: Boolean, matchPicture: Boolean = DEFAULT_MATCH_PICTURE): Int =
         if (detachedBar || matchPicture || barOverhangs(barWidth) || barHeight <= 0) height
         else barBottom(barHeight,belowPicture)
 
@@ -69,6 +69,7 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
     companion object {
         const val BAR_GAP = 14
         const val DEFAULT = 520
+        const val DEFAULT_MATCH_PICTURE = true
         const val TOOLBAR_FRACTION = 64f / 568f
         const val MIN = 360
         const val MAX = 1512

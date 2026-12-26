@@ -1,7 +1,6 @@
 package ink.tooru.bicobico.data
 
 import ink.tooru.bicobico.player.*
-import ink.tooru.bicobico.content.VideoFraming
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -66,12 +65,7 @@ class ProgressAndSpaceTest {
         assertEquals(listOf(1L,16L,19L,-1L),sent)
         assertEquals(0L,saved.last())
     }
-    @Test fun fitAndCropAreCenteredAndDontPersist() {
-        val frame = VideoFraming()
-        frame.ratio = PictureRatio.CLASSIC
-        frame.fit = PictureFit.CROP
-        assertEquals(PictureRatio.AUTO,VideoFraming().ratio)
-        assertEquals(PictureFit.FIT,VideoFraming().fit)
+    @Test fun fitAndCropAreCentered() {
         assertEquals(VideoRect(height=.75f),videoRect(16f/9,4f/3,PictureFit.FIT))
         assertEquals(VideoRect(u=.75f),videoRect(16f/9,4f/3,PictureFit.CROP))
         assertEquals(VideoRect(v=.5625f),videoRect(9f/16,1f,PictureFit.CROP))

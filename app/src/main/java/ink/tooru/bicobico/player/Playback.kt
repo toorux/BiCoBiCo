@@ -846,6 +846,18 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         }
     }
 
+    fun pauseForGuide(token: Any, manual: Boolean = false): Boolean {
+        if (closed || !foreground || !ready || locked || ended ||
+            error != null || inputPause.active) return false
+        if (!manual && (!playing || !autoplay)) return false
+        inputPause.acquire(token,true)
+        resumeOnStart = false
+        if (playing || autoplay) pause()
+        return true
+    }
+
+    fun pausedFor(token: Any) = inputPause.owns(token)
+
     fun inputFocused(field: Any) {
         if (closed || ended || error != null) return
         val wouldPlay = autoplay && (playing || !ready || resumeOnStart || exo?.playWhenReady == true)

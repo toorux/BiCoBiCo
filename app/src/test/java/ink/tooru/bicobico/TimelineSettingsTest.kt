@@ -2,7 +2,9 @@ package ink.tooru.bicobico.data
 
 import android.content.SharedPreferences
 import ink.tooru.bicobico.content.PlaybackOptions
+import ink.tooru.bicobico.content.VideoFraming
 import ink.tooru.bicobico.content.GestureMode
+import ink.tooru.bicobico.content.GestureGuidePage
 import ink.tooru.bicobico.content.GestureSettings
 import ink.tooru.bicobico.content.WheelDelay
 import ink.tooru.bicobico.content.WheelDistance
@@ -39,12 +41,35 @@ class TimelineSettingsTest {
     @Test fun wheelPreferencesSurviveSwitchingBackToTraditional() {
         val prefs = preferences()
         val options = PlaybackOptions(prefs)
-        assertEquals(GestureSettings(GestureMode.TRADITIONAL,WheelDelay.MEDIUM,WheelDistance.MEDIUM),options.gestures)
-        val wheel = GestureSettings(GestureMode.WHEEL,WheelDelay.FAST,WheelDistance.LONG)
+        assertEquals(GestureSettings(GestureMode.WHEEL,WheelDelay.FAST,WheelDistance.MEDIUM),options.gestures)
+        assertEquals(200L,options.gestures.delay.millis)
+        val wheel = GestureSettings(GestureMode.WHEEL,WheelDelay.MEDIUM,WheelDistance.LONG)
         options.changeGestures(wheel)
         assertEquals(wheel,PlaybackOptions(prefs).gestures)
         options.changeGestures(wheel.copy(mode = GestureMode.TRADITIONAL))
         assertEquals(wheel.copy(mode = GestureMode.TRADITIONAL),PlaybackOptions(prefs).gestures)
+        options.changeGestures(GestureSettings())
+        assertEquals(GestureMode.WHEEL,PlaybackOptions(prefs).gestures.mode)
+    }
+
+    @Test fun firstChoiceRoutesToSettingsOrPracticeAndIsRememberedPerViewer() {
+        val prefs = preferences()
+        prefs.edit().putBoolean("wheelGuideShown",true).putString("wheelDelay","SLOW").apply()
+        val options = PlaybackOptions(prefs)
+        assertEquals(GestureGuidePage.CHOOSE,options.guidePage)
+        options.chooseGestureMode(GestureMode.TRADITIONAL)
+        assertEquals(GestureGuidePage.SETTINGS,options.guidePage)
+        val reopened = PlaybackOptions(prefs)
+        assertEquals(GestureGuidePage.SETTINGS,reopened.guidePage)
+        assertEquals(GestureMode.TRADITIONAL,reopened.gestures.mode)
+        reopened.chooseGestureMode(GestureMode.WHEEL)
+        assertEquals(GestureGuidePage.PRACTICE,reopened.guidePage)
+        assertEquals(GestureGuidePage.PRACTICE,PlaybackOptions(prefs).guidePage)
+        assertEquals(WheelDelay.SLOW,PlaybackOptions(prefs).gestures.delay)
+        val other = PlaybackOptions(preferences())
+        assertEquals(GestureGuidePage.CHOOSE,other.guidePage)
+        other.chooseGestureMode(GestureMode.WHEEL)
+        assertEquals(GestureGuidePage.PRACTICE,other.guidePage)
     }
 
     @Test fun controlsStayVisibleByDefaultAndRememberVisibility() {
@@ -58,18 +83,50 @@ class TimelineSettingsTest {
         assertFalse(PlaybackOptions(prefs).autoHideControls)
     }
 
-    @Test fun sidePanelsDefaultToFullHeightAndRememberAlignmentAcrossControlModes() {
+    @Test fun sidePanelsDefaultToPictureHeightAndRememberAlignmentAcrossControlModes() {
         val prefs = preferences()
         val options = PlaybackOptions(prefs)
-        assertFalse(options.matchPictureHeight)
-        options.changeSidePanelHeight(true)
         assertTrue(options.matchPictureHeight)
+        options.changeSidePanelHeight(false)
+        assertFalse(options.matchPictureHeight)
         options.changeAutoHideControls(true)
         val reopened = PlaybackOptions(prefs)
         reopened.changeAutoHideControls(false)
-        assertTrue(reopened.matchPictureHeight)
-        reopened.changeSidePanelHeight(false)
-        assertFalse(PlaybackOptions(prefs).matchPictureHeight)
+        assertFalse(reopened.matchPictureHeight)
+        reopened.changeSidePanelHeight()
+        assertTrue(PlaybackOptions(prefs).matchPictureHeight)
+    }
+
+    @Test fun displayModePersistsPerViewerButPictureRatioIsWindowLocal() {
+        val prefs = preferences()
+        assertEquals(PictureFit.FIT,VideoFraming(prefs).fit)
+        for (fit in listOf(PictureFit.STRETCH,PictureFit.CROP,PictureFit.FIT)) {
+            val frame = VideoFraming(prefs)
+            frame.ratio = PictureRatio.CLASSIC
+            frame.changeFit(fit)
+            assertEquals(fit,frame.fit)
+            val reopened = VideoFraming(prefs)
+            assertEquals(fit,reopened.fit)
+            assertEquals(PictureRatio.AUTO,reopened.ratio)
+            assertEquals(PictureFit.FIT,VideoFraming(preferences()).fit)
+        }
+        prefs.edit().putString("pictureFit","unknown").apply()
+        assertEquals(PictureFit.FIT,VideoFraming(prefs).fit)
+    }
+
+    @Test fun automaticQualityAndSpatialAudioRespectSavedChoices() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertEquals(AudioQuality.AUTO,options.audioQuality)
+        assertEquals(AudioMode.OBJECT,options.audioMode)
+        prefs.edit().putBoolean("spatialAudio",false).apply()
+        assertEquals(AudioMode.OFF,PlaybackOptions(prefs).audioMode)
+        options.audioQuality = AudioQuality.HIGH
+        options.audioMode = AudioMode.AMBIENT
+        options.save()
+        val reopened = PlaybackOptions(prefs)
+        assertEquals(AudioQuality.HIGH,reopened.audioQuality)
+        assertEquals(AudioMode.AMBIENT,reopened.audioMode)
     }
 
     @Test fun danmakuDefaultsApplyOnlyToUnsetPreferences() {
