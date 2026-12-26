@@ -384,6 +384,13 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
     }
     // Wait for the account before choosing its cache, without flashing a network notice.
     if (channel == Channel.HOME && account.checking) return
+    val recommendation = channel == Channel.HOME || channel == Channel.HOT || zone != null
+    val showLogin = recommendation && !account.checking && account.user == null
+    var loggingIn by remember(channel, account.revision) { mutableStateOf(false) }
+    if (showLogin && loggingIn) {
+        Login(account) { loggingIn = false }
+        return
+    }
     val timetable = channel == Channel.SERIES && feed.sort == SeriesSort.HOT
     LaunchedEffect(timetable,feed,feed.refresh) {
         if (timetable) try {
@@ -489,7 +496,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             }
             Text(title, color = primary, fontWeight = FontWeight.Bold, fontSize = 26.sp)
             when {
-                channel == Channel.HOME || channel == Channel.HOT || zone != null -> RecommendationTabs(channel, Modifier.weight(1f)) { tab ->
+                recommendation -> RecommendationTabs(channel, Modifier.weight(1f)) { tab ->
                     if (channel == tab) control.reselect() else selectRecommendation(tab)
                 }
                 channel == Channel.SERIES -> SeriesTabs(feed.sort, Modifier.weight(1f)) { sort ->
@@ -530,6 +537,14 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 }
             }
             RefreshButton(enabled = !feed.loading, onClick = control::refresh)
+            if (showLogin) {
+                Button(onClick = { loggingIn = true }, shape = CircleShape,
+                    modifier = Modifier.clip(CircleShape),
+                    size = ButtonDefaults.buttonSize(minWidth = 80.dp, height = 40.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = pink, contentColor = Color.White)) {
+                    Text("登录", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
         }
         if (cinema && feed.cinema != CinemaCategory.FOLLOW)
             Box(Modifier.padding(horizontal = 32.dp)) {

@@ -290,7 +290,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
 }
 
 @Composable
-private fun Login(account: Account, cancel: () -> Unit) {
+internal fun Login(account: Account, cancel: () -> Unit) {
     var sms by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
