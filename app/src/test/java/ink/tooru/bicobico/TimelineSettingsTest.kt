@@ -5,6 +5,8 @@ import ink.tooru.bicobico.content.PlaybackOptions
 import ink.tooru.bicobico.content.VideoFraming
 import ink.tooru.bicobico.content.GestureMode
 import ink.tooru.bicobico.content.GestureGuidePage
+import ink.tooru.bicobico.content.ThemeGuideState
+import ink.tooru.bicobico.content.ThemeMode
 import ink.tooru.bicobico.content.GestureSettings
 import ink.tooru.bicobico.content.WheelDelay
 import ink.tooru.bicobico.content.WheelDistance
@@ -36,6 +38,27 @@ class TimelineSettingsTest {
                 else -> error(method.name)
             }
         } as SharedPreferences
+    }
+
+    @Test fun themeGuideWaitsForExplicitChoiceBeforeAllowingLoginPrompt() {
+        val prefs = preferences()
+        val guide = ThemeGuideState(prefs)
+        assertTrue(guide.visible)
+        assertNull(guide.selected)
+        guide.continueToApp()
+        assertTrue(guide.visible)
+        assertNull(prefs.getString("themeMode",null))
+        assertTrue(ThemeGuideState(prefs).visible)
+
+        for (mode in listOf(ThemeMode.DAY,ThemeMode.NIGHT,ThemeMode.AUTO)) {
+            guide.choose(mode)
+            assertEquals(mode,guide.selected)
+            assertEquals(mode.name,prefs.getString("themeMode",null))
+            assertTrue(guide.visible)
+            assertFalse(ThemeGuideState(prefs).visible)
+        }
+        guide.continueToApp()
+        assertFalse(guide.visible)
     }
 
     @Test fun wheelPreferencesSurviveSwitchingBackToTraditional() {

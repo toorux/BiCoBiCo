@@ -263,8 +263,10 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         HomeContent(homeScale) { Login(account) { relogin = false } }
         return@BoxWithConstraints
     }
-    if (upgradeId != null && showNavigation && navigation.playingClip == null) {
-        LoginUpgradeDialog(account,upgradeId) { relogin = true }
+    val themeGuide = rememberThemeGuide()
+    if (showNavigation && navigation.playingClip == null) {
+        if (themeGuide.visible) ThemeGuideDialog(themeGuide)
+        else if (upgradeId != null) LoginUpgradeDialog(account,upgradeId) { relogin = true }
     }
     val navScale = homeScale.navigationFactor
     val tabGap = 4.dp * navScale

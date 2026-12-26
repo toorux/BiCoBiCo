@@ -107,6 +107,37 @@ internal fun Modifier.floatingChatCapsule(shape: Shape): Modifier =
 @Composable
 private fun themePrefs() = LocalContext.current.getSharedPreferences("presentation",Context.MODE_PRIVATE)
 
+internal class ThemeGuideState(private val prefs: SharedPreferences) {
+    var visible by mutableStateOf(!prefs.getBoolean("themeGuideChosen",false))
+        private set
+    var selected by mutableStateOf<ThemeMode?>(null)
+        private set
+
+    // Choosing persists immediately. Keep this window open to compare the other modes.
+    fun choose(mode: ThemeMode) {
+        prefs.edit().putString("themeMode",mode.name).putBoolean("themeGuideChosen",true).apply()
+        selected = mode
+    }
+
+    fun continueToApp() {
+        if (selected != null) visible = false
+    }
+}
+
+@Composable
+internal fun rememberThemeGuide(): ThemeGuideState {
+    val prefs = themePrefs()
+    return remember(prefs) { ThemeGuideState(prefs) }
+}
+
+@Composable
+internal fun automaticThemeHint(): String {
+    val settings = LocalSettings.current
+    val schedule = if (settings.start == settings.end) "自动模式当前设为全天暗色"
+    else "自动模式在 ${clockLabel(settings.start)} 至 ${clockLabel(settings.end)} 使用暗色"
+    return "$schedule，可在设置中调整切换时间"
+}
+
 @Composable
 internal fun AppTheme(content: @Composable () -> Unit) {
     val prefs = themePrefs()
