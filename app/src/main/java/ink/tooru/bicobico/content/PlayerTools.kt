@@ -157,14 +157,19 @@ private val PLAYER_BAR_RADIUS = 30.dp
 
 internal fun stackedBarWidth(windowWidth: Int, live: Boolean, hasReturnHome: Boolean, hasNavigation: Boolean): Int {
     val minimum = when {
-        live && hasReturnHome -> 492
+        live && hasReturnHome -> 500
         live -> 448
         hasReturnHome && hasNavigation -> 684
         hasNavigation -> 672
         hasReturnHome -> 600
         else -> 580
     }
-    return (windowWidth * .8f).roundToInt().coerceIn(minimum,maxOf(740,minimum))
+    val maximum = when {
+        live && hasReturnHome -> 560
+        live -> 520
+        else -> maxOf(740,minimum)
+    }
+    return (windowWidth * .8f).roundToInt().coerceIn(minimum,maximum)
 }
 
 @Composable
@@ -237,8 +242,7 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
             val transport: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    if (live) RefreshButton("重新连接直播", onClick = reconnect)
-                    else if (navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
+                    if (!live && navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
                     if (!live) Tool(R.drawable.ic_skip_back_10, "后退 10 秒", active, iconSize = 20.dp) { p?.seek(p.position - 10000) }
                     val playing = p?.playing == true
                     if (loading) LoadingTool()
@@ -246,7 +250,7 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                         when { playing -> "暂停"; p?.ended == true -> "重播"; else -> "播放" },
                         active, iconSize = 24.dp, buttonSize = 46.dp, containerColor = primary.copy(.10f)) { p?.toggle() }
                     if (!live) Tool(R.drawable.ic_skip_forward_10, "前进 10 秒", active, iconSize = 20.dp) { p?.seek(p.position + 10000) }
-                    if (navigation != null) Tool(R.drawable.ic_player_next,"下一个",navigation.next != null) { navigation.next?.invoke() }
+                    if (!live && navigation != null) Tool(R.drawable.ic_player_next,"下一个",navigation.next != null) { navigation.next?.invoke() }
                 }
             }
             val settingsTool: @Composable () -> Unit = {
@@ -279,15 +283,12 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                 Column(baseSurface.width(width.dp)
                     .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    val direction = if (live) TooltipDirection.Bottom else TooltipDirection.Top
-                    CompositionLocalProvider(LocalToolTipDirection provides direction) {
+                    CompositionLocalProvider(LocalToolTipDirection provides TooltipDirection.Top) {
                         Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
                                 homeTool()
-                                if (!live) {
-                                    VolumeTool(p,active)
-                                    BarDivider()
-                                }
+                                VolumeTool(p,active)
+                                BarDivider()
                                 formatTool()
                                 stereoTool()
                                 quality()
@@ -297,7 +298,7 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically) {
                                 if (live) {
-                                    VolumeTool(p,active)
+                                    Tool(R.drawable.ic_refresh,"重新连接直播",iconSize = 20.dp,click = reconnect)
                                     danTool()
                                     BarDivider()
                                     focusTool()
@@ -330,7 +331,7 @@ internal fun ImmersivePlayerTools(p: Playback, active: Boolean, live: Boolean, l
         contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) {
         Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) {
             CompositionLocalProvider(LocalPlayerBar provides true,
-                LocalToolTipDirection provides if (live) TooltipDirection.Bottom else TooltipDirection.Top) {
+                LocalToolTipDirection provides TooltipDirection.Top) {
                 Column(Modifier.width(if (live) 320.dp else 480.dp)
                     .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
