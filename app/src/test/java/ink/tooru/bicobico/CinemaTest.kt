@@ -113,10 +113,92 @@ class CinemaTest {
         }
     }
 
+    @Test fun rearCenterSteersOnlySharedEnergyWithoutIncreasingOmni() {
+        val left = render(intArrayOf(0,0,0,0,8000,0))
+        val right = render(intArrayOf(0,0,0,0,0,8000))
+        val both = render(intArrayOf(0,0,0,0,8000,8000))
+        assertEquals(-left[1].toInt(),right[1].toInt())
+        assertEquals(-.819f,left[3].toFloat()/left[0],.002f)
+        assertEquals(0,both[1].toInt())
+        assertTrue(abs(left[0]+right[0]-both[0]) <= 1)
+        assertTrue(both[3] < left[3]+right[3])
+        val opposite = render(intArrayOf(0,0,0,0,8000,-8000))
+        assertEquals(0,opposite[0].toInt())
+        assertTrue(opposite[1] > 0)
+    }
+
+    @Test fun rearTrimIsIndependentOfDialogueAndSides() {
+        val low = Cinema(rear = 0f)
+        val high = Cinema(rear = 1f)
+        for (index in listOf(2,6,7)) {
+            val channel = IntArray(8).also { it[index] = 8000 }
+            assertArrayEquals(render(channel,settings = low),render(channel,settings = high))
+        }
+        val back = intArrayOf(0,0,0,0,8000,0)
+        assertTrue(render(back,settings = high)[0] > render(back,settings = low)[0])
+    }
+
+    @Test fun surroundsFeedDelayedSideAndHeightButNotDryCenter() {
+        fun response(ch: Int, height: Float): ByteBuffer {
+            val input = ByteBuffer.allocate(4800*12)
+            input.putShort(ch*2,12000)
+            val out = ByteBuffer.allocate(4800*8)
+            CinemaEncoder(48000,6).encode(input,out,Cinema(room = 0f,height = height),CinemaDirection())
+            return out
+        }
+        val dry = response(4,0f)
+        val wet = response(4,1f)
+        val voice = response(2,1f)
+        assertTrue((1 until 4800).any { dry.getShort(it*8+2)>0 })
+        assertTrue((0 until 4800).all { dry.getShort(it*8+4).toInt()==0 })
+        assertTrue((1 until 4800).any { wet.getShort(it*8+4)>0 && wet.getShort(it*8+6)<0 })
+        assertTrue((1 until 4800).any { wet.getShort(it*8+4)>0 && wet.getShort(it*8+6)>0 })
+        assertTrue((1 until 4800).all { voice.getShort(it*8).toInt()==0 })
+    }
+
+    @Test fun calibrationUsesSpeakerTrimsWithFourElevatedSpeakers() {
+        val probe = floatArrayOf(8000f)
+        val directions = CinemaSpeaker.entries.map { speaker ->
+            val out = ByteBuffer.allocate(8)
+            CinemaEncoder(48000,1).probe(out,Cinema(),CinemaDirection(),speaker,probe,0,1)
+            assertEquals(8000f*speaker.gain(Cinema()),out.getShort(0).toFloat(),1f)
+            val y = out.getShort(2).toInt()
+            val z = out.getShort(4).toInt()
+            val x = out.getShort(6).toInt()
+            assertEquals(speaker.high,z>0)
+            if (speaker.label.startsWith("左")) assertTrue(y>0)
+            if (speaker.label.startsWith("右")) assertTrue(y<0)
+            if ("后" in speaker.label) assertTrue(x<0)
+            if ("前" in speaker.label) assertTrue(x>0)
+            Triple(x,y,z)
+        }
+        assertEquals(12,directions.distinct().size)
+        assertEquals(4,directions.count { it.third > 0 })
+    }
+
+    @Test fun auditionAndFilmShareRearTrimAndCenterStaysPut() {
+        fun probe(s: CinemaSpeaker, mix: Cinema): Int {
+            val buffer = ByteBuffer.allocate(8)
+            CinemaEncoder(48000,1).probe(buffer,mix,CinemaDirection(),s,floatArrayOf(4000f),0,1)
+            return buffer.getShort(0).toInt()
+        }
+        val min = Cinema(rear = 0f)
+        val max = Cinema(rear = 1f)
+        val back = intArrayOf(0,0,0,0,4000,0)
+        for (mix in listOf(min,Cinema(),max)) {
+            val movie = render(back,settings = mix)
+            assertEquals(movie[0].toFloat(),probe(CinemaSpeaker.BL,mix)*.87f,1f)
+        }
+        assertEquals(probe(CinemaSpeaker.FL,min),probe(CinemaSpeaker.FL,max))
+        assertEquals(0,probe(CinemaSpeaker.TBR,Cinema(height = 0f)))
+        assertTrue(probe(CinemaSpeaker.BC,max)>5*probe(CinemaSpeaker.BC,min))
+        assertTrue(Cinema().rearTrim > 2f)
+    }
+
     @Test fun peaksStayBoundedAcrossLayouts() {
         for (n in 1..8) for (extreme in listOf(-32768,32767)) {
             val out = render(IntArray(n) { extreme },4800,settings = Cinema(
-                dialogue = 1f,room = 1f,bass = true,surround = 1f))
+                dialogue = 1f,room = 1f,bass = true,surround = 1f,rear = 1f,height = 1f))
             assertTrue(out.all { abs(it.toInt()) <= 30000 })
             assertTrue(out[0]*extreme > 0)
         }

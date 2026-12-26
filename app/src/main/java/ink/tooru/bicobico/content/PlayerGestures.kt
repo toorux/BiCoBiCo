@@ -140,14 +140,17 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     val lines = mutableIntStateOf(prefs.getInt("rows",DanmakuDefaults.LINES))
     var audioQuality by mutableStateOf(AudioQuality.entries.firstOrNull {
         it.name == prefs.getString("audioQuality",null) } ?: AudioQuality.AUTO)
-    var cinema by mutableStateOf(Cinema(
-        enabled = prefs.getBoolean("cinemaEnabled",true),
-        width = prefs.getFloat("cinemaWidth",.7f),
-        surround = prefs.getFloat("cinemaSurround",.4f),
-        dialogue = prefs.getFloat("cinemaDialogue",.25f),
-        room = prefs.getFloat("cinemaRoom",.15f),
-        bass = prefs.getBoolean("cinemaBass",false),
-        compensate = prefs.getBoolean("cinemaCompensate",true)))
+    var cinema by mutableStateOf(Cinema().run { copy(
+        enabled = prefs.getBoolean("cinemaEnabled",enabled),
+        width = prefs.getFloat("cinemaWidth",width),
+        surround = prefs.getFloat("cinemaSurround",surround),
+        dialogue = prefs.getFloat("cinemaDialogue",dialogue),
+        room = prefs.getFloat("cinemaRoom",room),
+        rear = prefs.getFloat("cinemaRear",rear),
+        height = prefs.getFloat("cinemaHeight",height),
+        bass = prefs.getBoolean("cinemaBass",bass),
+        contrast = prefs.getBoolean("cinemaContrast",contrast),
+        compensate = prefs.getBoolean("cinemaCompensate",compensate)) })
     var balance by mutableStateOf(AudioBalance.entries.firstOrNull {
         it.name == prefs.getString("audioBalance",null) } ?: AudioBalance.OFF)
     val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,2f))
@@ -247,6 +250,8 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
             .putBoolean("cinemaEnabled",cinema.enabled).putFloat("cinemaWidth",cinema.width)
             .putFloat("cinemaSurround",cinema.surround).putFloat("cinemaDialogue",cinema.dialogue)
             .putFloat("cinemaRoom",cinema.room).putBoolean("cinemaBass",cinema.bass)
+            .putFloat("cinemaRear",cinema.rear).putFloat("cinemaHeight",cinema.height)
+            .putBoolean("cinemaContrast",cinema.contrast)
             .putBoolean("cinemaCompensate",cinema.compensate)
             .putString("audioMode",audioMode.name).remove("spatialAudio")
             .putFloat("quickSpeed",quickSpeed).remove("normalSpeed").putBoolean("dan",dan.value).putFloat("alpha",alpha.floatValue)

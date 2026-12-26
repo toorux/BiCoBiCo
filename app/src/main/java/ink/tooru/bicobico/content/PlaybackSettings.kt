@@ -200,7 +200,7 @@ internal fun StereoDanmakuSelector(opts: PlaybackOptions, compact: Boolean) {
 }
 
 @Composable
-private fun SliderSetting(name: String,value: Float,range: ClosedFloatingPointRange<Float>,
+internal fun SliderSetting(name: String,value: Float,range: ClosedFloatingPointRange<Float>,
                           label: String = "${(value*100).roundToInt()}%",nameWidth: Dp = 46.dp,
                           labelWidth: Dp = 48.dp,change: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth().height(50.dp),verticalAlignment = Alignment.CenterVertically,
@@ -684,20 +684,13 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                         opts.cinema = mix.copy(enabled = it)
                     }
                     if (mix.enabled) {
-                        SettingHint("双声道模拟环绕，多声道按原有方向播放",Modifier.padding(4.dp))
-                        SliderSetting("声场宽度",mix.width,0f..1f,nameWidth = 74.dp) {
-                            opts.cinema = opts.cinema.copy(width = it)
+                        CinemaTestPanel(p?.takeIf { it.theater && active && !it.ended },mix) { opts.cinema = it }
+                        Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱") {
+                            opts.cinema = mix.copy(contrast = it)
                         }
-                        SliderSetting("环绕强度",mix.surround,0f..1f,nameWidth = 74.dp) {
-                            opts.cinema = opts.cinema.copy(surround = it)
+                        Setting("低频增强",mix.bass,hint = "同时增强主声道、环绕声和独立低音声道") {
+                            opts.cinema = mix.copy(bass = it)
                         }
-                        SliderSetting("人声增强",mix.dialogue,0f..1f,nameWidth = 74.dp) {
-                            opts.cinema = opts.cinema.copy(dialogue = it)
-                        }
-                        SliderSetting("房间混响",mix.room,0f..1f,nameWidth = 74.dp) {
-                            opts.cinema = opts.cinema.copy(room = it)
-                        }
-                        Setting("低频增强",mix.bass) { opts.cinema = mix.copy(bass = it) }
                         Setting("音量补偿",mix.compensate) { opts.cinema = mix.copy(compensate = it) }
                     }
                 }

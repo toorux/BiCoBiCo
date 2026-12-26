@@ -31,7 +31,8 @@ internal class CinemaPlacement(
     override fun run() {
         if (!running) return
         try {
-            provider?.latestData?.hmdPose?.position?.let { head ->
+            provider?.latestData?.hmdPose?.let { pose ->
+                val head = pose.position
                 // Convert world vectors using rotation only: scaling the window must not
                 // shrink the room. The tracking origin is on the floor, not at ear level.
                 val window = panel.convertPositionTo(Vector3.ZERO,null)
@@ -42,7 +43,9 @@ internal class CinemaPlacement(
                 }
                 val listener = local(head)
                 val center = if (mode == AudioMode.OBJECT) local(Vector3(0f,head.y,0f)) else listener
-                processor.direction = CinemaDirection.from(listener,center)
+                val view = rotation.rotateVector(pose.rotation.rotateVector(Vector3(0f,0f,-1f)))
+                val gaze = CinemaPoint(view.x,view.y,view.z).takeIf { it.length in .99f..1.01f }
+                processor.direction = CinemaDirection.from(listener,center).copy(gaze = gaze)
             }
             handler.postDelayed(this,40L)
         } catch (e: Throwable) {

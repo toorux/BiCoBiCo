@@ -10,8 +10,19 @@ internal data class Cinema(
     val dialogue: Float = .25f,
     val room: Float = .15f,
     val bass: Boolean = false,
-    val compensate: Boolean = true
-)
+    val compensate: Boolean = true,
+    val rear: Float = .65f,
+    val height: Float = .4f,
+    val contrast: Boolean = true
+) {
+    // Keep stored slider positions, but give quiet surrounds enough headroom to be audible.
+    val rearTrim get() = .5f + 2.5f*rear
+    val bedGain get() = .48f + surround*.55f
+    val centerGain get() = 1f + dialogue*.5f
+    val frontAngle get() = width*30f/.7f
+
+    fun defaultField() = Cinema(enabled = enabled)
+}
 
 // Panel-local metres, +X right, +Y up, +Z towards the viewer.
 internal data class CinemaPoint(val x: Float, val y: Float, val z: Float) {
@@ -20,7 +31,8 @@ internal data class CinemaPoint(val x: Float, val y: Float, val z: Float) {
 
 internal data class CinemaDirection(
     val yaw: Float = 0f, val elevation: Float = 0f, val radius: Float = 2f,
-    val forwardOffset: Float = 0f, val leftOffset: Float = 0f, val upOffset: Float = 0f
+    val forwardOffset: Float = 0f, val leftOffset: Float = 0f, val upOffset: Float = 0f,
+    val gaze: CinemaPoint? = null
 ) {
     companion object {
         fun screen(x: Float, y: Float, z: Float) = from(CinemaPoint(x,y,z))
@@ -35,56 +47,86 @@ internal data class CinemaDirection(
     }
 }
 
+// The rear center is a phantom image. LFE goes directly to W.
+internal enum class CinemaSpeaker(val label: String, val azimuth: Float, val high: Boolean = false) {
+    FL("左前",30f), C("正前",0f), FR("右前",-30f),
+    SR("右侧",-90f), BR("右后",-145f), BC("正后",180f), BL("左后",145f), SL("左侧",90f),
+    TFL("左前上",45f,true), TFR("右前上",-45f,true),
+    TBR("右后上",-135f,true), TBL("左后上",135f,true);
+
+    fun angle(settings: Cinema) = when (this) {
+        FL -> settings.frontAngle
+        FR -> -settings.frontAngle
+        else -> azimuth
+    }
+
+    fun gain(settings: Cinema) = when (this) {
+        BL, BR, BC -> settings.bedGain*settings.rearTrim
+        SL, SR -> settings.bedGain
+        C -> settings.centerGain*.8f
+        FL, FR -> 1f
+        else -> settings.height
+    }
+}
+
 /** Single-clock, first-order AmbiX (ACN/SN3D W,Y,Z,X). PICO performs the binaural decode. */
 internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
-    private val delay = FloatArray(rate/10)
+    private val size = rate/10 + 2
+    private val difference = FloatArray(size)
+    private val walls = FloatArray(size)
+    private val leftRoom = FloatArray(size)
+    private val rightRoom = FloatArray(size)
     private val early = rate*13/1000
     private val late = rate*23/1000
     private var reflection = 0f
     private var cursor = 0
-    private var low = 0f
-    private val lowPass = (1-exp(-2*PI*110/rate)).toFloat()
+    private val bassShelf = CinemaBass(rate)
+    private var bassEnabled = false
     private val release = (1-exp(-1.0/(rate*.12))).toFloat()
     private var limiter = 1f
     private val sample = FloatArray(8)
-    // FL, FR, center, back L/R, side L/R, back center, ceiling reflection.
-    private val matrix = FloatArray(9*3)
+    private val count = CinemaSpeaker.entries.size
+    private val speakers = FloatArray(count)
+    private val contrast = CinemaContrast(rate,count)
+    private var contrastEnabled = false
+    private val matrix = FloatArray(count*3)
     private val target = FloatArray(matrix.size)
     private var previous: CinemaDirection? = null
     private var previousWidth = -1f
     private var reflectionTarget = 0f
     private val slew = (1-exp(-1.0/(rate*.02))).toFloat()
+    private var common = 0f
+    private var energy = 0f
 
-    private fun aim(d: CinemaDirection, width: Float) {
-        if (previous == d && previousWidth == width) return
+    private fun aim(d: CinemaDirection, settings: Cinema) {
+        val width = settings.width
+        bassEnabled = settings.bass
+        if (previous == d && previousWidth == width && contrastEnabled == settings.contrast) return
+        contrastEnabled = settings.contrast
         val s = sin(d.yaw)
         val c = cos(d.yaw)
         val u = sin(d.elevation)
         val h = cos(d.elevation)
-        // Unit directions from the listener to each speaker. Distance changes the
-        // geometry, never the master gain. PICO applies the head rotation once.
-        fun speaker(index: Int, front: Float, left: Float, up: Float = 0f) {
+        for (speaker in CinemaSpeaker.entries) {
+            val i = speaker.ordinal
+            val angle = speaker.angle(settings) * (PI/180).toFloat()
+            val up = if (speaker.high) .70710677f else 0f
+            val horizontal = if (speaker.high) up else 1f
+            val front = cos(angle)*horizontal
+            val left = sin(angle)*horizontal
             val x = c*h*front-s*left-c*u*up+d.forwardOffset
             val y = s*h*front+c*left-s*u*up+d.leftOffset
             val z = u*front+h*up+d.upOffset
             val norm = sqrt(x*x+y*y+z*z).coerceAtLeast(.025f)
-            target[index] = x/norm
-            target[9+index] = y/norm
-            target[18+index] = z/norm
+            target[i] = x/norm
+            target[count+i] = y/norm
+            target[2*count+i] = z/norm
+            val facing = if (contrastEnabled) d.gaze?.let {
+                // Panel coordinates are right/up/back. AmbiX axes are front/left/up.
+                (-it.z*x-it.x*y+it.y*z)/norm
+            } else null
+            contrast.aim(i,facing,previous == null)
         }
-        val angle = width*.95f
-        speaker(0,cos(angle),sin(angle))
-        speaker(1,cos(angle),-sin(angle))
-        speaker(2,1f,0f)
-        val rear = if (channels == 8) .84f else .5f
-        val side = sqrt(1f-rear*rear)
-        speaker(3,-rear,side)
-        speaker(4,-rear,-side)
-        speaker(5,0f,1f)
-        speaker(6,0f,-1f)
-        speaker(7,-1f,0f)
-        speaker(8,-.6f,0f,.8f)
-        // A larger room has a longer reflected path. Keep direct sound sample synchronous.
         reflectionTarget = rate*(.025f + 2f*d.radius/343f).coerceIn(.026f,.085f)
         if (previous == null) {
             reflection = reflectionTarget
@@ -94,7 +136,6 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         previousWidth = width
     }
 
-    private val speakers = FloatArray(9)
     private fun mix(offset: Int): Float {
         var result = 0f
         for (i in speakers.indices) {
@@ -105,78 +146,132 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         return result
     }
 
-    private fun tap(offset: Int): Float {
+    private fun write(out: ByteBuffer, level: Float, bass: Float) {
+        var sum = bass
+        for (i in speakers.indices) {
+            speakers[i] = contrast.process(i,speakers[i])
+            sum += speakers[i]
+        }
+        bassShelf.advance(bassEnabled)
+        val omni = bassShelf.process(0,sum)
+        val forward = bassShelf.process(3,mix(0))
+        val lateral = bassShelf.process(1,mix(count))
+        val vertical = bassShelf.process(2,mix(2*count))
+        val peak = max(max(abs(omni),abs(lateral)),max(abs(vertical),abs(forward)))
+        limiter += (1f-limiter)*release
+        if (peak*level*limiter > 30000f) limiter = 30000f/(peak*level)
+        val gain = level*limiter
+        out.putShort((omni*gain).roundToInt().toShort())
+        out.putShort((lateral*gain).roundToInt().toShort())
+        out.putShort((vertical*gain).roundToInt().toShort())
+        out.putShort((forward*gain).roundToInt().toShort())
+    }
+
+    // Route the same noise through the selected speaker's orientation and live trim.
+    fun probe(out: ByteBuffer, settings: Cinema, direction: CinemaDirection,
+              speaker: CinemaSpeaker, noise: FloatArray, start: Int, frames: Int, compare: Boolean = false) {
+        aim(direction,settings)
+        val gain = if (compare) 1f else speaker.gain(settings)
+        val room = if (compare) 0f else settings.room
+        for (i in start until start+frames) {
+            speakers.fill(0f)
+            val direct = noise[i]*gain
+            val wall = echo(walls,1f)
+            val side = echo(walls,.54f)
+            walls[cursor] = direct*.35f + wall*room*.38f
+            if (++cursor == size) cursor = 0
+            speakers[CinemaSpeaker.BC.ordinal] = wall*room*.6f
+            speakers[CinemaSpeaker.SL.ordinal] = side*room*.2f
+            speakers[CinemaSpeaker.SR.ordinal] = echo(walls,.61f)*room*.2f
+            speakers[speaker.ordinal] += direct
+            write(out,1f,0f)
+        }
+    }
+
+    private fun tap(line: FloatArray, offset: Int): Float {
         val pos = cursor-offset
-        return delay[if (pos < 0) pos+delay.size else pos]
+        return line[if (pos < 0) pos+size else pos]
+    }
+
+    private fun echo(line: FloatArray, scale: Float): Float {
+        val delay = reflection*scale
+        val i = delay.toInt()
+        val a = tap(line,i)
+        return a+(tap(line,i+1)-a)*(delay-i)
     }
 
     fun encode(input: ByteBuffer, out: ByteBuffer, settings: Cinema, direction: CinemaDirection) {
-        aim(direction,settings.width)
+        aim(direction,settings)
         val surround = settings.surround
-        val centerGain = 1f + settings.dialogue*.5f
+        val centerGain = settings.centerGain
         val level = if (settings.compensate) .87f else .68f
-        val multichannel = channels >= 5
+        val rear = when (channels) {
+            4 -> 2
+            5 -> 3
+            in 6..8 -> 4
+            else -> -1
+        }
+        val bedGain = if (rear >= 0) settings.bedGain else surround*.82f
+        val rearGain = bedGain * settings.rearTrim
+        val height = settings.height
+        val room = settings.room
         while (input.remaining() >= channels*2) {
             for (i in 0 until channels) sample[i] = input.short.toFloat()
             val left = sample[0]
             val right = if (channels == 1) left else sample[1]
             val mid = (left+right)*.5f
             val diff = (left-right)*.5f
-            // Android interleaved order: FL FR FC LFE BL BR SL SR. 5.0 omits LFE.
             val center = when {
-                multichannel || channels == 3 -> sample[2]*.8f
+                channels >= 5 || channels == 3 -> sample[2]*.8f
                 channels == 4 -> 0f
                 else -> mid*.6f
             }
             val mains = if (channels <= 2) mid-center else mid
             val lfe = if (channels >= 6) sample[3]*.36f else 0f
-            val direct = center*centerGain
-            val a = tap(early)
-            val b = tap(late)
+
+
+            // Keep the direct bed synchronous. Only stereo surrounds use delayed differences.
+            val bl = if (rear >= 0) sample[rear] else tap(difference,early)
+            val br = if (rear >= 0) sample[rear+1] else -tap(difference,late)
+            val sl = if (channels == 8) sample[6] else 0f
+            val sr = if (channels == 8) sample[7] else 0f
+            // Steer only positively correlated rear energy to the phantom center.
+            // Subtract the same contribution from the pair so W does not gain a duplicate.
+            val share = if (rear >= 0 && channels != 7) {
+                common += (2f*bl*br-common)*slew
+                energy += (bl*bl+br*br-energy)*slew
+                (common/(energy+1f)).coerceIn(0f,1f)*.7f
+            } else 0f
+            val extracted = (bl+br)*.5f*share
+            val bc = if (channels == 7) sample[6] else 2f*extracted
             reflection += ((reflectionTarget-reflection)*slew).coerceIn(-.01f,.01f)
-            val index = reflection.toInt()
-            val echo = tap(index)+(tap(index+1)-tap(index))*(reflection-index)
-            delay[cursor] = diff + settings.room*(mid*.35f + echo*.45f)
-            if (++cursor == delay.size) cursor = 0
-            val rear = when (channels) {
-                4 -> 2
-                5 -> 3
-                in 6..8 -> 4
-                else -> -1
-            }
-            // Preserve discrete surrounds. Stereo uses only delayed difference for the surround pair.
-            val backL = if (rear >= 0) sample[rear] else a
-            val backR = if (rear >= 0) sample[rear+1] else -b
-            val rearGain = if (rear >= 0) .38f + surround*.55f else surround*.55f
-            val backSum = (backL+backR)*rearGain
-            val sideL = if (channels == 8) sample[6]*rearGain else 0f
-            val sideR = if (channels == 8) sample[7]*rearGain else 0f
-            val backCenter = if (channels == 7) sample[6]*rearGain else 0f
-            low += (mid+center-low)*lowPass
-            val bass = lfe + if (settings.bass) low*.22f else 0f
-            val reverb = settings.room*echo
-            val w = mains+direct+backSum+sideL+sideR+backCenter+bass+reverb
-            speakers[0] = (mains+diff)*.5f
-            speakers[1] = (mains-diff)*.5f
-            speakers[2] = direct
-            speakers[3] = backL*rearGain
-            speakers[4] = backR*rearGain
-            speakers[5] = sideL
-            speakers[6] = sideR
-            speakers[7] = backCenter
-            speakers[8] = reverb*.75f
-            val forward = mix(0)
-            val lateral = mix(9)
-            val vertical = mix(18)+(a-b)*surround*.08f
-            val omni = w
-            val peak = max(max(abs(omni),abs(lateral)),max(abs(vertical),abs(forward)))
-            limiter += (1f-limiter)*release
-            if (peak*level*limiter > 30000f) limiter = 30000f/(peak*level)
-            val gain = level*limiter
-            out.putShort((omni*gain).roundToInt().toShort())
-            out.putShort((lateral*gain).roundToInt().toShort())
-            out.putShort((vertical*gain).roundToInt().toShort())
-            out.putShort((forward*gain).roundToInt().toShort())
+            val rearWall = echo(walls,1f)
+            val sideL = echo(leftRoom,.54f)
+            val sideR = echo(rightRoom,.61f)
+            val ceilingL = echo(leftRoom,.76f)
+            val ceilingR = echo(rightRoom,.82f)
+            val frontReflection = room*mid*.22f
+            difference[cursor] = diff
+            walls[cursor] = mid*.35f + (bl+br+sl+sr)*bedGain*.14f + rearWall*room*.38f
+            leftRoom[cursor] = (bl+sl)*bedGain + frontReflection
+            rightRoom[cursor] = (br+sr)*bedGain + frontReflection
+            if (++cursor == size) cursor = 0
+
+            speakers[CinemaSpeaker.FL.ordinal] = (mains+diff)*.5f
+            speakers[CinemaSpeaker.FR.ordinal] = (mains-diff)*.5f
+            speakers[CinemaSpeaker.C.ordinal] = center*centerGain
+            speakers[CinemaSpeaker.BL.ordinal] = (bl-extracted)*rearGain
+            speakers[CinemaSpeaker.BR.ordinal] = (br-extracted)*rearGain
+            speakers[CinemaSpeaker.BC.ordinal] = bc*rearGain + rearWall*room*.6f*settings.rearTrim
+            // 7.1 already has discrete sides. Other layouts get a quieter lateral arrival.
+            val spread = if (channels == 8) 0f else .32f
+            speakers[CinemaSpeaker.SL.ordinal] = sl*bedGain + sideL*(spread+room*.2f)
+            speakers[CinemaSpeaker.SR.ordinal] = sr*bedGain + sideR*(spread+room*.2f)
+            speakers[CinemaSpeaker.TFL.ordinal] = ceilingL*height*.27f
+            speakers[CinemaSpeaker.TFR.ordinal] = ceilingR*height*.27f
+            speakers[CinemaSpeaker.TBL.ordinal] = echo(leftRoom,.94f)*height*.42f
+            speakers[CinemaSpeaker.TBR.ordinal] = echo(rightRoom,.99f)*height*.42f
+            write(out,level,lfe)
         }
     }
 }
