@@ -64,7 +64,6 @@ import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
 import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.CancellationException
 
-internal val pink @Composable get() = SakuraPink
 internal val primary @Composable get() = PicoTheme.colorScheme.labelPrimary
 internal val panelBacking @Composable get() = if (primary.red > .5f) Color.Black.copy(.90f) else Color.White.copy(.92f)
 internal val secondary @Composable get() = PicoTheme.colorScheme.labelSecondary
