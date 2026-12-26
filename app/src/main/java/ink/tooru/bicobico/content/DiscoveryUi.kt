@@ -91,7 +91,7 @@ private fun RankTab(label: String, selected: Boolean, onLabel: (CategoryUnderlin
         hovered || focused -> primary
         else -> secondary
     }, tween(160), label = "rankTabColor")
-    Row(Modifier.fillMaxWidth().height(48.dp)
+    Row(Modifier.fillMaxWidth().height(LocalHomeScale.current.control(48.dp))
         .semantics { this.selected = selected }
         .spatialHoverEffect { context ->
             animation(hoverTween(durationMillis = if (context.isActive) 140 else 100)) {
@@ -182,7 +182,7 @@ internal fun <T : Any> CategoryTabStrip(
     val indicatorColor = pink
     Row(
         modifier
-            .height(44.dp)
+            .height(LocalHomeScale.current.control(44.dp))
             .then(if (scrollable) Modifier.horizontalScroll(scroll) else Modifier)
             .drawBehind {
                 if (!placed || width.value <= 0f) return@drawBehind
@@ -238,7 +238,7 @@ internal fun <T : Any> CategoryTabStripScope<T>.CategoryTab(
                 tabWidth = it.size.width.toFloat()
                 publish()
             }
-            .height(44.dp)
+            .height(LocalHomeScale.current.control(44.dp))
             .widthIn(min = 48.dp)
             .semantics { this.selected = selected }
             .spatialHoverEffect { context ->
@@ -339,7 +339,7 @@ private fun <T : Any> CategoryTabStripScope<T>.CategoryDropdownTab(
                 tabWidth = it.size.width.toFloat()
                 publish()
             }
-            .height(44.dp)
+            .height(LocalHomeScale.current.control(44.dp))
     ) {
         Box(
             Modifier

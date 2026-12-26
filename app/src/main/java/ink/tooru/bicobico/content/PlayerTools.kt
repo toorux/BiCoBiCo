@@ -202,7 +202,7 @@ private fun ToolButton(label: String, enabled: Boolean, selected: Boolean, click
         modifier = Modifier.clip(CircleShape)
             .semantics { contentDescription = if (description.isEmpty()) label else "$label，$description" }
             .tooltip(text = label,description = description,direction = LocalToolTipDirection.current),
-        size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) 40.dp else 38.dp),
+        size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) 40.dp else LocalHomeScale.current.control(38.dp)),
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = containerColor, contentColor = barContentColor(enabled,selected))) {
         content()

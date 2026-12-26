@@ -74,7 +74,7 @@ internal fun RefreshButton(label: String = "刷新", enabled: Boolean = true, on
     IconButton(
         onClick = onClick, enabled = enabled, shape = CircleShape,
         modifier = Modifier.clip(CircleShape).tooltip(text = label),
-        size = IconButtonDefaults.iconButtonSize(if (LocalPlayerBar.current) 56.dp else 38.dp),
+        size = IconButtonDefaults.iconButtonSize(if (LocalPlayerBar.current) 56.dp else LocalHomeScale.current.control(38.dp)),
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = primary.copy(alpha = .10f), contentColor = primary
         )
@@ -94,7 +94,7 @@ internal fun Action(label: String, selected: Boolean = false, enabled: Boolean =
                     modifier: Modifier = Modifier, trailingIcon: (@Composable () -> Unit)? = null,
                     onClick: () -> Unit) {
     Button(onClick = onClick, modifier = modifier.clip(RoundedCornerShape(30.dp)).semantics { this.selected = selected }, enabled = enabled, shape = RoundedCornerShape(30.dp),
-        size = ButtonDefaults.buttonSize(minWidth = 62.dp, height = 40.dp),
+        size = ButtonDefaults.buttonSize(minWidth = 62.dp, height = LocalHomeScale.current.control(40.dp)),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) selectedSurface else primary.copy(alpha = .10f),
             contentColor = if (selected) pink else primary
@@ -118,7 +118,7 @@ private val homeTabs = listOf(
 )
 
 @Composable
-private fun HomeNavItem(label: String, icon: Int, active: Boolean, modifier: Modifier, click: () -> Unit) {
+private fun HomeNavItem(label: String, icon: Int, active: Boolean, modifier: Modifier, navScale: Float, click: () -> Unit) {
     val group = remember { SpatialHoverEffectGroup.obtain() }
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
@@ -132,18 +132,19 @@ private fun HomeNavItem(label: String, icon: Int, active: Boolean, modifier: Mod
         .spatialHoverEffect { alpha(1f) }
         .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = click),
         contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), label, Modifier.size(25.dp).then(responder).spatialHoverEffect { state ->
+        Icon(painterResource(icon), label, Modifier.size(25.dp * navScale).then(responder).spatialHoverEffect { state ->
             val show = state.isActive || hovered || focused
             animation(hoverTween(durationMillis = 180)) {
-                offset(x = 0.dp, y = if (show) (-8).dp else 0.dp)
+                offset(x = 0.dp, y = if (show) (-8).dp * navScale else 0.dp)
                 scale(if (show) .86f else 1f)
             }
         }, tint = tint)
-        Text(label, Modifier.offset(y = 12.dp).clearAndSetSemantics { }.then(responder)
+        Text(label, Modifier.offset(y = 11.dp * navScale).clearAndSetSemantics { }.then(responder)
             .spatialHoverEffect { state ->
                 val show = state.isActive || hovered || focused
                 animation(hoverTween(durationMillis = 180)) { alpha(if (show) 1f else 0f) }
-            }, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
+            }, fontSize = 13.sp * navScale, lineHeight = 16.sp * navScale,
+            fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
     }
 }
 
@@ -212,7 +213,8 @@ internal class Feed {
 @Composable
 internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNavigation,
                       hidden: Boolean = false,
-                      showPlayer: () -> Unit, browse: (WatchFeed) -> Unit, open: (Clip) -> Unit) {
+                      showPlayer: () -> Unit, browse: (WatchFeed) -> Unit, open: (Clip) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val homeScale = remember(maxWidth) { HomeScale(maxWidth) }
     val context = LocalContext.current
     val storage = viewingPreferences(account.historyId)
     val prefs = remember(storage) { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
@@ -256,20 +258,25 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !hidden && !navigation.homeHidden
-    val tabWidth = 72.dp
-    val barWidth = tabWidth * (homeTabs.size + 1) + 4.dp * homeTabs.size + 16.dp
+    val navScale = homeScale.navigationFactor
+    val tabGap = 4.dp * navScale
+    val inset = 6.dp * navScale
+    val barHeight = 64.dp * navScale
+    val tabWidth = 60.dp * navScale
+    val barWidth = tabWidth * (homeTabs.size + 1) + tabGap * homeTabs.size + inset * 2
+    val top = -barHeight - 24.dp * navScale
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
-        offset = DpOffset3D(0.dp,(-88).dp,0.dp),enableMaterialBackground = false,cornerRadius = 32.dp) {
-        Row(Modifier.height(64.dp).clip(CircleShape).windowMaterial().padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        offset = DpOffset3D(0.dp,top,0.dp),enableMaterialBackground = false,cornerRadius = barHeight / 2) {
+        Row(Modifier.height(barHeight).clip(CircleShape).windowMaterial().padding(inset),
+            horizontalArrangement = Arrangement.spacedBy(tabGap)) {
             val item = Modifier.width(tabWidth).fillMaxHeight()
-            HomeNavItem("搜索", R.drawable.ic_search, searching, item) {
+            HomeNavItem("搜索", R.drawable.ic_search, searching, item, navScale) {
                 homeState.season = null
                 navigation.search = if (searching) null else SearchRequest()
             }
             homeTabs.forEach { (tab, icon) ->
                 val selected = !searching && channel == tab
-                HomeNavItem(tab.label, icon, selected, item) {
+                HomeNavItem(tab.label, icon, selected, item, navScale) {
                     if (selected && homeState.season != null) homeState.season = null
                     else if (selected) control.reselect() else {
                         homeState.season = null
@@ -282,9 +289,9 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     }
     val mine = !searching && channel == Channel.MINE
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
-        offset = DpOffset3D(barWidth / 2 + 12.dp + 32.dp, (-88).dp, 0.dp),
-        enableMaterialBackground = false, cornerRadius = 32.dp) {
-        Box(Modifier.size(64.dp),contentAlignment = Alignment.Center) {
+        offset = DpOffset3D(barWidth / 2 + 12.dp * navScale + barHeight / 2, top, 0.dp),
+        enableMaterialBackground = false, cornerRadius = barHeight / 2) {
+        Box(Modifier.size(barHeight),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().clip(CircleShape).windowMaterial().choiceTarget(mine,CircleShape) {
                 if (mine && homeState.season != null) homeState.season = null
                 else if (mine) control.reselect()
@@ -295,20 +302,20 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                 }
             },contentAlignment = Alignment.Center) {
                 val user = account.user
-                if (user == null) Icon(painterResource(R.drawable.ic_person_fill),"我的",Modifier.size(28.dp),tint = primary)
-                else FocusImage(user.face,"我的",Modifier.size(46.dp).clip(CircleShape),
+                if (user == null) Icon(painterResource(R.drawable.ic_person_fill),"我的",Modifier.size(28.dp * navScale),tint = primary)
+                else FocusImage(user.face,"我的",Modifier.size(46.dp * navScale).clip(CircleShape),
                     placeholder = painterResource(R.drawable.bili_default_avatar),
                     error = painterResource(R.drawable.bili_default_avatar),contentScale = ContentScale.Crop)
             }
             if (account.showBadge && account.unreadCount > 0)
                 Text(if (account.unreadCount>99) "99+" else account.unreadCount.toString(),
-                    color = Color.White,fontSize = 13.sp,modifier = Modifier.align(Alignment.TopEnd)
+                    color = Color.White,fontSize = 13.sp * navScale,modifier = Modifier.align(Alignment.TopEnd)
                         .zIndex(1f).zOffset { 12.dp.toPx() }
-                        .padding(top = 6.dp,end = 5.dp).background(PicoTheme.colorScheme.error,CircleShape)
-                        .padding(6.dp,2.dp))
+                        .padding(top = 6.dp * navScale,end = 5.dp * navScale).background(PicoTheme.colorScheme.error,CircleShape)
+                        .padding(6.dp * navScale,2.dp * navScale))
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    HomeContent(homeScale) {
         // PICO resolves spatial hover separately from Compose pointer hit testing.
         val backdrop = if (maskClip == null) Modifier else Modifier
             .disableSpatialHoverEffect(true)
@@ -394,7 +401,7 @@ private fun PlaybackMask(clip: Clip, showPlayer: () -> Unit, dismiss: () -> Unit
 
 @Composable
 private fun NowPlaying(title: String,showPlayer: () -> Unit) {
-    Row(Modifier.widthIn(max = 306.dp).height(40.dp).background(pink.copy(.10f),CircleShape)
+    Row(Modifier.widthIn(max = 306.dp).height(LocalHomeScale.current.control(40.dp)).background(pink.copy(.10f),CircleShape)
         .target(CircleShape,showPlayer).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Icon(painterResource(R.drawable.ic_player_play),null,Modifier.size(16.dp),tint = pink)
@@ -567,7 +574,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             if (channel == Channel.HOME || channel == Channel.HOT) {
                 val ready = cards.isNotEmpty() && !feed.loading
                 val tint = if (ready) primary else secondary
-                Row(Modifier.height(40.dp).background(primary.copy(.10f),CircleShape)
+                Row(Modifier.height(LocalHomeScale.current.control(40.dp)).background(primary.copy(.10f),CircleShape)
                     .then(if (ready) Modifier.target(CircleShape) { browse(cards) } else Modifier)
                     .padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -579,7 +586,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             if (showLogin) {
                 Button(onClick = { loggingIn = true }, shape = CircleShape,
                     modifier = Modifier.clip(CircleShape),
-                    size = ButtonDefaults.buttonSize(minWidth = 80.dp, height = 40.dp),
+                    size = ButtonDefaults.buttonSize(minWidth = 80.dp, height = LocalHomeScale.current.control(40.dp)),
                     colors = ButtonDefaults.buttonColors(containerColor = pink, contentColor = Color.White)) {
                     Text("登录", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
@@ -748,7 +755,8 @@ internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit)
             CoverArtwork(c,preview)
             val text = Modifier.fillMaxWidth().padding(start = 13.dp,end = 9.dp)
             Text(c.title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = primary,
-                maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis, modifier = text.padding(top = 6.dp).height(44.dp))
+                maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis,
+                modifier = text.padding(top = 6.dp).height(44.dp * LocalHomeScale.current.fontAdjustment))
             if (!c.live && c.season == 0L && (c.views > 0 || c.danmaku != null)) {
                 Text(videoCounts(c), fontSize = 13.sp, color = secondary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = text)

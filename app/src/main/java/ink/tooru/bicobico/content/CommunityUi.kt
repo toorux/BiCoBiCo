@@ -64,8 +64,10 @@ internal fun MoreMenu(clip: Clip?, remove: (() -> Unit)? = null, post: Post? = n
     var open by remember(key) { mutableStateOf(false) }
     Box {
         val label = when { post != null -> "动态更多"; clip?.live == true -> "直播更多"; clip?.cinema == true -> "影视更多"; else -> "视频更多" }
+        val size = LocalHomeScale.current.control(38.dp)
         Icon(painterResource(R.drawable.ic_ellipsis),label,
-            Modifier.size(38.dp).tooltip(text = label).target(CircleShape) { open = !open }.padding(9.dp),
+            Modifier.size(size).tooltip(text = label)
+                .target(CircleShape) { open = !open }.padding((size - 20.dp) / 2),
             tint = if (open) pink else primary)
         if (open) PanelMenu(onDismissRequest = { open = false }) {
             MenuActions(clip,post?.mid ?: clip?.mid ?: 0,
