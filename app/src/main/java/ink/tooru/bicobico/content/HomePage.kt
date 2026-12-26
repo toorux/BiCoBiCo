@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +53,9 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.disableSpatialHoverEffect
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffectGroup
+import com.pico.spatial.ui.foundation.hover.tween as hoverTween
 import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
@@ -102,6 +108,44 @@ internal fun Action(label: String, selected: Boolean = false, enabled: Boolean =
 }
 
 internal val selectedSurface @Composable get() = PicoTheme.colorScheme.lightenHover
+
+private val homeTabs = listOf(
+    Channel.HOME to R.drawable.ic_nav_home,
+    Channel.LIVE to R.drawable.ic_nav_live,
+    Channel.SERIES to R.drawable.ic_nav_television,
+    Channel.CINEMA to R.drawable.ic_film,
+    Channel.FEED to R.drawable.ic_nav_users
+)
+
+@Composable
+private fun HomeNavItem(label: String, icon: Int, active: Boolean, modifier: Modifier, click: () -> Unit) {
+    val group = remember { SpatialHoverEffectGroup.obtain() }
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val tint = if (active) pink else primary
+    val responder = Modifier.spatialHoverEffectGroup(group.behavior(SpatialHoverEffectGroup.Behavior.Responder))
+    Box(modifier.clip(CircleShape)
+        .background(if (active) selectedSurface else Color.Transparent)
+        .semantics { selected = active }
+        .spatialHoverEffectGroup(group.behavior(SpatialHoverEffectGroup.Behavior.Trigger))
+        .spatialHoverEffect { alpha(1f) }
+        .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = click),
+        contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), label, Modifier.size(25.dp).then(responder).spatialHoverEffect { state ->
+            val show = state.isActive || hovered || focused
+            animation(hoverTween(durationMillis = 180)) {
+                offset(x = 0.dp, y = if (show) (-8).dp else 0.dp)
+                scale(if (show) .86f else 1f)
+            }
+        }, tint = tint)
+        Text(label, Modifier.offset(y = 12.dp).clearAndSetSemantics { }.then(responder)
+            .spatialHoverEffect { state ->
+                val show = state.isActive || hovered || focused
+                animation(hoverTween(durationMillis = 180)) { alpha(if (show) 1f else 0f) }
+            }, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
+    }
+}
 
 // One shape for the persistent selection and the system hover mask. Avoid a second
 // translucent highlight when the pointer moves over an already selected control.
@@ -210,33 +254,28 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val inspect: (Clip) -> Unit = { clip ->
         if (!clip.live && (clip.season > 0 || clip.episode > 0)) homeState.season = clip else open(clip)
     }
-    val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT || it == Channel.RANK } }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !hidden && !navigation.homeHidden
     val tabWidth = 72.dp
-    val barWidth = tabWidth * (tabs.size + 1) + 4.dp * tabs.size + 16.dp
+    val barWidth = tabWidth * (homeTabs.size + 1) + 4.dp * homeTabs.size + 16.dp
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
         offset = DpOffset3D(0.dp,(-88).dp,0.dp),enableMaterialBackground = false,cornerRadius = 32.dp) {
         Row(Modifier.height(64.dp).clip(CircleShape).windowMaterial().padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val item = Modifier.width(tabWidth).fillMaxHeight()
-            Box(item.choiceTarget(searching,CircleShape) {
+            HomeNavItem("搜索", R.drawable.ic_search, searching, item) {
                 homeState.season = null
                 navigation.search = if (searching) null else SearchRequest()
-            },contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_search),"搜索",Modifier.size(25.dp),tint = primary)
             }
-            tabs.forEach { tab ->
+            homeTabs.forEach { (tab, icon) ->
                 val selected = !searching && channel == tab
-                Box(item.choiceTarget(selected,CircleShape) {
+                HomeNavItem(tab.label, icon, selected, item) {
                     if (selected && homeState.season != null) homeState.season = null
                     else if (selected) control.reselect() else {
                         homeState.season = null
                         navigation.search = null
                         homeState.selectedChannel = tab
                     }
-                },contentAlignment = Alignment.Center) {
-                    Text(tab.label,fontSize = 20.sp,color = primary)
                 }
             }
         }
