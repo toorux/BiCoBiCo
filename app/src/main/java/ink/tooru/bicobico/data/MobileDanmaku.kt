@@ -101,7 +101,7 @@ internal fun mobileRequest(cid: Long, part: Long, info: DeviceInfo? = null, app:
 internal fun grpcRequest(url: String, payload: ByteArray, info: DeviceInfo?, app: String?,
                          token: MobileToken?, buvid: String?, channel: String?, appId: Int?): Request {
     val body = grpcBody(grpcFrame(payload))
-    val client = app ?: if (token == null) "android_hd" else null
+    val client = app ?: if (token == null) ANDROID_PHONE else null
     val userAgent = if (client == "android_hd") HD_AGENT else info?.let { "BiCoBiCo/${it.version} (Android ${it.os}) grpc-okhttp" }
         ?: "BiCoBiCo/Android grpc-okhttp"
     return Request.Builder().url(url)

@@ -195,11 +195,11 @@ class MobileDanmakuTest {
         val anonymous = mobileRequest(300,5,info).mobileWire()
         assertNull(anonymous.header("authorization"))
         val anonymousDevice = headerBytes(anonymous,"x-bili-device-bin")
-        assertEquals(5L,numbers(anonymousDevice)[1])
-        assertEquals(2001100L,numbers(anonymousDevice)[2])
-        assertEquals("android_hd",texts(anonymousDevice)[4])
+        assertEquals(1L,numbers(anonymousDevice)[1])
+        assertEquals(8430300L,numbers(anonymousDevice)[2])
+        assertEquals("android",texts(anonymousDevice)[4])
         assertEquals("master",texts(anonymousDevice)[7])
-        assertEquals("2.0.1",texts(anonymousDevice)[13])
+        assertEquals("8.43.0",texts(anonymousDevice)[13])
         assertFalse(texts(headerBytes(anonymous,"x-bili-metadata-bin")).containsKey(1))
         val guest = mobileRequest(
             300,5,info,"android_hd",null,"buvid-fixture","channel-fixture",42

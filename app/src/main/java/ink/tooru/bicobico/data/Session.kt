@@ -244,6 +244,9 @@ internal class Account(
         preferences.edit().putBoolean("mobileDm",enabled).apply()
     }
     fun matches(token: MobileToken) = token.audience == mobile?.config?.audience
+    private val phoneClient get() = mobile?.config?.mobiApp == ANDROID_PHONE
+    val homeCacheKey get() = if (phoneClient && homeWeb.lease != null && mobileFeed)
+        "homeRecommendations_android" else "homeRecommendations"
     private val base: WebRequests = WebRequests(http,null,expired = {
         withContext(Dispatchers.IO) { expire(it) }
     },now = now)
@@ -980,11 +983,14 @@ internal class Account(
             (item.mobile == null || !matches(item.mobile)) && !needsWebLogin(id)
     }
 
+    private fun loginUpgradeKey(id: Long) = if (phoneClient && accounts.users[id]?.mobile != null)
+        "androidPhoneUpgradeShown_$id" else "loginUpgradeShown_$id"
+
     fun shouldPromptLoginUpgrade(id: Long) = id == accounts.activeId && needsLoginUpgrade(id) &&
-        !preferences.getBoolean("loginUpgradeShown_$id",false)
+        !preferences.getBoolean(loginUpgradeKey(id),false)
 
     fun markLoginUpgradeShown(id: Long) {
-        if (shouldPromptLoginUpgrade(id)) preferences.edit().putBoolean("loginUpgradeShown_$id",true).apply()
+        if (shouldPromptLoginUpgrade(id)) preferences.edit().putBoolean(loginUpgradeKey(id),true).apply()
     }
 
     suspend fun switchTo(id: Long) {

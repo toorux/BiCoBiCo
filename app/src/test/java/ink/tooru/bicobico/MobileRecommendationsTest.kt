@@ -32,24 +32,42 @@ class MobileRecommendationsTest {
     private fun api(http: OkHttpClient, clock: () -> Long = { 1700000000000L }) =
         MobileApi(MobileClient(
             appKey = "fixture-key",
-            mobiApp = "android_hd",
+            mobiApp = "android",
             localId = "fixture-local",
-            sign = { query -> sign(query) },
-            feedMobiApp = "android_i"
+            sign = { query -> sign(query) }
         ),http,clock)
 
     private fun token(clock: Long = 1700000000000L) =
-        MobileToken(7,"fixture-key/android_hd","fixture-access","fixture-refresh",clock + 3_600_000)
+        MobileToken(7,"fixture-key/android","fixture-access","fixture-refresh",clock + 3_600_000)
 
     @Test fun recommendationIdentityIsOnlyVisibleOnTheDedicatedTransport() {
         val grant = MobileToken(1234567890123L,"fixture-key/android_hd","access","refresh",1000)
+        val client = MobileClient("fixture-key","android_hd","fixture-local",sign = { sign(it) })
         val queued = Request.Builder().url("https://app.bilibili.com/x/v2/feed/index")
-            .apply { recommendationIdentity(grant) }.build().protectMobile()
+            .apply { recommendationIdentity(grant,client) }.build().protectMobile()
+        assertNull(queued.header("buvid"))
         assertNull(queued.header("x-bili-mid"))
         assertNull(queued.header("x-bili-aurora-eid"))
         val wire = queued.mobileWire()
+        assertEquals(listOf(client.recommendationBuvid(grant.mid)),wire.headers.values("buvid"))
+        assertFalse(queued.toString().contains(wire.header("buvid")!!))
         assertEquals("1234567890123",wire.header("x-bili-mid"))
         assertEquals("UFYCQlQCAVkOXEtTUg",wire.header("x-bili-aurora-eid"))
+    }
+
+    @Test fun recommendationDeviceIsStablePerInstallationAndAccount() {
+        fun client(seed: String) = AssetMobileProvider(installationId = { seed }) {
+            "APP_KEY=fixture-key\nAPP_SECRET=fixture-secret\nLOCAL_ID=fixed-login-id".byteInputStream()
+        }.mobileClient!!
+        val first = client("install-a")
+        val id = first.recommendationBuvid(1234567890123L)
+        assertTrue(id.matches(Regex("XY[0-9A-F]{35}")))
+        assertEquals(id.substring(2,5),"${id[7]}${id[17]}${id[27]}")
+        assertEquals(id,client("install-a").recommendationBuvid(1234567890123L))
+        assertNotEquals(id,client("install-b").recommendationBuvid(1234567890123L))
+        assertNotEquals(id,first.recommendationBuvid(1234567890124L))
+        assertEquals("fixed-login-id",first.localId)
+        assertThrows(IllegalArgumentException::class.java) { first.recommendationBuvid(0) }
     }
 
     @Test fun parsesUpstreamMobileCardsWithFullMetadataAndIsolatesBadCards() {
@@ -113,6 +131,26 @@ class MobileRecommendationsTest {
         assertEquals(9L,legacy.views)
         assertEquals(4L,legacy.danmaku)
         assertEquals("home-track",legacy.recommendationTrack)
+    }
+
+    @Test fun playableVideoTargetsKeepServerOrderWithoutTreatingNonVideoIdsAsUploads() {
+        val data = JSONObject("""{"items":[
+          {"card_goto":"av","param":"2","title":"first"},
+          {"card_goto":"variant","goto":"av","can_play":1,"param":"99","player_args":{"aid":3,"cid":43}},
+          {"card_goto":"variant","uri":"bilibili://video/4?from=home","can_play":"1","player_args":{"aid":4,"cid":44}},
+          {"card_goto":"av","param":"2","title":"duplicate"},
+          {"card_goto":"ad_video","goto":"av","can_play":1,"player_args":{"aid":5,"cid":45}},
+          {"card_goto":"live","param":"6","can_play":1},
+          {"card_goto":"bangumi","param":"7","can_play":1,"player_args":{"aid":7,"cid":47}},
+          {"card_goto":"web","param":"8","can_play":1},
+          {"card_goto":"variant","goto":"av","param":"9","can_play":1},
+          {"card_goto":"variant","goto":"av","can_play":0,"player_args":{"aid":10,"cid":50}},
+          {"card_goto":"variant","goto":"av","can_play":1,"bvid":"BVwrong","player_args":{"aid":11,"cid":51}},
+          {"card_goto":"av","param":"12"}
+        ]}""")
+        val cards = mobileRecommendationCards(data,false)
+        assertEquals(listOf(2L,3L,4L,12L),cards.map { it.aid })
+        assertEquals("first",cards.first().title)
     }
 
     @Test fun emptyFirstPageRequiresFallbackButEmptyLaterPageIsRealPaginationEnd() {
@@ -196,9 +234,8 @@ class MobileRecommendationsTest {
             }
         }.build()
         val api = MobileApi(MobileClient(
-            "fixture-key","android_hd","fixture-local",
-            sign = { query -> signed += query; sign(query) },
-            feedMobiApp = "android_i"
+            "fixture-key","android","fixture-local",
+            sign = { query -> signed += query; sign(query) }
         ),http) { clock }
         val waits = mutableListOf<Long>()
         api.retryWait = {
@@ -212,6 +249,7 @@ class MobileRecommendationsTest {
         assertEquals(3,signed.size)
         assertEquals(3,requests.map { it.url.queryParameter("ts") }.toSet().size)
         requests.forEachIndexed { index, request ->
+            assertEquals(listOf(api.config.recommendationBuvid(7)),request.headers.values("buvid"))
             assertEquals("7",request.header("x-bili-mid"))
             assertEquals("Vg",request.header("x-bili-aurora-eid"))
             val query = request.url.encodedQuery!!.substringBefore("&sign=")

@@ -706,7 +706,8 @@ class AccountIntegrationTest {
         assertEquals("GET",feedback.method)
         assertTrue(feedback.url.queryParameter("access_key") == home.access)
         assertNull(feedback.header("Cookie"))
-        assertEquals("android",feedback.url.queryParameter("mobi_app"))
+        assertEquals(config.mobiApp,feedback.url.queryParameter("mobi_app"))
+        assertEquals(config.mobiApp,feedback.header("app-key"))
         assertNotNull(feedback.url.queryParameter("sign"))
         decorate = { if (it.endsWith("/coin/add")) code(503) }
         val before = requests.size
@@ -773,6 +774,39 @@ class AccountIntegrationTest {
         assertNull(requests.last().header("x-bili-aurora-eid"))
         assertNull(requests.last().url.queryParameter("access_key"))
         assertFalse(requests.last().header("Cookie").orEmpty().contains("SESSDATA"))
+    }
+
+    @Test fun recommendationBuvidFollowsSwitchFeedbackPaginationAndRestoredGrant() = runBlocking {
+        fun client() = requireNotNull(AssetMobileProvider(installationId = { "stable-install" }) {
+            credentials.byteInputStream()
+        }.mobileClient)
+        suspend fun Account.feedId(index: Int = 0): String {
+            assertFalse(homeCards(index,index > 0).fromWeb)
+            val request = requests.last()
+            assertEquals(recommendationId.toString(),request.header("x-bili-mid"))
+            assertNull(request.url.queryParameter("buvid"))
+            return request.headers.values("buvid").single()
+        }
+        val a = account(client())
+        a.loginDual()
+        val first = a.feedId()
+        assertNotEquals("stable-install",first)
+        assertEquals(first,a.feedId(1))
+        mid = 22
+        a.loginDual()
+        a.switchTo(22)
+        val second = a.feedId()
+        assertNotEquals(first,second)
+        a.submit("/x/web-interface/feedback/dislike",mapOf("goto" to "av","id" to "91","reason_id" to "1"))
+        assertEquals(listOf(second),requests.last().headers.values("buvid"))
+        val restored = account(client())
+        restored.restore()
+        assertEquals(second,restored.feedId())
+        restored.switchTo(11)
+        assertEquals(first,restored.feedId())
+        restored.switchTo(0)
+        assertTrue(restored.homeCards(0,false).fromWeb)
+        assertNull(requests.last().header("buvid"))
     }
 
     @Test fun mobileFeedUsesConfiguredContextWithoutFixedFingerprints() = runBlocking {
@@ -1173,7 +1207,7 @@ class AccountIntegrationTest {
     }
 
     @Test fun hdSmsUsesProtocolVersionAcrossSendAndLogin() = runBlocking {
-        val hd = provider(credentials + "LOCAL_ID=test-id\n").mobileClient!!
+        val hd = provider(credentials + "LOCAL_ID=test-id\nMOBI_APP=android_hd").mobileClient!!
         val a = account(hd)
         a.login(a.sendTestSms(),"123456")
         for (path in listOf("/sms/send","/login/sms")) {
@@ -1228,10 +1262,10 @@ class AccountIntegrationTest {
         }
         assertTrue(provider.mobileClient!!.localId == "local-install")
         assertNull(provider.mobileClient!!.buvid)
-        assertEquals("android_hd",provider.mobileClient!!.mobiApp)
+        assertEquals("android",provider.mobileClient!!.mobiApp)
         assertEquals(1,generated)
         for (extra in listOf("MOBI_APP=","MOBI_APP= \t ","MOBI_APP=\\u3000","LOCAL_ID=test-id")) {
-            assertEquals("android_hd",provider(credentials + extra).mobileClient!!.mobiApp)
+            assertEquals("android",provider(credentials + extra).mobileClient!!.mobiApp)
         }
         val custom = provider(credentials + "MOBI_APP=  custom.app-2_x  \nLOCAL_ID=test-id").mobileClient!!
         assertEquals("custom.app-2_x",custom.mobiApp)
@@ -1252,7 +1286,7 @@ class AccountIntegrationTest {
 
     @Test fun defaultAndOverrideReachSignedRequestsAndGrpc() = runBlocking {
         for ((extra,app,feedApp,qrLocalId) in listOf(
-            listOf("","android_hd","android_i","0"),
+            listOf("","android","android","0"),
             listOf(identity,"test-app","test-app","test-id")
         )) {
             disk = null
@@ -1297,17 +1331,23 @@ class AccountIntegrationTest {
             assertEquals(expectedHeader,feed.header("app-key"))
             assertNull(feed.header("Cookie"))
             assertEquals("0",feed.url.queryParameter("idx"))
-            assertEquals(if (feedApp == "android_i") "8430300" else device.build.toString(),feed.url.queryParameter("build"))
-            if (feedApp == "android_i") {
+            assertEquals(if (feedApp == "android") "8430300" else device.build.toString(),feed.url.queryParameter("build"))
+            if (feedApp == "android") {
+                assertTrue(requests.filter { it.url.host == "passport.bilibili.com" }.all { it.header("app-key") == "android" })
+                for (request in sms.filter { it.method == "POST" }) {
+                    val fields = request.fields()
+                    assertEquals(feed.url.queryParameter("build"),fields["build"])
+                    assertEquals(feed.url.queryParameter("statistics"),fields["statistics"])
+                }
                 val stats = JSONObject(feed.url.queryParameter("statistics")!!)
                 assertEquals(1,stats.getInt("appId"))
                 assertEquals("8.43.0",stats.getString("version"))
                 assertEquals("master",feed.url.queryParameter("channel"))
-                assertEquals("1".repeat(64),feed.header("fp_local"))
+                for (name in listOf("fp_local","fp_remote","session_id")) assertNull(feed.header(name))
             }
             assertEquals("2",feed.url.queryParameter("column"))
             assertEquals("phone",feed.url.queryParameter("device"))
-            assertEquals("android",feed.url.queryParameter("device_name"))
+            assertEquals(device.model,feed.url.queryParameter("device_name"))
             assertEquals("0",feed.url.queryParameter("device_type"))
             assertEquals("0",feed.url.queryParameter("disable_rcmd"))
             assertEquals("8",feed.url.queryParameter("flush"))
@@ -1357,19 +1397,49 @@ class AccountIntegrationTest {
         val original = account(provider(credentials).mobileClient)
         original.loginDual()
         original.enableMobileFeed(true)
-        for ((setting,expected) in listOf("" to "android_i"," \t" to "android_i","android_hd" to "android_hd")) {
+        for (setting in listOf(""," \t","android")) {
             val client = requireNotNull(provider(credentials + "MOBI_APP=" + setting).mobileClient)
             val restored = account(client)
             restored.restore()
             assertEquals("BVtest",restored.recommendations(2,true).single().bvid)
             val request = requests.last()
-            assertEquals(BASE_CLIENT,request.header("app-key"))
-            assertEquals(expected,request.url.queryParameter("mobi_app"))
+            assertEquals("android",request.header("app-key"))
+            assertEquals("android",request.url.queryParameter("mobi_app"))
             val query = request.url.encodedQuery!!.substringBefore("&sign=")
             assertEquals(client.sign(query),request.url.queryParameter("sign"))
         }
         assertEquals(1,requests.count { it.url.encodedPath.endsWith("/auth_code") })
         assertTrue(requests.none { it.url.encodedPath == refreshPath })
+    }
+
+    @Test fun oldHdLoginRequiresNewPhoneGrantWithoutLosingWebOrOtherAccounts() = runBlocking {
+        val hd = account(provider(credentials+"MOBI_APP=android_hd").mobileClient)
+        hd.loginDual()
+        mid = 22
+        hd.loginDual()
+        val phone = account(provider(credentials).mobileClient)
+        prefs.edit().putBoolean("loginUpgradeShown_22",true).apply()
+        phone.restore()
+        assertEquals(22L,phone.user!!.id)
+        assertNull(phone.homeWeb.lease)
+        assertTrue(phone.shouldPromptLoginUpgrade(22))
+        phone.markLoginUpgradeShown(22)
+        assertFalse(phone.shouldPromptLoginUpgrade(22))
+        assertEquals(hd.homeCacheKey,phone.homeCacheKey)
+        assertTrue(requests.none { it.url.encodedPath == refreshPath })
+        phone.loginDual()
+        assertFalse(phone.needsLoginUpgrade(22))
+        assertNotEquals(hd.homeCacheKey,phone.homeCacheKey)
+        assertTrue(phone.refreshCachedHome)
+        assertFalse(phone.homeCards(0,false).fromWeb)
+        assertEquals("android",requests.last().url.queryParameter("mobi_app"))
+        assertEquals("22",requests.last().header("x-bili-mid"))
+        phone.switchTo(11)
+        assertEquals(11L,phone.user!!.id)
+        assertTrue(phone.shouldPromptLoginUpgrade(11))
+        assertNull(phone.homeWeb.lease)
+        phone.switchTo(22)
+        assertEquals(22L,phone.homeWeb.lease!!.acquire().mid)
     }
 
     @Test fun restartRenewsOnlyTheMatchingMobileAppAndPreservesWeb() = runBlocking {
@@ -1387,10 +1457,12 @@ class AccountIntegrationTest {
         assertTrue(other.shouldPromptLoginUpgrade(11))
         assertEquals("BVweb",other.recommendations(0,false).single().bvid)
         assertTrue(requests.none { it.url.encodedPath == refreshPath })
-        val restored = account(provider(credentials + "MOBI_APP=android_hd").mobileClient)
+        val restored = account(provider(credentials + "MOBI_APP=android").mobileClient)
         restored.restore()
-        assertEquals("android_hd",restored.videoWeb.dmApp)
-        assertEquals("android_hd",requests.single { it.url.encodedPath == refreshPath }.fields()["mobi_app"])
+        assertEquals("android",restored.videoWeb.dmApp)
+        val renewal = requests.single { it.url.encodedPath == refreshPath }
+        assertEquals("android",renewal.fields()["mobi_app"])
+        assertEquals("android",renewal.header("app-key"))
         assertTrue(restored.videoWeb.lease!!.acquire().access == "rotated-11")
     }
 

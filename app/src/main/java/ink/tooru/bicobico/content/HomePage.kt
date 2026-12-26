@@ -468,6 +468,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
     val homePrefs = if (channel == Channel.HOME) {
         LocalContext.current.getSharedPreferences(viewingPreferences(account.recommendationId),Context.MODE_PRIVATE)
     } else null
+    val cacheKey = remember(channel,feed) { account.homeCacheKey }
     val pageIndex = remember(channel,feed) { channel.cardIndex() }
     LaunchedEffect(channel, feed, feed.page, feed.refresh) {
         if (feed.loaded == feed.page) return@LaunchedEffect
@@ -475,7 +476,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
         try {
             if (homePrefs != null && feed.page == 1 && feed.refresh == 0) {
                 val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    HomeRecommendations.decode(homePrefs.getString("homeRecommendations",null))
+                    HomeRecommendations.decode(homePrefs.getString(cacheKey,null))
                 }
                 if (saved != null) {
                     feed.savedHome = saved
@@ -553,6 +554,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 Channel.HOME -> when {
                     account.homeWeb.auth == null -> "游客推荐"
                     feed.firstPageFromWeb -> "网页推荐"
+                    account.needsLoginUpgrade(account.recommendationId) -> "上次推荐"
                     else -> "为你推荐"
                 }
                 Channel.LIVE -> "正在直播"
@@ -662,7 +664,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                                 val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                                     snapshot.encode()
                                 }
-                                homePrefs.edit().putString("homeRecommendations",json).apply()
+                                homePrefs.edit().putString(cacheKey,json).apply()
                                 feed.savedHome = snapshot
                             }
                         }

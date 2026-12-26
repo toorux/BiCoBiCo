@@ -1,8 +1,27 @@
 package ink.tooru.bicobico.data
 
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
 import okhttp3.Request
+import org.json.JSONObject
+
+internal const val ANDROID_PHONE = "android"
+
+// Keep the existing mobile feed protocol version independent of the PICO APK.
+internal data class MobileProfile(val build: Int, val version: String, val appId: Int?, val channel: String?) {
+    fun statistics() = appId?.let {
+        JSONObject().put("appId",it).put("platform",3).put("version",version).put("abtest","").toString()
+    }
+}
+
+internal fun DeviceInfo.profileFor(app: String?, appId: Int?, channel: String?) = when (app) {
+    ANDROID_PHONE -> MobileProfile(8430300,"8.43.0",appId ?: 1,channel ?: "master")
+    "android_hd" -> MobileProfile(HD_BUILD,HD_VERSION,appId ?: 5,channel ?: "master")
+    else -> MobileProfile(build,version,appId,channel)
+}
+
+internal fun MobileClient.profile(device: DeviceInfo) = device.profileFor(mobiApp,appId,channel)
 
 // PiliPlus http/login.dart sendSmsCode/loginBySms and common/constants.dart.
 // The protocol version belongs to android_hd, independently of our APK version.
@@ -14,27 +33,39 @@ internal const val HD_AGENT = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) 
 internal const val BASE_CLIENT = "android64"
 internal const val BASE_AGENT = "Dart/3.6 (dart:io)"
 
-internal fun baseRequest() = Request.Builder()
+internal fun MobileClient.baseRequest() = Request.Builder()
     .header("Referer","https://www.bilibili.com/")
     .header("env","prod")
     .header("x-bili-aurora-zone","sh001")
-    .header("app-key",BASE_CLIENT)
+    .header("app-key",if (mobiApp == "android_hd") BASE_CLIENT else mobiApp)
     .header("User-Agent",BASE_AGENT)
 
-// PiliPlus LoginAccount.headers and IdUtils.genAuroraEid. Both headers must
-// describe the same grant as the signed access_key, including on retries.
-internal fun Request.Builder.recommendationIdentity(token: MobileToken) {
+// Match the layout of PiliPlus LoginUtils.generateBuvid. A stable installation
+// seed lets existing accounts retain their own ID across renewals and restarts.
+internal fun MobileClient.recommendationBuvid(mid: Long): String {
+    require(mid > 0)
+    buvid?.let { return it } // Respect a deliberately provisioned device ID.
+    require(installationId.isNotBlank())
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("home-buvid-v1:$installationId:$mid".encodeToByteArray())
+    val body = digest.copyOf(16).joinToString("") { "%02X".format(Locale.ROOT,it) }
+    return "XY${body[2]}${body[12]}${body[22]}$body"
+}
+
+// All account headers follow the grant that supplied access_key, including retries.
+internal fun Request.Builder.recommendationIdentity(token: MobileToken, config: MobileClient) {
     val mid = token.mid.toString()
     val mask = "ad1va46a7lza"
     val bytes = ByteArray(mid.length) { i -> (mid[i].code xor mask[i % mask.length].code).toByte() }
+    header("buvid",config.recommendationBuvid(token.mid))
     header("x-bili-mid",mid)
     header("x-bili-aurora-eid",Base64.getEncoder().withoutPadding().encodeToString(bytes))
 }
 
 internal fun loginRequest(device: DeviceInfo, config: MobileClient, mobileHeaders: Boolean = false): Request.Builder {
     val hd = config.mobiApp == "android_hd"
-    if (hd && !mobileHeaders) return baseRequest()
-    return baseRequest()
+    if (hd && !mobileHeaders) return config.baseRequest()
+    return config.baseRequest()
         .header("buvid",config.buvid ?: config.localId)
         .header("x-bili-aurora-eid","")
         .header("x-bili-trace-id",biliTraceId())
@@ -44,7 +75,6 @@ internal fun loginRequest(device: DeviceInfo, config: MobileClient, mobileHeader
                 header("User-Agent",HD_AGENT)
                 header("bili-http-engine","cronet")
             } else {
-                header("app-key",config.mobiApp)
                 header("x-bili-aurora-zone","")
                 header("User-Agent","BiCoBiCo/${device.version} (Android ${device.os})")
             }

@@ -79,15 +79,12 @@ internal fun smsFields(number: SmsNumber, device: DeviceInfo, config: MobileClie
     put("tel",number.phone)
     put("local_id",config.buvid ?: config.localId)
     put("buvid",config.buvid ?: config.localId)
-    put("channel",config.channel ?: "master")
-    val hd = config.mobiApp == "android_hd"
-    (config.appId ?: if (hd) 5 else null)?.let {
-        put("statistics",org.json.JSONObject().put("appId",it).put("platform",3)
-            .put("version",if (hd) HD_VERSION else device.version).put("abtest","").toString())
-    }
+    val profile = config.profile(device)
+    put("channel",profile.channel ?: "master")
+    profile.statistics()?.let { put("statistics",it) }
     put("mobi_app",config.mobiApp)
     put("platform","android")
-    put("build",if (hd) HD_BUILD.toString() else device.build.toString())
+    put("build",profile.build.toString())
     put("c_locale",locale)
     put("s_locale",locale)
     put("disable_rcmd","0")

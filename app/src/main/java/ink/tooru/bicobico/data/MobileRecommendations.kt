@@ -78,21 +78,26 @@ private fun JSONObject.count(
     return null
 }
 
-private fun mobileCard(item: JSONObject, fallbackTrack: String): Clip? {
-    val cardGoto = item.str("card_goto").ifBlank { item.str("goto") }
-    if (cardGoto in setOf("ad_av", "ad_web_s")) return null
-    if (cardGoto.isNotBlank() && cardGoto != "av") return null
-    if (item.has("ad_info") && !item.isNull("ad_info")) return null
-    if (item.optInt("is_ad") == 1) return null
-    if (item.has("can_play") && !item.isNull("can_play")) {
-        val canPlay = when (val value = item.opt("can_play")) {
-            is Number -> value.toInt()
-            is String -> value.toIntOrNull()
-            else -> null
-        }
-        if (canPlay != 1) return null
-    }
+private fun JSONObject.isUpload(): Boolean {
+    val target = str("goto")
+    val kind = str("card_goto").ifBlank { target }
+    if (kind.startsWith("ad_") || target.startsWith("ad_") || !isNull("ad_info") || optInt("is_ad") == 1)
+        return false
+    if (kind == "bangumi" || target == "bangumi" || kind == "live" || target == "live") return false
+    val playable = opt("can_play").positiveLong() == 1L
+    if (!isNull("can_play") && !playable) return false
+    if (kind.isBlank() || kind == "av") return true
 
+    // Presentation variants need an explicit video target. Their param may be a room or episode ID.
+    val player = optJSONObject("player_args") ?: return false
+    val aid = player.opt("aid").positiveLong() ?: return false
+    if (!playable || player.opt("cid").positiveLong() == null) return false
+    if (target != "av" && str("uri").substringBefore('?') != "bilibili://video/$aid") return false
+    return str("bvid").let { it.isBlank() || it == aidToBvid(aid) }
+}
+
+private fun mobileCard(item: JSONObject, fallbackTrack: String): Clip? {
+    if (!item.isUpload()) return null
     val player = item.optJSONObject("player_args")
     val args = item.optJSONObject("args")
     val aid = player?.opt("aid").positiveLong()

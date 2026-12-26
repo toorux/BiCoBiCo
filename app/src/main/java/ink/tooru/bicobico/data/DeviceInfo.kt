@@ -61,9 +61,9 @@ internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token
         require(app != null && token.audience.endsWith("/$app"))
         header("authorization","identify_v1 ${token.access}")
     }
-    val hd = app == "android_hd"
-    val build = if (hd) HD_BUILD else info.build
-    val source = channel ?: if (hd) "master" else null
+    val profile = info.profileFor(app,appId,channel)
+    val build = profile.build
+    val source = profile.channel
     header("x-bili-trace-id",biliTraceId())
     if (!buvid.isNullOrBlank()) header("buvid",buvid)
     header("x-bili-fawkes-req-bin",metadata {
@@ -72,7 +72,7 @@ internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token
         field(3,java.util.UUID.randomUUID().toString().replace("-","").take(16))
     })
     header("x-bili-device-bin",metadata {
-        (appId ?: if (hd) 5 else null)?.takeIf { it > 0 }?.let { uint(8); uint(it) }
+        profile.appId?.takeIf { it > 0 }?.let { uint(8); uint(it) }
         uint(16); uint(build)
         field(3,buvid)
         field(4,app)
@@ -82,7 +82,7 @@ internal fun Request.Builder.deviceHeaders(info: DeviceInfo, app: String?, token
         field(8,info.brand)
         field(9,info.model)
         field(10,info.os)
-        field(13,if (hd) HD_VERSION else info.version)
+        field(13,profile.version)
     })
     header("x-bili-network-bin",metadata { uint(8); uint(info.network()) })
     header("x-bili-metadata-bin",metadata {

@@ -23,18 +23,30 @@ private fun Clip.replaces(other: Clip): Boolean {
     return key != other.key || reportSeconds != other.reportSeconds
 }
 
-internal fun mergeViewingHistory(cloud: List<Entry>, recent: List<Clip>): List<Entry> {
+internal fun mergeViewingHistory(cloud: List<Entry>, recent: List<Clip>, hasMore: Boolean = false): List<Entry> {
     val rows = linkedMapOf<String,Entry>()
+    var oldest = Long.MAX_VALUE
     for (entry in cloud) {
         val clip = entry.clip ?: continue
+        if (clip.viewedAt > 0) oldest = minOf(oldest,clip.viewedAt)
         val old = rows[clip.historyIdentity]?.clip
         if (old == null || old.viewedAt < clip.viewedAt) rows[clip.historyIdentity] = entry
     }
     for (local in recent) {
-        val other = rows[local.historyIdentity]?.clip
+        val row = rows[local.historyIdentity]
+        val other = row?.clip
+        // Older items, including ties at the cursor, may still arrive on the next page.
+        if (other == null && hasMore && local.viewedAt <= oldest) continue
         // Records from older builds have no time. Keep them in their saved order,
         // but never let an undated bookmark replace a dated cross-device record.
         if (other != null && !local.replaces(other)) continue
+        // The server can timestamp a view before the final local checkpoint.
+        // Keep its entry when the part and reported position already agree.
+        if (other != null && !other.localHistory && local.key == other.key &&
+            local.reportSeconds == other.reportSeconds) {
+            rows[local.historyIdentity] = row.copy(clip = other.copy(viewedAt = local.viewedAt))
+            continue
+        }
         val clip = local.copy(explicitPart = true,localHistory = true)
         rows[clip.historyIdentity] = Entry(clip.title,clip.author,clip.cover,clip)
     }

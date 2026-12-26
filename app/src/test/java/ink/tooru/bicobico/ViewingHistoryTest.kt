@@ -73,6 +73,34 @@ class ViewingHistoryTest {
         assertFalse(merged(listOf(row.copy(historyMs=-1000)),listOf(video.copy(historyMs=-1))).single().localHistory)
     }
 
+    @Test fun sameProgressWithDifferentViewTimesKeepsCloudCardAndLatestOrder() {
+        val remote = video.copy(title="云端",viewedAt=80,historyMs=61000)
+        val local = video.copy(localHistory=true)
+        val another = video.copy(bvid="BVother",viewedAt=95)
+        val row = merged(listOf(another,remote),listOf(local,video.copy(cid=35,viewedAt=90))).first()
+        assertEquals(remote.copy(viewedAt=100),row)
+        assertFalse(row.canUploadHistory())
+        assertFalse(merged(listOf(remote.copy(historyMs=-1000)),listOf(local.copy(historyMs=-1))).single().localHistory)
+        assertTrue(merged(listOf(remote),listOf(local.copy(historyMs=3000))).single().localHistory)
+        assertTrue(merged(listOf(remote),listOf(local.copy(cid=35))).single().localHistory)
+    }
+
+    @Test fun partialHistoryDefersUnseenPagesWithoutHidingRecentLocalProgress() {
+        val local = (0L until 50).map { video.copy(bvid="BV$it",viewedAt=1000-10*it,localHistory=true) }
+        val remote = local.map { cloud(it.copy(viewedAt=it.viewedAt-1,historyMs=61000,localHistory=false)) }
+        assertTrue(mergeViewingHistory(emptyList(),local,hasMore=true).isEmpty())
+        val newItem = video.copy(viewedAt=1010)
+        val tie = video.copy(bvid="BVtie",viewedAt=809)
+        val first = mergeViewingHistory(remote.take(20),listOf(newItem,tie)+local,hasMore=true)
+        assertEquals(21,first.size)
+        assertTrue(first.first().clip!!.canUploadHistory())
+        assertTrue(first.drop(1).none { it.clip!!.localHistory })
+        val all = mergeViewingHistory(remote,local+tie,hasMore=false)
+        assertEquals(51,all.size)
+        assertEquals(tie.bvid,all.single { it.clip!!.localHistory }.clip!!.bvid)
+        assertEquals(50,mergeViewingHistory(emptyList(),local).size)
+    }
+
     @Test fun undatedLegacyItemsAreVisibleWithoutReplacingNewerCloudEntries() {
         val legacy = readRecent("""[{"title":"旧记录","bvid":"BVabc","cid":34}]""").single()
         assertEquals(video,merged(listOf(video),listOf(legacy)).single())

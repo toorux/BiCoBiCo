@@ -27,9 +27,8 @@ internal class MobileClient(
     val renew: (suspend (MobileToken) -> MobileToken)? = null,
     val revoke: (suspend (MobileToken) -> Unit)? = null,
     val buvid: String? = null, val channel: String? = null, val appId: Int? = null,
-    // Only the signed feed query uses this value. Headers and token ownership use mobiApp.
-    val feedMobiApp: String = mobiApp,
-    val qrLocalId: String = "0"
+    val qrLocalId: String = "0",
+    val installationId: String = localId
 ) {
     init { require(appKey.isNotBlank() && mobiApp.isNotBlank() && localId.isNotBlank()) }
     val audience = "$appKey/$mobiApp"
@@ -214,10 +213,11 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
         val query = params.toSortedMap().entries.joinToString("&") { encodePart(it.key)+"="+encodePart(it.value) }
         val signature = config.sign(query)
         require(signature.matches(Regex("[a-fA-F0-9]{32}")))
-        val context = device ?: loginDevice.takeIf { transport == Transport.QR_POST }
+        val context = device ?: loginDevice.takeIf { transport == Transport.QR_POST || config.mobiApp == ANDROID_PHONE }
         val mobileHeaders = endpoint == passport+"sms/send" || endpoint == passport+"login/sms" ||
             endpoint == "https://app.bilibili.com/x/v2/feed/index"
-        val builder = context?.let { loginRequest(it,config,mobileHeaders) } ?: baseRequest()
+        val builder = context?.let { loginRequest(it,config,mobileHeaders) }
+            ?: config.baseRequest()
         builder.configure()
         when (transport) {
             // Phone, verification proof and SMS code must stay out of the URL.
@@ -493,12 +493,13 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 listOf("aid","multiply","select_like").associateWith(fields::getValue)
             "/x/web-interface/feedback/dislike" -> "https://app.bilibili.com/x/feed/dislike" to
                 (listOf("goto","id","reason_id").associateWith(fields::getValue) +
-                    mapOf("build" to "1","mobi_app" to "android"))
+                    mapOf("build" to (loginDevice?.let { config.profile(it).build.toString() } ?: "1"),
+                        "mobi_app" to config.mobiApp))
             else -> error("unknown interaction")
         }
         val transport = if (path == "/x/web-interface/feedback/dislike") Transport.FEED_GET else Transport.FORM_POST
         val root = exchange(url,params + ("access_key" to token.access),transport,check) {
-            if (transport == Transport.FEED_GET) recommendationIdentity(token)
+            if (transport == Transport.FEED_GET) recommendationIdentity(token,config)
         }
         return root.optJSONObject("data") ?: JSONObject()
     }
@@ -506,17 +507,17 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     suspend fun feed(index: Int, token: MobileToken, device: DeviceInfo, more: Boolean,
                      check: () -> Unit = {}): List<Clip> {
         require(token.audience == config.audience && token.expiresAt > now())
+        val profile = config.profile(device)
         val locale = java.util.Locale.getDefault().toLanguageTag().replace('-','_')
-        val standardFeed = config.feedMobiApp == "android_i"
         val fields = buildMap {
             put("idx",index.toString())
-            put("mobi_app",config.feedMobiApp)
-            put("build",if (standardFeed) "8430300" else device.build.toString())
+            put("mobi_app",config.mobiApp)
+            put("build",profile.build.toString())
             put("c_locale",locale)
-            (config.channel ?: if (standardFeed) "master" else null)?.let { put("channel",it) }
+            profile.channel?.let { put("channel",it) }
             put("column","2")
             put("device","phone")
-            put("device_name","android")
+            put("device_name",device.model)
             put("device_type","0")
             put("disable_rcmd","0")
             put("flush","8")
@@ -536,10 +537,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             put("splash_id","")
             put("voice_balance","0")
             put("access_key",token.access)
-            (if (standardFeed) 1 else config.appId)?.let { appId ->
-                put("statistics",JSONObject().put("appId",appId).put("platform",3)
-                    .put("version",if (standardFeed) "8.43.0" else device.version).put("abtest","").toString())
-            }
+            profile.statistics()?.let { put("statistics",it) }
         }
         var attempt = 0
         while (true) {
@@ -548,12 +546,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 val data = exchange(
                     "https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check,device
                 ) {
-                    recommendationIdentity(token)
-                    if (standardFeed) {
-                        header("fp_local","1".repeat(64))
-                        header("fp_remote","1".repeat(64))
-                        header("session_id","11111111")
-                    }
+                    recommendationIdentity(token,config)
                 }.optJSONObject("data") ?: throw ServiceError("移动推荐数据缺失")
                 val cards = mobileRecommendationCards(data,more)
                 check()

@@ -438,8 +438,10 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
     var confirming by remember { mutableLongStateOf(0L) }
     var actionError by remember { mutableStateOf("") }
     // Merge for display only. The next cursor and the accumulated pages always refer to the server.
-    val display = if (target.shelf == Shelf.HISTORY) remember(entries,recent) { mergeViewingHistory(entries,recent) }
-        else entries
+    val display = if (target.shelf == Shelf.HISTORY) {
+        val hasMore = next != null || (loading && entries.isEmpty())
+        remember(entries,recent,hasMore) { mergeViewingHistory(entries,recent,hasMore) }
+    } else entries
     val hidden = account.hidden
     val visible = remember(display,hidden,videosOnly,target.shelf) {
         display.filter { entry ->
