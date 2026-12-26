@@ -1109,7 +1109,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     Text(title, color = primary, fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.padding(vertical = 5.dp))
 }
 
-@Composable internal fun Related(c: Clip, enabled: Boolean = true, click: () -> Unit) {
+@Composable internal fun Related(c: Clip, enabled: Boolean = true, click: () -> Unit) =
+    VideoCardWithMenu(c.takeIf { it.episode == 0L }) { menuSlot ->
     val preview = rememberPreviewFocus(c.key)
     val cardShape = RoundedCornerShape(16.dp)
     val coverShape = RoundedCornerShape(10.dp)
@@ -1132,7 +1133,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (c.episode == 0L) Row(Modifier.videoCardStandalone(preview),verticalAlignment = Alignment.CenterVertically) {
             Text(c.author,Modifier.weight(1f).cardAuthor(c.mid),color = secondary,fontSize = 15.sp,
                 maxLines = 1,overflow = TextOverflow.Ellipsis)
-            MoreMenu(c)
+            menuSlot()
         }
     }
 }

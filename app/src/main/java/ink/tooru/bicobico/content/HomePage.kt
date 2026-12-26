@@ -729,7 +729,7 @@ private val RankZone.logo: Int get() = when (this) {
 }
 
 @Composable
-private fun PopularCard(c: Clip, open: () -> Unit) {
+private fun PopularCard(c: Clip, open: () -> Unit) = VideoCardWithMenu(c) { menuSlot ->
     val preview = rememberPreviewFocus(c.key)
     val coverShape = RoundedCornerShape(14.dp)
     Row(Modifier.fillMaxWidth().height(122.dp).videoCardScale(preview, scale = 1.035f),
@@ -753,7 +753,7 @@ private fun PopularCard(c: Clip, open: () -> Unit) {
                         .padding(start = 5.dp,end = 5.dp,bottom = 5.dp),
                         fontSize = 13.sp,color = secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.videoCardStandalone(preview)) { MoreMenu(c) }
+                menuSlot()
             }
         }
     }
@@ -767,7 +767,7 @@ private fun videoCounts(c: Clip) = buildString {
 private val coverShadow = Brush.verticalGradient(0.48f to Color.Transparent, 1f to Color.Black.copy(0.72f))
 
 @Composable
-internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit) {
+internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit) = VideoCardWithMenu(c,remove) { menuSlot ->
     val preview = rememberPreviewFocus(c.key)
     val cardShape = RoundedCornerShape(15.dp)
     Column(Modifier.fillMaxWidth().videoCardScale(preview).background(primary.copy(.045f),cardShape)) {
@@ -794,7 +794,7 @@ internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit)
                 if (c.live && c.tag.isNotBlank()) Text(c.tag,Modifier.widthIn(max = 88.dp),color = secondary,
                     fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
             }
-            MoreMenu(c,remove)
+            menuSlot()
         }
     }
 }

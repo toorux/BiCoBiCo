@@ -146,8 +146,7 @@ internal fun Modifier.videoCardScale(
     }
 }
 
-// Keep secondary controls inside a scaled card (author link, more menu) independent
-// so hovering the video scales the whole card without highlighting those buttons.
+// Keep author links independent of the card highlight. The menu is a separate sibling.
 internal fun Modifier.videoCardStandalone(focus: PreviewFocus): Modifier =
     if (focus.spatial) spatialHoverEffectGroup(focus.group.behavior(SpatialHoverEffectGroup.Behavior.Standalone)) else this
 

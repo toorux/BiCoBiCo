@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -57,14 +60,45 @@ internal fun Modifier.avatarTarget(mid: Long): Modifier {
 @Composable
 internal fun BackButton(click: () -> Unit) = Tool(R.drawable.ic_arrow_left, "返回", click = click)
 
+private val moreButtonSize @Composable get() = LocalHomeScale.current.control(38.dp)
+private val moreLeft = VerticalAlignmentLine(::minOf)
+private val moreTop = HorizontalAlignmentLine(::minOf)
+
+// A tooltip nested in the card's hover group can be activated by the cover.
+// Reserve its slot in the row, but place the actual button beside the scaled card.
+@Composable
+internal fun VideoCardWithMenu(clip: Clip?, remove: (() -> Unit)? = null,
+                               card: @Composable (menuSlot: @Composable () -> Unit) -> Unit) {
+    if (clip == null) {
+        card {}
+        return
+    }
+    Layout(content = {
+        card {
+            Layout(content = {},modifier = Modifier.size(moreButtonSize)) { _,bounds ->
+                layout(bounds.maxWidth,bounds.maxHeight,mapOf(moreLeft to 0,moreTop to 0)) {}
+            }
+        }
+        MoreMenu(clip,remove)
+    }) { children,constraints ->
+        val body = children[0].measure(constraints)
+        val button = children[1].measure(constraints.copy(minWidth = 0,minHeight = 0))
+        val x = body[moreLeft]
+        val y = body[moreTop]
+        layout(body.width,body.height) {
+            body.place(0,0)
+            button.place(x,y)
+        }
+    }
+}
+
 @Composable
 internal fun MoreMenu(clip: Clip?, remove: (() -> Unit)? = null, post: Post? = null) {
-    val account = LocalAccount.current
     val key = if (post != null) "post:${post.id}" else requireNotNull(clip).key
     var open by remember(key) { mutableStateOf(false) }
     Box {
         val label = when { post != null -> "动态更多"; clip?.live == true -> "直播更多"; clip?.cinema == true -> "影视更多"; else -> "视频更多" }
-        val size = LocalHomeScale.current.control(38.dp)
+        val size = moreButtonSize
         Icon(painterResource(R.drawable.ic_ellipsis),label,
             Modifier.size(size).tooltip(text = label)
                 .target(CircleShape) { open = !open }.padding((size - 20.dp) / 2),
