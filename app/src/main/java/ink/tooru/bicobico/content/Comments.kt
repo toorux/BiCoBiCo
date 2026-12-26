@@ -172,7 +172,7 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
                             tab == 2,motion,tabs.indexOf(2),Modifier.weight(if (feedSettings != null) 1.4f else 1.18f)) { panels.right = 2 }
                     }
                 }
-                Rule()
+                PlayerPanelDivider()
                 PanelPager(tabs,motion,enabled = parent == null) { page ->
                     when {
                         page == 0 -> queue()
@@ -209,7 +209,7 @@ internal fun PlayerTab(label: String, selected: Boolean, motion: PanelMotion, in
     }
 }
 
-@Composable private fun Rule() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(alpha = .09f)))
+@Composable internal fun PlayerPanelDivider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(alpha = .09f)))
 
 @Composable
 internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 1,
@@ -312,7 +312,7 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
         }
     }
     }
-    Rule()
+    PlayerPanelDivider()
     if (result.isNotBlank()) Text(result, fontSize = 14.sp,color = pink)
     val likeError = likes.error
     LaunchedEffect(likeError) {
@@ -376,7 +376,7 @@ internal fun DanmakuComposer(clip: Clip, player: Playback?, sent: (Bullet) -> Un
     var sending by remember { mutableStateOf(false) }
     val limit = if (clip.live) 20 else 99
     val ready = player?.ready == true && (clip.live || (clip.cid > 0 && (clip.aid > 0 || clip.bvid.isNotBlank())))
-    Rule()
+    PlayerPanelDivider()
     if (result.isNotBlank()) Text(result,color = pink,fontSize = 14.sp)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -487,7 +487,7 @@ internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() ->
             }
         }
     }
-    Rule()
+    PlayerPanelDivider()
 }
 
 internal enum class BulletOutline { NONE, STYLE, VIP_GRADIENT }

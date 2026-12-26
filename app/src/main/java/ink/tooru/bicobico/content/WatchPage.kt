@@ -840,6 +840,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                         PlayerTab(label,leftTab == name,motion,index,Modifier.weight(weight)) { panels.left = name }
                     }
                 }
+                PlayerPanelDivider()
                 PanelPager(sections,motion) { section ->
                     if (section == "章节") {
                         ChapterList(session,timeline.chapters,panels.locked)
