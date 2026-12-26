@@ -475,6 +475,57 @@ class AccountIntegrationTest {
         store.save(json.put("roles",roles).toString())
     }
 
+    @Test fun loginUpgradeIsShownOncePerActiveWebOnlyAccountUntilSuccessfulLogin() = runBlocking {
+        val a = account()
+        a.loginDual()
+        mid = 22L
+        a.loginDual()
+        val old = JSONObject(store.load()!!)
+        val users = old.getJSONArray("accounts")
+        for (i in 0 until users.length()) users.getJSONObject(i).remove("mobile")
+        store.save(old.toString())
+
+        val restored = account()
+        restored.restore()
+        assertTrue(restored.shouldPromptLoginUpgrade(22))
+        assertFalse(restored.shouldPromptLoginUpgrade(11))
+        restored.markLoginUpgradeShown(22)
+        assertFalse(restored.shouldPromptLoginUpgrade(22))
+        assertTrue(restored.needsLoginUpgrade(22))
+        restored.switchTo(0)
+        assertFalse(restored.shouldPromptLoginUpgrade(0))
+        restored.switchTo(11)
+        assertTrue(restored.shouldPromptLoginUpgrade(11))
+        restored.switchTo(22)
+
+        val again = account()
+        again.restore()
+        assertFalse(again.shouldPromptLoginUpgrade(22))
+        val owner = again.web
+        again.cancelScan(again.begin())
+        assertSame(owner,again.web)
+        assertTrue(again.needsLoginUpgrade(22))
+        again.loginDual()
+        assertFalse(again.needsLoginUpgrade(22))
+        assertTrue(again.needsLoginUpgrade(11))
+    }
+
+    @Test fun loginUpgradeRequiresAnAvailableLoginMethodAndValidWebSession() = runBlocking {
+        store.save("SESSDATA=test11")
+        val offline = account(null)
+        offline.restore()
+        assertNotNull(offline.user)
+        assertFalse(offline.needsLoginUpgrade(11))
+        val restored = account()
+        restored.restore()
+        assertTrue(restored.shouldPromptLoginUpgrade(11))
+        nav = 22L
+        val expired = account()
+        expired.restore()
+        assertTrue(expired.needsWebLogin(11))
+        assertFalse(expired.needsLoginUpgrade(11))
+    }
+
     @Test fun legacyVideoBindingCannotSupplyCredentialsForAnonymousOrUnsetMain() = runBlocking {
         val a = account()
         a.loginDual()
@@ -816,6 +867,10 @@ class AccountIntegrationTest {
         assertEquals(RequestStage.HOME.path,web.url.encodedPath)
         assertTrue(web.header("Cookie")!!.contains("test11"))
         assertNull(web.url.queryParameter("access_key"))
+        assertFalse(a.needsLoginUpgrade(11))
+        val restored = account()
+        restored.restore()
+        assertFalse(restored.needsLoginUpgrade(11))
     }
 
     @Test fun unavailableWebSessionNeverBorrowsAnotherAccountAfterMobileFeedFailure() = runBlocking {
@@ -1329,6 +1384,7 @@ class AccountIntegrationTest {
         assertNull(other.videoWeb.lease)
         assertNull(other.videoWeb.dmApp)
         assertFalse(other.matches(other.accounts.users.getValue(11).mobile!!))
+        assertTrue(other.shouldPromptLoginUpgrade(11))
         assertEquals("BVweb",other.recommendations(0,false).single().bvid)
         assertTrue(requests.none { it.url.encodedPath == refreshPath })
         val restored = account(provider(credentials + "MOBI_APP=android_hd").mobileClient)

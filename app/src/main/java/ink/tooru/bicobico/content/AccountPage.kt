@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,10 +23,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.Icon
+import com.pico.spatial.ui.design.windows.BasicAlertDialog
 import androidx.compose.ui.res.painterResource
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.*
+
+internal val loginUpgradeColor @Composable get() = if (primary.red > .5f) Color(0xFFFFBA72) else Color(0xFF9B4B00)
+
+@Composable
+internal fun LoginUpgradeDialog(account: Account, id: Long, login: () -> Unit) {
+    var visible by remember(account,id) { mutableStateOf(account.shouldPromptLoginUpgrade(id)) }
+    if (!visible) return
+    BasicAlertDialog(onDismissRequest = { visible = false }) {
+        LaunchedEffect(account,id) { account.markLoginUpgradeShown(id) }
+        Column(Modifier.width(440.dp).themeSurface().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(painterResource(R.drawable.ic_person_fill),null,
+                Modifier.size(48.dp).background(pink.copy(.12f),CircleShape).padding(10.dp),tint = pink)
+            Text("登录方式已升级",color = primary,fontSize = 24.sp,fontWeight = FontWeight.Bold)
+            Text("为了获得更稳定的播放和推荐体验，建议重新登录当前账号。也可以稍后在「我的」中完成。",
+                color = secondary,fontSize = 17.sp,lineHeight = 25.sp,textAlign = TextAlign.Center)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Action("稍后再说",modifier = Modifier.weight(1f)) { visible = false }
+                Action("重新登录",true,modifier = Modifier.weight(1f)) {
+                    visible = false
+                    login()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun QrLogin(account: Account, cancel: () -> Unit) {
@@ -190,6 +218,14 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                     Text(user?.name ?: "未登录",color = primary,fontWeight = FontWeight.Bold,fontSize = 19.sp,
                         maxLines = 1,overflow = TextOverflow.Ellipsis)
                     Text(if (user == null) "个人空间" else "UID ${user.id}",color = secondary,fontSize = 13.sp,maxLines = 1)
+                }
+            }
+            if (user != null && account.needsLoginUpgrade(user.id)) {
+                Column(Modifier.fillMaxWidth().background(loginUpgradeColor.copy(.10f),RoundedCornerShape(18.dp))
+                    .padding(10.dp),horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("登录方式已升级",color = loginUpgradeColor,fontSize = 15.sp)
+                    Action("重新登录",modifier = Modifier.fillMaxWidth()) { loggingIn = true }
                 }
             }
             @Composable fun row(shelf: Shelf,icon: Int) {

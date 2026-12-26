@@ -121,6 +121,13 @@ internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> U
                     val name = item.profile.name
                     val label = if (accounts.users.values.count { it.profile.name == name } > 1) "$name · $id" else name
                     option(id,label + if (account.needsWebLogin(id)) " · 重新登录" else "")
+                    if (account.needsLoginUpgrade(id)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("登录方式已升级",Modifier.weight(1f),color = loginUpgradeColor,fontSize = 15.sp)
+                            Action("重新登录",enabled = !busy) { login() }
+                        }
+                    }
                 }
             }
             error?.let { Text(it,color = pink,fontSize = 15.sp) }

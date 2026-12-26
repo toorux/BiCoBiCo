@@ -257,6 +257,15 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
     val showNavigation = maskClip == null && !hidden && !navigation.homeHidden
+    val upgradeId = account.user?.id?.takeIf { account.needsLoginUpgrade(it) }
+    var relogin by remember(account,account.revision) { mutableStateOf(false) }
+    if (relogin) {
+        HomeContent(homeScale) { Login(account) { relogin = false } }
+        return@BoxWithConstraints
+    }
+    if (upgradeId != null && showNavigation && navigation.playingClip == null) {
+        LoginUpgradeDialog(account,upgradeId) { relogin = true }
+    }
     val navScale = homeScale.navigationFactor
     val tabGap = 4.dp * navScale
     val inset = 6.dp * navScale
@@ -302,10 +311,14 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             },contentAlignment = Alignment.Center) {
                 val user = account.user
                 if (user == null) Icon(painterResource(R.drawable.ic_person_fill),"我的",Modifier.size(28.dp * navScale),tint = primary)
-                else FocusImage(user.face,"我的",Modifier.size(46.dp * navScale).clip(CircleShape),
+                else FocusImage(user.face,if (upgradeId != null) "我的，建议重新登录" else "我的",Modifier.size(46.dp * navScale).clip(CircleShape),
                     placeholder = painterResource(R.drawable.bili_default_avatar),
                     error = painterResource(R.drawable.bili_default_avatar),contentScale = ContentScale.Crop)
             }
+            if (upgradeId != null)
+                Spacer(Modifier.align(Alignment.BottomEnd).zIndex(1f).zOffset { 12.dp.toPx() }
+                    .padding(bottom = 9.dp * navScale,end = 9.dp * navScale)
+                    .size(11.dp * navScale).background(Color(0xFFFFA347),CircleShape))
             if (account.showBadge && account.unreadCount > 0)
                 Text(if (account.unreadCount>99) "99+" else account.unreadCount.toString(),
                     color = Color.White,fontSize = 13.sp * navScale,modifier = Modifier.align(Alignment.TopEnd)

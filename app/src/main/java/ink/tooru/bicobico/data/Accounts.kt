@@ -64,7 +64,8 @@ internal fun List<Cookie>.header(url: HttpUrl, now: Long): String? {
 
 internal fun csrf(auth: String) = auth.substringAfter("; bili_jct=","").substringBefore(';')
 
-internal data class Identity(val profile: Profile, val cookies: List<Cookie>, val mobile: MobileToken?) {
+internal data class Identity(val profile: Profile, val cookies: List<Cookie>, val mobile: MobileToken?,
+                             val mobileRevoked: Boolean = false) {
     val id get() = profile.id
     init {
         require(id > 0 && (mobile == null || mobile.mid == id))
@@ -90,7 +91,8 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(), val act
             }
             rows.put(JSONObject().put("id",p.id).put("name",p.name).put("face",p.face)
                 .put("level",p.level).put("vip",p.vip).put("coins",p.coins).put("active",p.vipActive)
-                .put("jar",jar).put("mobile",u.mobile?.encode()))
+                .put("jar",jar).put("mobile",u.mobile?.encode())
+                .apply { if (u.mobileRevoked) put("mobileRevoked",true) })
         }
         // Keep schema 2 readable by older builds, without retaining any split bindings.
         val roles = JSONObject().put("MAIN",activeId)
@@ -116,7 +118,7 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(), val act
                 }
                 require(mergeCookies(emptyList(),cookies,0L) == cookies)
                 require(users.put(profile.id,Identity(profile,cookies,
-                    j.optJSONObject("mobile")?.let(MobileToken::decode))) == null)
+                    j.optJSONObject("mobile")?.let(MobileToken::decode),j.optBoolean("mobileRevoked"))) == null)
             }
             return Accounts(users,if (roles.has("MAIN")) roles.getLong("MAIN") else 0L)
         }

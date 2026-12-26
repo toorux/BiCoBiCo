@@ -519,7 +519,8 @@ internal class Account(
                         synchronized(vault) {
                             checkSession()
                             val current = accounts.users.getValue(id)
-                            val changed = accounts.replace(current.copy(mobile = value))
+                            // A revoked dual login must not look like a pre-upgrade Web-only login on restart.
+                            val changed = accounts.replace(current.copy(mobile = value,mobileRevoked = value == null))
                             vault.save(changed.encode())
                             accounts = changed
                             this.identity = changed.users.getValue(id)
@@ -930,7 +931,7 @@ internal class Account(
                         if (cookie == null) throw SignedOut()
                         val verified = verifiedLogin(owner,item.cookies,null)
                         if (verified.id != id) throw SignedOut()
-                        next = next.replace(verified.copy(mobile = item.mobile))
+                        next = next.replace(item.copy(profile = verified.profile,cookies = verified.cookies))
                     } catch (e: SignedOut) {
                         next = next.replace(item.copy(cookies = emptyList()))
                         warning = "部分账号登录已过期，请重新登录"
@@ -972,6 +973,19 @@ internal class Account(
     }
 
     fun needsWebLogin(id: Long) = id != 0L && accounts.users[id]?.cookies?.header(navUrl,now()) == null
+
+    fun needsLoginUpgrade(id: Long): Boolean {
+        val item = accounts.users[id] ?: return false
+        return supportsMobile && !checking && !storageFailed && !item.mobileRevoked &&
+            (item.mobile == null || !matches(item.mobile)) && !needsWebLogin(id)
+    }
+
+    fun shouldPromptLoginUpgrade(id: Long) = id == accounts.activeId && needsLoginUpgrade(id) &&
+        !preferences.getBoolean("loginUpgradeShown_$id",false)
+
+    fun markLoginUpgradeShown(id: Long) {
+        if (shouldPromptLoginUpgrade(id)) preferences.edit().putBoolean("loginUpgradeShown_$id",true).apply()
+    }
 
     suspend fun switchTo(id: Long) {
         if (needsWebLogin(id)) throw SignedOut()
