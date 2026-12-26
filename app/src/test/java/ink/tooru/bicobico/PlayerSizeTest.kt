@@ -106,7 +106,7 @@ class PlayerSizeTest {
     @Test fun persistentControlsCanAlignBothSidePanelsToThePictureOrTheBarBottom() {
         val layout = PlayerSize(504,896)
         for ((belowPicture,barHeight) in listOf(false to 56,true to 104)) {
-            assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture))
+            assertEquals(layout.barBottom(barHeight,belowPicture),layout.sideHeight(810,barHeight,belowPicture))
             assertEquals(layout.height,layout.sideHeight(810,barHeight,belowPicture,matchPicture = true))
             assertEquals(layout.barBottom(barHeight,belowPicture),
                 layout.sideHeight(810,barHeight,belowPicture,matchPicture = false))

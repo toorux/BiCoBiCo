@@ -69,7 +69,7 @@ internal data class PlayerSize(val height: Int, val width: Int, val detachedBar:
     companion object {
         const val BAR_GAP = 14
         const val DEFAULT = 520
-        const val DEFAULT_MATCH_PICTURE = true
+        const val DEFAULT_MATCH_PICTURE = false
         const val TOOLBAR_FRACTION = 64f / 568f
         const val MIN = 360
         const val MAX = 1512

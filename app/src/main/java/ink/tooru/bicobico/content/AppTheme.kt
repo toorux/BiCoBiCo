@@ -68,7 +68,7 @@ private fun SharedPreferences.themeSettings() = ThemeSettings(
 )
 
 internal val SakuraPink = Color(0xFFFB7299)
-private val DaySakuraPink = Color(0xFFDF6185)
+private val DaySakuraPink = Color(0xFFDB5560)
 internal val pink @Composable get() = if (primary.red > .5f) SakuraPink else DaySakuraPink
 
 private val LocalSettings = compositionLocalOf { ThemeSettings() }

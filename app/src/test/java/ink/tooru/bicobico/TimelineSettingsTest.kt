@@ -83,18 +83,18 @@ class TimelineSettingsTest {
         assertFalse(PlaybackOptions(prefs).autoHideControls)
     }
 
-    @Test fun sidePanelsDefaultToPictureHeightAndRememberAlignmentAcrossControlModes() {
+    @Test fun sidePanelsDefaultToFullHeightAndRememberHalfHeightAcrossControlModes() {
         val prefs = preferences()
         val options = PlaybackOptions(prefs)
-        assertTrue(options.matchPictureHeight)
-        options.changeSidePanelHeight(false)
         assertFalse(options.matchPictureHeight)
+        options.changeSidePanelHeight(true)
+        assertTrue(options.matchPictureHeight)
         options.changeAutoHideControls(true)
         val reopened = PlaybackOptions(prefs)
         reopened.changeAutoHideControls(false)
-        assertFalse(reopened.matchPictureHeight)
+        assertTrue(reopened.matchPictureHeight)
         reopened.changeSidePanelHeight()
-        assertTrue(PlaybackOptions(prefs).matchPictureHeight)
+        assertFalse(PlaybackOptions(prefs).matchPictureHeight)
     }
 
     @Test fun displayModePersistsPerViewerButPictureRatioIsWindowLocal() {
