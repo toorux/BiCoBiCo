@@ -807,7 +807,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val sections = listOfNotNull("简介","章节".takeIf { timeline.showChapterTab },
         "选集".takeIf { hasEpisodes },"相关视频")
     val leftTab = panels.leftTab(hasEpisodes).takeIf { it in sections } ?: "简介"
-    if (!focused && !immersive) PlayerSideWindow(SubwindowPlacement.Left,opts.panelTilt,sideHeight) {
+    val leftTransparent = clip.live && !panels.settingsOpen && !videoActions.previewCard
+    if (!focused && !immersive) PlayerSideWindow(SubwindowPlacement.Left,opts.panelTilt,sideHeight,transparent = leftTransparent) {
         if (panels.settingsOpen) {
             settingsContent()
         } else if (videoActions.previewCard) {
@@ -821,6 +822,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     )) { videoActions.previewCard = false }
                 }
             }
+        } else if (clip.live) {
+            LiveLeftPanel(clip,detail?.info,videoActions,suggestions,recLoading,recError || infoError != null,
+                locked = panels.locked,
+                onSearchTag = { navigation.searchTag(context,it) },
+                onRefresh = { reload++; relatedRequest++ },
+                onOpen = { if (!panels.locked) open(it) })
         } else {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 val motion = rememberPanelMotion(sections,leftTab) { panels.left = it }
@@ -1094,23 +1101,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             if (panels.locked) Notice("解锁播放控制后可调整设置")
             else FeedSettings(feed,exit = { open(source) })
         }),danmaku = {
-            Column(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (source.live) {
-                        Text(roomError ?: "实时聊天", color = secondary, fontSize = 15.sp,
-                            modifier = Modifier.padding(vertical = 8.dp))
-                        PullRefresh(refresh = { chatRequest++ }) {
-                            LazyColumn(state = refreshList()) {
-                                // Keep the live edge pinned, but preserve the visible message when reading back.
-                                item(key = "live-edge") { Spacer(Modifier.height(1.dp)) }
-                                items(chat.asReversed(),key = { it.chatSequence }) { Reply(it) }
-                                if (chat.isEmpty() && roomError == null) item { Notice("等待新的直播弹幕…") }
-                            }
-                        }
-                    } else BulletTimeline(session,archive,segmentCount)
-                }
-                DanmakuComposer(clip,session) { posted ->
-                    if (!source.live) archive.add(posted)
+            if (source.live) {
+                LiveDanmakuPanel(clip,session,chat,roomError,onReconnect = { chatRequest++ })
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        BulletTimeline(session,archive,segmentCount)
+                    }
+                    DanmakuComposer(clip,session) { posted -> archive.add(posted) }
                 }
             }
         })

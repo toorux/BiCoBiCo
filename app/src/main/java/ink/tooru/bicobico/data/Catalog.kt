@@ -69,7 +69,8 @@ data class Comment(
     val mentions: Map<String,Long> = emptyMap(), val liked: Boolean = false,
     val chatKey: String = "", val arrival: Long = 0, val chatSequence: Long = 0,
     val pinned: Boolean = false, val pictures: List<Picture> = emptyList(),
-    val linkTitles: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk()
+    val linkTitles: Map<String,String> = emptyMap(), val ink: BulletInk = BulletInk(),
+    val liveStickerUrl: String = ""
 ) {
     fun isUploader(uploaderId: Long) = mid > 0 && mid == uploaderId
     val replySummary: String? get() = when {

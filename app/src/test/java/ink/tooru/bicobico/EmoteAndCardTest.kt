@@ -21,10 +21,24 @@ class EmoteAndCardTest {
         val meta = JSONArray().put(15,JSONObject().put("extra",extra.toString()))
         val info = JSONArray().put(meta).put("[笑哭]")
         val msg = liveMessage(JSONObject().put("cmd","DANMU_MSG").put("info",info))!!
+        assertEquals("",msg.liveStickerUrl)
         assertEquals("https://i0.hdslb.com/live.png",bulletEmotes(msg.message,
             mapOf("[笑哭]" to "fallback"),msg.emotes)["[笑哭]"])
         val row = historicalChat(JSONObject("""{"text":"点赞","emoticon":{"url":"//i0.hdslb.com/up.png"}}"""))!!
         assertEquals("https://i0.hdslb.com/up.png",row.emotes["点赞"])
+        assertEquals(row.emotes["点赞"],row.liveStickerUrl)
+    }
+
+    @Test fun liveStickersUseMessageMetadataEvenWhenTheLabelLooksLikeAnInlineEmote() {
+        val sticker = JSONObject().put("url","//i0.hdslb.com/sticker.png")
+        val info = JSONArray().put(JSONArray().put(13,sticker)).put("[笑哭]")
+        val message = liveMessage(JSONObject().put("cmd","DANMU_MSG").put("info",info))!!
+        assertEquals("https://i0.hdslb.com/sticker.png",message.liveStickerUrl)
+        assertEquals(message.liveStickerUrl,message.emotes[message.message])
+
+        val history = historicalChat(JSONObject("""{"text":"[笑哭]","emots":{"[笑哭]":{"url":"//i0.hdslb.com/small.png"}}}"""))!!
+        assertEquals("",history.liveStickerUrl)
+        assertEquals("https://i0.hdslb.com/small.png",history.emotes["[笑哭]"])
     }
 
     @Test fun wholeImageOverridesNestedTimeAndEmoteMarkers() {

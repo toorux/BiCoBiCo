@@ -128,7 +128,7 @@ internal class Replies(val ownerScope: CoroutineScope? = null, val likes: Commen
 
 // The field can disappear without a final focus event when changing tabs or entering a thread.
 @Composable
-private fun Modifier.composerFocus(player: Playback?, replies: Replies? = null): Modifier {
+internal fun Modifier.composerFocus(player: Playback?, replies: Replies? = null): Modifier {
     var focused by remember { mutableStateOf(false) }
     val pause = player?.pauseOnInput == true
     DisposableEffect(player,focused,pause) {
@@ -150,7 +150,12 @@ internal val accent @Composable get() = if (primary.red > .5f) Color(0xFFAFC8FF)
 internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: PlayerPanels, tilt: Int, sideHeight: Int, live: Boolean,
                           hasPlaylist: Boolean, player: Playback?, queue: @Composable () -> Unit,
                           feedSettings: (@Composable () -> Unit)?, danmaku: @Composable () -> Unit) = with(state) {
-    PlayerSideWindow(SubwindowPlacement.Right,tilt,sideHeight) {
+    val floatingLive = live && !hasPlaylist && feedSettings == null
+    PlayerSideWindow(SubwindowPlacement.Right,tilt,sideHeight,transparent = floatingLive) {
+        if (floatingLive) {
+            Box(Modifier.fillMaxSize()) { danmaku() }
+            return@PlayerSideWindow
+        }
         val parent = thread
         val tab = panels.rightTab(live,hasPlaylist,feedSettings != null)
         val tabs = rightPanelTabs(live,hasPlaylist,feedSettings != null)

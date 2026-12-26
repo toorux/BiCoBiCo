@@ -34,18 +34,20 @@ internal fun historicalChat(row: JSONObject): Comment? {
     val name = base?.str("name").orEmpty().ifBlank { row.str("nickname") }
     val mid = user?.optLong("uid") ?: row.optLong("uid")
     val key = row.str("id_str").ifBlank { "${row.str("timeline")}:$mid:$name:$text" }
+    val sticker = row.optJSONObject("emoticon")?.str("url").orEmpty().secureUrl()
     return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = key,
         ink = bulletInk(row.opt("color"),row.opt("colorful")),
-        emotes = liveEmotes(text,row.optJSONObject("emoticon"),row) + messageEmotes(row))
+        liveStickerUrl = sticker, emotes = liveEmotes(text,sticker,row) + messageEmotes(row))
 }
 
-private fun liveEmotes(text: String, single: JSONObject?, extra: JSONObject?) = buildMap {
+// The video overlay still needs the full-message mapping for standalone stickers.
+private fun liveEmotes(text: String, sticker: String, extra: JSONObject?) = buildMap {
     val icons = extra?.optJSONObject("emots")
     icons?.keys()?.forEach { key ->
         val url = icons.optJSONObject(key)?.str("url").orEmpty().secureUrl()
         if (key.isNotBlank() && url.isNotBlank() && key in text) put(key,url)
     }
-    single?.str("url")?.secureUrl()?.takeIf { it.isNotBlank() }?.let { put(text,it) }
+    if (sticker.isNotEmpty()) put(text,sticker)
 }
 
 internal fun liveMessage(json: JSONObject): Comment? {
@@ -61,8 +63,9 @@ internal fun liveMessage(json: JSONObject): Comment? {
     val text = info.optString(1).takeIf { it.isNotBlank() } ?: return null
     val extra = details?.str("extra")?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
     val id = extra?.str("id_str").orEmpty().ifBlank { "${meta?.optLong(4)}:$mid:$name:$text" }
-    val emotes = liveEmotes(text,meta?.optJSONObject(13),extra)
-    return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = id,emotes = emotes,
+    val sticker = meta?.optJSONObject(13)?.str("url").orEmpty().secureUrl()
+    return Comment(name,text,mid = mid,avatar = base?.str("face").orEmpty().secureUrl(),chatKey = id,
+        liveStickerUrl = sticker, emotes = liveEmotes(text,sticker,extra),
         ink = bulletInk(extra?.opt("color"),extra?.opt("colorful")).let {
             it.copy(rgb = it.rgb ?: bulletInk(meta?.opt(3),null).rgb)
         })

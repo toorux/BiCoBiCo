@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -36,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.platform.Material
 import java.time.LocalTime
 
 internal enum class ThemeMode(val label: String,val icon: Int) {
@@ -90,6 +93,14 @@ internal fun Modifier.playerBarGlass(shape: Shape): Modifier {
     )
     return background(veil,shape).border(1.dp,rim,shape)
 }
+
+@Composable
+internal fun Modifier.floatingGlassCard(shape: Shape): Modifier =
+    clip(shape).backgroundMaterial(enable = true, style = Material.Thin).playerBarGlass(shape)
+
+@Composable
+internal fun Modifier.floatingChatCapsule(shape: Shape): Modifier =
+    clip(shape).backgroundMaterial(enable = true, style = Material.Thin).playerBarGlass(shape)
 
 @Composable
 private fun themePrefs() = LocalContext.current.getSharedPreferences("presentation",Context.MODE_PRIVATE)

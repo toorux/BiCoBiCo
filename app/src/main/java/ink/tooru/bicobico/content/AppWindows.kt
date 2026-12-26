@@ -88,7 +88,8 @@ internal fun panelPopupLeft(center: Int, panelWidth: Int, menuWidth: Int, inset:
 }
 
 @Composable
-internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: Int, content: @Composable () -> Unit) {
+internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: Int,
+                              transparent: Boolean = false, content: @Composable () -> Unit) {
     val angle by animateFloatAsState(tilt.toFloat(),tween(180),label = "侧面板倾斜")
     val leftSide = side == SubwindowPlacement.Left
     val popups = remember { mutableStateListOf<PlayerPopupAnchor>() }
@@ -99,10 +100,12 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
     val panelWidth = 360.dp
     Augment(
         anchor = anchor, alignment = alignment, offset = DpOffset3D(gap,0.dp,0.dp),
-        rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = true
+        rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = !transparent
     ) {
         var bounds by remember { mutableStateOf<IntRange?>(null) }
-        Box(Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp)).themeSurface()
+        val surface = if (transparent) Modifier.size(panelWidth,sideHeight.dp)
+            else Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp)).themeSurface()
+        Box(surface
             .onGloballyPositioned {
             val left = it.positionInWindow().x.roundToInt()
             bounds = left until left + it.size.width
