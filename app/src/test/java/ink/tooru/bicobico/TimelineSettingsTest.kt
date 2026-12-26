@@ -152,6 +152,19 @@ class TimelineSettingsTest {
         assertEquals(AudioMode.AMBIENT,reopened.audioMode)
     }
 
+    @Test fun dynamicBalanceIsTheDefaultAndSavedChoicesTakePriority() {
+        val prefs = preferences()
+        assertEquals(AudioBalance.DYNAMIC,PlaybackOptions(prefs).balance)
+        prefs.edit().putString("audioBalance","unknown").apply()
+        assertEquals(AudioBalance.DYNAMIC,PlaybackOptions(prefs).balance)
+        for (mode in AudioBalance.entries) {
+            val options = PlaybackOptions(prefs)
+            options.balance = mode
+            options.save()
+            assertEquals(mode,PlaybackOptions(prefs).balance)
+        }
+    }
+
     @Test fun danmakuDefaultsApplyOnlyToUnsetPreferences() {
         val prefs = preferences()
         val opts = PlaybackOptions(prefs)

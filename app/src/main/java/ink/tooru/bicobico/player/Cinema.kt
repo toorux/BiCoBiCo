@@ -73,6 +73,8 @@ internal enum class CinemaSpeaker(val label: String, val azimuth: Float, val hig
 internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
     private val size = rate/10 + 2
     private val difference = FloatArray(size)
+    private val shared = FloatArray(size)
+    private val stereoRoom = if (channels == 2) StereoRoom(rate) else null
     private val walls = FloatArray(size)
     private val leftRoom = FloatArray(size)
     private val rightRoom = FloatArray(size)
@@ -81,6 +83,8 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
     private var reflection = 0f
     private var cursor = 0
     private val bassShelf = CinemaBass(rate)
+    private val field = FloatArray(4)
+    private var subGain = 1f
     private var bassEnabled = false
     private val release = (1-exp(-1.0/(rate*.12))).toFloat()
     private var limiter = 1f
@@ -147,24 +151,28 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
     }
 
     private fun write(out: ByteBuffer, level: Float, bass: Float) {
-        var sum = bass
+        var sum = 0f
         for (i in speakers.indices) {
             speakers[i] = contrast.process(i,speakers[i])
             sum += speakers[i]
         }
-        bassShelf.advance(bassEnabled)
-        val omni = bassShelf.process(0,sum)
-        val forward = bassShelf.process(3,mix(0))
-        val lateral = bassShelf.process(1,mix(count))
-        val vertical = bassShelf.process(2,mix(2*count))
-        val peak = max(max(abs(omni),abs(lateral)),max(abs(vertical),abs(forward)))
+        val ceiling = 30000f/level
+        // The discrete LFE goes to W only. When it coincides with a large
+        // foreground peak, trim the sub first instead of ducking dialogue.
+        subGain += (1f-subGain)*release
+        if (bass != 0f && sum*bass >= 0f && abs(sum+subGain*bass) > ceiling) {
+            subGain = min(subGain,max(0f,ceiling-abs(sum))/abs(bass))
+        }
+        field[0] = sum+bass*subGain
+        field[1] = mix(count)
+        field[2] = mix(2*count)
+        field[3] = mix(0)
+        bassShelf.process(field,bassEnabled,ceiling)
+        val peak = max(max(abs(field[0]),abs(field[1])),max(abs(field[2]),abs(field[3])))
         limiter += (1f-limiter)*release
-        if (peak*level*limiter > 30000f) limiter = 30000f/(peak*level)
+        if (peak*limiter > ceiling) limiter = ceiling/peak
         val gain = level*limiter
-        out.putShort((omni*gain).roundToInt().toShort())
-        out.putShort((lateral*gain).roundToInt().toShort())
-        out.putShort((vertical*gain).roundToInt().toShort())
-        out.putShort((forward*gain).roundToInt().toShort())
+        for (i in 0..3) out.putShort((field[i]*gain).roundToInt().toShort())
     }
 
     // Route the same noise through the selected speaker's orientation and live trim.
@@ -204,7 +212,13 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         aim(direction,settings)
         val surround = settings.surround
         val centerGain = settings.centerGain
-        val level = if (settings.compensate) .87f else .68f
+        // Match a centered stereo source (default direct W = 1.075) to unity.
+        // Discrete layouts need more headroom for simultaneous channels.
+        val level = when {
+            !settings.compensate -> .68f
+            channels <= 2 -> .93f
+            else -> .87f
+        }
         val rear = when (channels) {
             4 -> 2
             5 -> 3
@@ -215,6 +229,7 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         val rearGain = bedGain * settings.rearTrim
         val height = settings.height
         val room = settings.room
+        val diffusion = sqrt(room)
         while (input.remaining() >= channels*2) {
             for (i in 0 until channels) sample[i] = input.short.toFloat()
             val left = sample[0]
@@ -227,12 +242,23 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
                 else -> mid*.6f
             }
             val mains = if (channels <= 2) mid-center else mid
-            val lfe = if (channels >= 6) sample[3]*.36f else 0f
+            val lfe = if (channels >= 6) sample[3]*.68f else 0f
 
-
-            // Keep the direct bed synchronous. Only stereo surrounds use delayed differences.
-            val bl = if (rear >= 0) sample[rear] else tap(difference,early)
-            val br = if (rear >= 0) sample[rear+1] else -tap(difference,late)
+            // Preserve discrete beds. Stereo also gets decorrelated reflections
+            // when L-R alone would leave the back of the room empty.
+            val bl: Float
+            val br: Float
+            if (rear >= 0) {
+                bl = sample[rear]
+                br = sample[rear+1]
+            } else if (stereoRoom != null) {
+                shared[cursor] = stereoRoom.send(mid,diff)
+                bl = tap(difference,early) + stereoRoom.left(echo(shared,.52f))*diffusion
+                br = -tap(difference,late) + stereoRoom.right(echo(shared,.73f))*diffusion
+            } else {
+                bl = tap(difference,early)
+                br = -tap(difference,late)
+            }
             val sl = if (channels == 8) sample[6] else 0f
             val sr = if (channels == 8) sample[7] else 0f
             // Steer only positively correlated rear energy to the phantom center.
@@ -252,7 +278,8 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
             val ceilingR = echo(rightRoom,.82f)
             val frontReflection = room*mid*.22f
             difference[cursor] = diff
-            walls[cursor] = mid*.35f + (bl+br+sl+sr)*bedGain*.14f + rearWall*room*.38f
+            val wallSend = if (stereoRoom != null) .55f else .35f
+            walls[cursor] = mid*wallSend + (bl+br+sl+sr)*bedGain*.14f + rearWall*room*.38f
             leftRoom[cursor] = (bl+sl)*bedGain + frontReflection
             rightRoom[cursor] = (br+sr)*bedGain + frontReflection
             if (++cursor == size) cursor = 0

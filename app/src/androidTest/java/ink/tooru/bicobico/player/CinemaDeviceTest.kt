@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import androidx.test.platform.app.InstrumentationRegistry
 import com.pico.spatial.audio.SpatialAudioTrackExtension
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class CinemaDeviceTest {
+    private fun releaseTrack(extension: SpatialAudioTrackExtension, track: AudioTrack) {
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { extension.release() }
+        } finally {
+            track.release()
+        }
+    }
+
     @Test fun calibrationTrackPlaysAllDirectionsMuted() {
         val extension = SpatialAudioTrackExtension()
         val track = buildCinemaProbe(extension)
@@ -27,8 +36,7 @@ class CinemaDeviceTest {
             assertEquals(CinemaSpeaker.entries,heard)
             assertTrue(track.playbackHeadPosition >= 48000*12-960)
         } finally {
-            extension.release()
-            track.release()
+            releaseTrack(extension,track)
         }
     }
 
@@ -63,7 +71,7 @@ class CinemaDeviceTest {
             track.play()
             assertEquals(8192,track.write(silent,8192,AudioTrack.WRITE_BLOCKING))
         } finally {
-            track.release()
+            releaseTrack(extension,track)
         }
     }
 }

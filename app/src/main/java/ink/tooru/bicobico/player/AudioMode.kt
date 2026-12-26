@@ -4,7 +4,10 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 
 internal enum class AudioMode(val label: String) {
-    OFF("普通模式"), AMBIENT("头部跟踪"), OBJECT("空间音频");
+    OFF("普通模式"), AMBIENT("头部跟踪"), OBJECT("空间音频"), NATIVE("原生直通");
+
+    val spatial get() = this == AMBIENT || this == OBJECT
+    val maxVolume get() = if (this == NATIVE) 1f else 2f
 
     // Skipping the PICO panel binding alone still allows Android to spatialize the track.
     val audioAttributes: AudioAttributes

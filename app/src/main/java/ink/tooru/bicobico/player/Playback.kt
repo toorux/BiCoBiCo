@@ -919,7 +919,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     }
     fun adjustVolume(next: Float) {
         if (locked) return
-        volume = next.coerceIn(0f,2f)
+        volume = next.coerceIn(0f,audioMode.maxVolume)
         muted = volume == 0f
         applyVolume()
     }

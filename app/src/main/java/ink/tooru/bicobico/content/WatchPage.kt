@@ -248,14 +248,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val routes = remember(input,effectiveLine,refreshRevision) { ink.tooru.bicobico.player.StreamRoutes() }
     var outputRevision by remember { mutableIntStateOf(0) }
     var cinemaFailed by remember(attempt,audioMode,opts.cinema.enabled) { mutableStateOf(false) }
-    val theater = audioMode != AudioMode.OFF && opts.cinema.enabled && !cinemaFailed
+    val theater = audioMode.spatial && opts.cinema.enabled && !cinemaFailed
     val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes,theater) {
         input?.let { Playback(context.applicationContext, source.live,
             fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || volume > 1f || opts.balance != AudioBalance.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
             stereo, autoplay, audioMode, format, viewState, routes,effectiveLine,theater).also { next ->
             next.cinema = opts.cinema
             next.aspect = if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else previousAspect
-            next.volume = volume
+            next.volume = volume.coerceAtMost(audioMode.maxVolume)
             next.balance = opts.balance
             next.muted = muted
             next.speed = if (source.live) 1f else videoSpeed.current
@@ -435,7 +435,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             exhausted = true
             return@LaunchedEffect
         }
-        if (session?.error != null && session.audioMode != AudioMode.OFF) {
+        if (session?.error != null && session.audioMode.spatial) {
             preservePlayback()
             audioFailed = true
             return@LaunchedEffect
@@ -504,7 +504,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (detail == null) reload++
     }
     // Recoverable errors are handled above. Never flash the terminal retry panel between players.
-    val recovering = if (networkError) !exhausted else session?.error != null && !restricted && (session.audioMode != AudioMode.OFF || stereo ||
+    val recovering = if (networkError) !exhausted else session?.error != null && !restricted && (session.audioMode.spatial || stereo ||
         (input?.audio != null && !progressive) || !fallback || reconnectDelay != null || liveBackup != null)
     val failure = infoError ?: streamError ?: if (networkError && exhausted) "当前线路无法稳定播放，请重试或选择较低画质"
         else session?.error?.takeUnless { recovering }

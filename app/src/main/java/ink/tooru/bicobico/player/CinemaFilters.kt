@@ -29,7 +29,7 @@ private class Biquad(n: Int, b0: Double, b1: Double, b2: Double, a0: Double, a1:
         fun shelf(rate: Int): Biquad {
             // +7 dB low shelf, S=1. All AmbiX components use the same phase response.
             val a = 10.0.pow(7.0/40)
-            val w = 2*PI*165/rate
+            val w = 2*PI*205/rate
             val c = cos(w)
             val k = sqrt(2*a)*sin(w)
             val p = a+1
@@ -46,13 +46,67 @@ internal class CinemaBass(rate: Int) {
     private var blend = 0f
     private var first = true
 
-    fun advance(enabled: Boolean) {
+    private val release = (1-exp(-1.0/(rate*.09))).toFloat()
+    private val extra = FloatArray(4)
+    private var lift = 1f
+
+    // Limit only the extra low shelf before the full-band safety limiter. Link
+    // all four components so the low end keeps the same spatial orientation.
+    fun process(field: FloatArray, enabled: Boolean, ceiling: Float) {
         val target = if (enabled) 1f else 0f
         blend = if (first) target else blend + (target-blend).coerceIn(-step,step)
         first = false
+        lift += (1f-lift)*release
+        for (i in 0..3) {
+            val x = field[i]
+            val delta = blend*(shelf.filter(i,x)-x)
+            extra[i] = delta
+            val next = x+lift*delta
+            if (next > ceiling && delta > 0f) lift = max(0f,(ceiling-x)/delta)
+            if (next < -ceiling && delta < 0f) lift = max(0f,(-ceiling-x)/delta)
+        }
+        for (i in 0..3) field[i] += lift*extra[i]
+    }
+}
+
+/** Delayed, spectrally diffuse returns for the shared part of a stereo pair. */
+internal class StereoRoom(rate: Int) {
+    // Two short all-pass delays with different lengths and feedback signs.
+    private class Diffuser(size: Int, val feedback: Float) {
+        private val line = FloatArray(size)
+        private var pos = 0
+        fun process(input: Float): Float {
+            val output = line[pos]-feedback*input
+            line[pos] = input+feedback*output
+            if (++pos == line.size) pos = 0
+            return output
+        }
     }
 
-    fun process(i: Int, x: Float): Float = x + blend*(shelf.filter(i,x)-x)
+    private val left = Diffuser((rate*.0047f).toInt().coerceAtLeast(1),.61f)
+    private val right = Diffuser((rate*.0073f).toInt().coerceAtLeast(1),-.57f)
+    private val smooth = (1-exp(-1.0/(rate*.035))).toFloat()
+    private val lowStep = (1-exp(-2*PI*145/rate)).toFloat()
+    private val highStep = (1-exp(-2*PI*5400/rate)).toFloat()
+    private var common = 0f
+    private var power = 0f
+    private var low = 0f
+    private var high = 0f
+
+    fun send(mid: Float, side: Float): Float {
+        val m = mid*mid
+        val s = side*side
+        common += (m-s-common)*smooth
+        power += (m+s-power)*smooth
+        val correlation = (common/(power+1f)).coerceIn(0f,1f)
+        // Keep deep bass in the direct bed and avoid a second clear dialogue image.
+        low += (mid-low)*lowStep
+        high += (mid-high)*highStep
+        return (high-low)*(.20f+.50f*correlation)
+    }
+
+    fun left(input: Float) = left.process(input)
+    fun right(input: Float) = right.process(input)
 }
 
 /**
@@ -78,8 +132,8 @@ internal class CinemaContrast(rate: Int, count: Int) {
             val f = facing.coerceIn(-1f,1f)
             val rear = max(0f,-f)
             val side = 1f-f*f
-            ta[i] = .12f*max(0f,f)-.72f*rear
-            tb[i] = .48f*rear-.42f*side*side
+            ta[i] = .035f*max(0f,f)-.12f*rear
+            tb[i] = .10f*rear-.09f*side*side
         }
         if (first) {
             a[i] = ta[i]

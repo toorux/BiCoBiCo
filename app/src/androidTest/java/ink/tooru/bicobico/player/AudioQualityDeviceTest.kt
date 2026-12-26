@@ -17,13 +17,17 @@ import org.junit.Test
 
 class AudioQualityDeviceTest {
     // 320 ms of silent 48 kHz 5.1 PCM encoded with FFmpeg's eac3 encoder.
-    @Test fun softwareDecodesDolbyIntoSixChannelPcm() {
+    @Test fun softwareDecodesDolbyIntoSixChannelPcm() = playDolby(AudioMode.OFF)
+
+    @Test fun nativeDecodesDolbyWithoutApplicationDsp() = playDolby(AudioMode.NATIVE)
+
+    private fun playDolby(mode: AudioMode) {
         val inst = InstrumentationRegistry.getInstrumentation()
         val context = inst.targetContext
         val file = File.createTempFile("dolby", ".mp4",context.cacheDir)
         val done = CountDownLatch(1)
         val processor = PlayerAudioProcessor(null)
-        val factory = PanelAudio(context,null,AudioMode.OFF,processor,true) {}
+        val factory = PanelAudio(context,null,mode,processor,true) {}
         var player: ExoPlayer? = null
         var decoder = ""
         var error: PlaybackException? = null
@@ -32,7 +36,7 @@ class AudioQualityDeviceTest {
                 file.outputStream().use { input.copyTo(it) }
             }
             inst.runOnMainSync {
-                player = ExoPlayer.Builder(context,factory).build().apply {
+                player = ExoPlayer.Builder(context,factory).setAudioAttributes(mode.audioAttributes,false).build().apply {
                     volume = 0f
                     addAnalyticsListener(object : AnalyticsListener {
                         override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime,
@@ -55,7 +59,8 @@ class AudioQualityDeviceTest {
             error?.let { throw it }
             Log.i("AudioQualityTest","decoder=$decoder pcmChannels=${processor.decodedChannels}")
             assertTrue(decoder,decoder.contains("ffmpeg",ignoreCase = true))
-            assertEquals(6,processor.decodedChannels)
+            if (mode == AudioMode.NATIVE) assertEquals(-1,processor.decodedChannels)
+            else assertEquals(6,processor.decodedChannels)
         } finally {
             inst.runOnMainSync { player?.release(); factory.close() }
             file.delete()

@@ -29,7 +29,7 @@ internal class PanelAudio(
     private val spatialMode = if (processor.theater) SpatialAudioMode.AMBIENT else when (mode) {
         AudioMode.AMBIENT -> SpatialAudioMode.AMBIENT
         AudioMode.OBJECT -> SpatialAudioMode.OBJECT
-        AudioMode.OFF -> null
+        AudioMode.OFF, AudioMode.NATIVE -> null
     }
     private val main = Handler(Looper.getMainLooper())
     private var binding: SpatialAudioTrackExtension? = null
@@ -50,7 +50,10 @@ internal class PanelAudio(
     override fun buildAudioSink(context: Context, floatOutput: Boolean, playbackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(false)
-            .setAudioProcessors(arrayOf(processor))
+            .apply {
+                // Native uses Media3's standard output with no application DSP.
+                if (mode != AudioMode.NATIVE) setAudioProcessors(arrayOf(processor))
+            }
             .setEnableAudioTrackPlaybackParams(playbackParams)
             .setAudioTrackProvider { config, attributes, sessionId ->
                 if (spatialMode == null) return@setAudioTrackProvider DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, sessionId)

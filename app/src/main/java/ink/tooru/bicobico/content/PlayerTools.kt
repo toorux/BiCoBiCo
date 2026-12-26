@@ -577,7 +577,8 @@ internal fun VolumeTool(p: Playback?, active: Boolean) {
                 val level = if (muted) 0f else p.volume
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
-                    VerticalControl(level/2f,"音量控制",180.dp) { p.adjustVolume(it*2f) }
+                    val maximum = p.audioMode.maxVolume
+                    VerticalControl(level/maximum,"音量控制",180.dp) { p.adjustVolume(it*maximum) }
                 }
             }
         }

@@ -639,17 +639,19 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             }
             Group("音量与音效") {
                 if (p != null) {
-                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..2f) { p.adjustVolume(it) }
+                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..p.audioMode.maxVolume) { p.adjustVolume(it) }
                     Separator()
                 }
-                DropdownSetting("音量均衡",opts.balance,AudioBalance.entries,{ it.label }) { opts.balance = it }
-                SettingHint(when (opts.balance) {
-                    AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
-                    AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
-                    AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
-                        else "片源未提供响度，按播放时的平均音量缓慢调整"
-                },Modifier.padding(4.dp))
-                Separator()
+                if (opts.audioMode != AudioMode.NATIVE) {
+                    DropdownSetting("音量均衡",opts.balance,AudioBalance.entries,{ it.label }) { opts.balance = it }
+                    SettingHint(when (opts.balance) {
+                        AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
+                        AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
+                        AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
+                            else "片源未提供响度，按播放时的平均音量缓慢调整"
+                    },Modifier.padding(4.dp))
+                    Separator()
+                }
                 if (!live) {
                     if (stream != null && stream.audioTracks.isNotEmpty()) {
                         DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),
@@ -663,7 +665,9 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     Separator()
                 }
                 DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },changeAudio)
-                if (opts.audioMode != AudioMode.OFF) {
+                if (opts.audioMode == AudioMode.NATIVE) {
+                    SettingHint("解码后交给系统播放，跳过应用均衡和影院混音。音量上限为 100%，空间化由系统决定。",Modifier.padding(4.dp))
+                } else if (opts.audioMode.spatial) {
                     SettingHint(when {
                         p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试"
                         opts.cinema.enabled && p?.theater == false -> "当前设备未启用影院，已恢复原有音频模式"
@@ -802,7 +806,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 if (!opts.cinema.enabled) preserveAudioPosition()
                 changeAudio(AudioMode.OBJECT)
                 opts.cinema = Cinema()
-                opts.balance = AudioBalance.OFF
+                opts.balance = AudioBalance.DYNAMIC
                 if (!live) {
                     p?.changeSpeed(1f)
                     selectLine(CDN_AUTO)

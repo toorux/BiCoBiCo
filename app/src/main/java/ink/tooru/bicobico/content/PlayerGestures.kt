@@ -161,7 +161,7 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
         contrast = prefs.getBoolean("cinemaContrast",contrast),
         compensate = prefs.getBoolean("cinemaCompensate",compensate)) })
     var balance by mutableStateOf(AudioBalance.entries.firstOrNull {
-        it.name == prefs.getString("audioBalance",null) } ?: AudioBalance.OFF)
+        it.name == prefs.getString("audioBalance",null) } ?: AudioBalance.DYNAMIC)
     val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,2f))
     val muted = mutableStateOf(prefs.getBoolean("muted",false))
     var brightness by mutableFloatStateOf(prefs.getFloat("brightness",1f))
