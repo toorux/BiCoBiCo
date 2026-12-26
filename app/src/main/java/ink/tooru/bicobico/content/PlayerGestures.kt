@@ -132,7 +132,8 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     var audioMode by mutableStateOf(AudioMode.restore(
         prefs.getString("audioMode",null), prefs.getBoolean("spatialAudio",false)))
     var pauseOnInput by mutableStateOf(prefs.getBoolean("pauseOnInput",true))
-    var normalSpeed by mutableFloatStateOf(prefs.getFloat("normalSpeed",1f))
+    var quickSpeed by mutableFloatStateOf(prefs.getFloat("quickSpeed",prefs.getFloat("normalSpeed",1f))
+        .takeUnless { it == 1f } ?: 2f)
     val dan = mutableStateOf(prefs.getBoolean("dan",true))
     val alpha = mutableFloatStateOf(prefs.getFloat("alpha",DanmakuDefaults.OPACITY))
     val font = mutableFloatStateOf(prefs.getFloat("size",DanmakuDefaults.FONT))
@@ -248,7 +249,7 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
             .putFloat("cinemaRoom",cinema.room).putBoolean("cinemaBass",cinema.bass)
             .putBoolean("cinemaCompensate",cinema.compensate)
             .putString("audioMode",audioMode.name).remove("spatialAudio")
-            .putFloat("normalSpeed",normalSpeed).putBoolean("dan",dan.value).putFloat("alpha",alpha.floatValue)
+            .putFloat("quickSpeed",quickSpeed).remove("normalSpeed").putBoolean("dan",dan.value).putFloat("alpha",alpha.floatValue)
             .putFloat("size",font.floatValue).putInt("rows",lines.intValue)
             .putFloat("volume",volume.floatValue).putBoolean("muted",muted.value)
             .putFloat("brightness",brightness).putFloat("holdSpeed",holdSpeed)

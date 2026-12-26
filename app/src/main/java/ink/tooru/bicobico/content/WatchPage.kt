@@ -68,6 +68,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             ?: prefs.getFloat("lastAspect",16f / 9f))
     }
     var volume by opts.volume
+    val videoSpeed = remember(source.key,opts) { VideoSpeed(opts.quickSpeed) { opts.quickSpeed = it } }
     var detail by remember { mutableStateOf<Detail?>(null) }
     var cachedSubtitles by remember(account.revision) { mutableStateOf<PartSubtitles?>(null) }
     var cachedChapters by remember { mutableStateOf<PartChapters?>(null) }
@@ -257,7 +258,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             next.volume = volume
             next.balance = opts.balance
             next.muted = muted
-            next.speed = if (source.live) 1f else opts.normalSpeed
+            next.speed = if (source.live) 1f else videoSpeed.current
         } }
     }
     SideEffect {
@@ -275,7 +276,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             muted = session.muted
         }
     }
-    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.cinema,opts.normalSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
+    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.cinema,opts.quickSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
         opts.stereoDanmaku,opts.danDuration,opts.spatialDan,opts.danStyle,opts.autoNext,opts.tiltEnabled,opts.tiltDegrees,opts.playerBarTiltDegrees,
         opts.brightness,volume,muted,dan,alpha,size,rows,opts.timeline) {
         delay(140)
@@ -779,7 +780,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     }
                     if (conversionFailed) Text("实时转换不可用，已恢复 2D", color = pink)
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
-                    PlaybackSettings(panels,category,framing,session,clip.live,opts,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
+                    PlaybackSettings(panels,category,framing,session,clip.live,opts,videoSpeed,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
                         input,ordinary,selectedLine,::selectLine,
                         feed,barOverhangs = barWidth > layout.windowWidth,openCommunitySettings = { communityOpen = true })
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
@@ -1058,7 +1059,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 toggleFocus = { panels.toggleFocus(pictureHeight,aspect) },
                 reconnect = { retry() },toggleSettings = { setSettings(!settingsVisible) },
                 settingsContent = settingsContent,subtitles = subtitles,navigation = navigationButtons,quality = qualityMenu,stereoTool = stereoTool,formatTool = formatTool,danTool = danTool,
-                speedTool = { PlaybackSpeedTool(session,opts,active) },
+                speedTool = { PlaybackSpeedTool(session,videoSpeed,active) },
                 loading = (!active || session.recovering) && failure == null)
         }
         // The portrait toolbar extends under both side windows. Anchor to the picture instead.

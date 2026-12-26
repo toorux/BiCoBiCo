@@ -72,7 +72,7 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
     var action: WheelAction? = null
         private set
     private var anchor = Offset.Zero
-    private var stop = SpeedStop.ORIGINAL
+    private var stop = SpeedStop.DOUBLE
     private var filtered = 0f
 
     fun hold() {
@@ -124,14 +124,14 @@ internal enum class SpeedStop(val label: String, val speed: Float?) {
     HALF("0.5×",.5f), ORIGINAL("原速",null), DOUBLE("2×",2f), TRIPLE("3×",3f)
 }
 
-internal fun speedStop(dxDp: Float, current: SpeedStop = SpeedStop.ORIGINAL) = when {
-    current == SpeedStop.HALF && dxDp < -24f -> SpeedStop.HALF
-    current == SpeedStop.TRIPLE && dxDp > 76f -> SpeedStop.TRIPLE
-    current == SpeedStop.DOUBLE && dxDp > 24f && dxDp < 84f -> SpeedStop.DOUBLE
-    dxDp <= -32f -> SpeedStop.HALF
-    dxDp >= 84f -> SpeedStop.TRIPLE
-    dxDp >= 32f -> SpeedStop.DOUBLE
-    else -> SpeedStop.ORIGINAL
+internal fun speedStop(dxDp: Float, current: SpeedStop = SpeedStop.DOUBLE) = when {
+    current == SpeedStop.HALF && dxDp < -76f -> SpeedStop.HALF
+    current == SpeedStop.TRIPLE && dxDp > 24f -> SpeedStop.TRIPLE
+    current == SpeedStop.ORIGINAL && dxDp < -24f && dxDp > -84f -> SpeedStop.ORIGINAL
+    dxDp <= -84f -> SpeedStop.HALF
+    dxDp <= -32f -> SpeedStop.ORIGINAL
+    dxDp >= 32f -> SpeedStop.TRIPLE
+    else -> SpeedStop.DOUBLE
 }
 
 @Composable

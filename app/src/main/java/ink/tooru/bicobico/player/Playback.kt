@@ -871,8 +871,17 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     fun adjustVolume(next: Float) {
         if (locked) return
         volume = next.coerceIn(0f,2f)
-        processor?.boost = volume.coerceAtLeast(1f)
         muted = volume == 0f
+        applyVolume()
+    }
+    fun toggleMute() {
+        if (locked) return
+        muted = !muted
+        if (!muted && volume == 0f) volume = 1f
+        applyVolume()
+    }
+    private fun applyVolume() {
+        processor?.boost = volume.coerceAtLeast(1f)
         val gain = if (muted) 0f else volume.coerceAtMost(1f)
         native?.setVolume(gain)
         exo?.volume = gain

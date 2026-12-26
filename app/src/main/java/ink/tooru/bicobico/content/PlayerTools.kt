@@ -416,16 +416,44 @@ internal fun DanmakuTool(opts: PlaybackOptions, stereo: Boolean) {
     }
 }
 
+internal class VideoSpeed(initial: Float, private val save: (Float) -> Unit) {
+    var current = 1f
+        private set
+    private var shortcut = initial
+
+    fun toggleTarget(speed: Float) = if (speed == 1f) shortcut else 1f
+
+    fun select(player: Playback, speed: Float) {
+        player.changeSpeed(speed)
+        if (player.speed == speed) selected(speed)
+    }
+
+    fun selected(speed: Float) {
+        current = speed
+        if (speed != 1f && speed != shortcut) {
+            shortcut = speed
+            save(speed)
+        }
+    }
+
+    fun reset() {
+        current = 1f
+        shortcut = 2f
+        save(shortcut)
+    }
+}
+
 @Composable
-internal fun PlaybackSpeedTool(p: Playback?, opts: PlaybackOptions, active: Boolean) {
+internal fun PlaybackSpeedTool(p: Playback?, videoSpeed: VideoSpeed, active: Boolean) {
     var expanded by remember(p) { mutableStateOf(false) }
     val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,3f)
-    val current = p?.speed ?: opts.normalSpeed
+    val current = p?.speed ?: videoSpeed.current
     val label = current.toString().removeSuffix(".0") + "×"
     Box(contentAlignment = Alignment.Center) {
-        ToolButton("播放倍速 $label",active,expanded,{ expanded = !expanded }) {
-            Text(label,fontSize = if (label.length > 4) 13.sp else 15.sp,fontWeight = FontWeight.Bold,maxLines = 1,
-                modifier = Modifier.clearAndSetSemantics { })
+        QuickToggleTool(R.drawable.ic_player_speed,"播放倍速 $label",current != 1f,expanded,
+            active,p,open = { expanded = !expanded }) {
+            expanded = false
+            if (p != null) videoSpeed.select(p,videoSpeed.toggleTarget(p.speed))
         }
         if (expanded && active) PlayerSettingsPopup(264.dp, { expanded = false }) {
             Text("播放倍速",color = secondary,fontSize = 15.sp)
@@ -433,8 +461,7 @@ internal fun PlaybackSpeedTool(p: Playback?, opts: PlaybackOptions, active: Bool
                 speeds.indexOfFirst { it == current }.coerceAtLeast(0),4) { index ->
                 val speed = speeds[index]
                 expanded = false
-                opts.normalSpeed = speed
-                p?.changeSpeed(speed)
+                if (p != null) videoSpeed.select(p,speed)
             }
         }
     }
@@ -479,8 +506,11 @@ internal fun VolumeTool(p: Playback?, active: Boolean) {
     val muted = p?.muted == true
     val toolbar = LocalPlayerBar.current
     Box(contentAlignment = Alignment.Center) {
-        Tool(if (muted) R.drawable.ic_volume_slash else R.drawable.ic_volume_loud,
-            "音量",active,expanded) { expanded = !expanded }
+        QuickToggleTool(if (muted) R.drawable.ic_volume_slash else R.drawable.ic_volume_loud,
+            "音量",muted,expanded,active,p,open = { expanded = !expanded }) {
+            expanded = false
+            p?.toggleMute()
+        }
         if (expanded && p != null) PlayerPopup {
             PlayerSpatialPopup(
                 popupPositionProvider = LocalPlayerMenuPosition.current ?: rememberSpatialPopupPositionProvider(

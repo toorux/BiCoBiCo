@@ -72,10 +72,10 @@ class GestureWheelTest {
         assertEquals(WheelAction.BRIGHTNESS,p.action)
     }
 
-    @Test fun speedHasNeutralZoneAndTwoRightStops() {
+    @Test fun speedStartsAtDoubleWithTwoLeftStops() {
         val original = 1.5f
-        assertEquals(listOf(.5f,original,original,2f,2f,3f,original),
-            listOf(-32f,-31f,31f,32f,83f,84f,0f).map { speedStop(it).speed ?: original })
+        assertEquals(listOf(.5f,original,original,2f,2f,3f,2f),
+            listOf(-84f,-83f,-32f,-31f,31f,32f,0f).map { speedStop(it).speed ?: original })
     }
 
     @Test fun centerAndSecondStageFilterDriftAtDeviceDensity() {
@@ -93,13 +93,13 @@ class GestureWheelTest {
         assertEquals(listOf(WheelCue.OPEN,WheelCue.LOCK),cues)
     }
 
-    @Test fun speedFeedbackOnlyWhenCrossingABandIncludingReturnToOriginal() {
+    @Test fun speedFeedbackOnlyWhenCrossingABandIncludingReturnToDouble() {
         val cues = mutableListOf<WheelCue>()
         val p = WheelPress(12f,54f,false) { cues.add(it) }
         p.hold()
         p.move(Offset(0f,-60f))
-        val stops = listOf(0,32,31,33,84,82,85,76,24,-32,-30,-24).map { p.selectSpeed(it.toFloat()) }
-        assertEquals(listOf("原速","2×","2×","2×","3×","3×","3×","2×","原速","0.5×","0.5×","原速"),
+        val stops = listOf(0,-32,-31,-33,-84,-82,-85,-76,-24,32,30,24).map { p.selectSpeed(it.toFloat()) }
+        assertEquals(listOf("2×","原速","原速","原速","0.5×","0.5×","0.5×","原速","2×","3×","3×","2×"),
             stops.map { it.label })
         assertEquals(listOf(WheelCue.OPEN,WheelCue.LOCK) + List(6) { WheelCue.STEP },cues)
     }

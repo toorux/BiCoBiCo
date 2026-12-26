@@ -594,7 +594,7 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
 }
 
 @Composable
-internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,stereo: Boolean,
+internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoFraming,p: Playback?,live: Boolean,opts: PlaybackOptions,videoSpeed: VideoSpeed,stereo: Boolean,
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
     changeQuality: (AudioQuality) -> Unit, preserveAudioPosition: () -> Unit,
     stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
@@ -714,8 +714,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 Text("倍速",color = secondary,fontSize = 15.sp)
                 val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,3f)
                 OptionGrid(speeds.map { it.toString().removeSuffix(".0")+"×" },speeds.indexOf(p.speed),4) {
-                    p.changeSpeed(speeds[it])
-                    opts.normalSpeed = p.speed
+                    videoSpeed.select(p,speeds[it])
                 }
             }
         }
@@ -769,7 +768,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             SettingHint(if (gestures.mode == GestureMode.WHEEL)
                 "长按唤出轮盘，保持按住。向左选亮度，向右选音量，再上下调节。" +
                     if (live) "直播仅支持这两项。"
-                    else "向下选进度，再左右拖动。向上选倍速，再左滑至 0.5× 或右滑至 2×、3×，松手恢复原速。"
+                    else "向下选进度，再左右拖动。向上滑默认 2×，左滑回到原速，继续左滑至 0.5×，右滑至 3×。松手恢复原速。"
                 else if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
                 else "双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
                 Modifier.padding(horizontal = 4.dp))
@@ -800,7 +799,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
         when (category) {
             0 -> {
                 framing.ratio = PictureRatio.AUTO; framing.fit = PictureFit.FIT; opts.brightness = 1f
-                opts.autoNext = false; opts.pauseOnInput = true; opts.normalSpeed = 1f; p?.adjustVolume(1f)
+                opts.autoNext = false; opts.pauseOnInput = true; videoSpeed.reset(); p?.adjustVolume(1f)
                 if (!opts.cinema.enabled) preserveAudioPosition()
                 opts.cinema = Cinema()
                 opts.balance = AudioBalance.OFF
