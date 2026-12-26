@@ -2,16 +2,162 @@ package ink.tooru.bicobico
 
 import ink.tooru.bicobico.player.*
 import ink.tooru.bicobico.data.video
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.ecs.video.VideoDimensionMode
+import kotlin.math.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class VideoFormatTest {
-    @Test fun flagSelectsMonoSphereRegardlessOfTitle() {
+    private val halfLr = VideoFormat(Projection.HALF,Packing.LR)
+
+    @Test fun sphereRotationKeepsTheSameRayAtEveryPosture() {
+        val ray = Vector3(.36f,.48f,-.8f)
+        for (posture in ViewingPosture.entries) for (heading in listOf(-135f,0f,30f,90f)) {
+            val view = ViewAngle(heading = heading).orient(posture)
+            val world = view.panoramaRotation().rotateVector(ray)
+            // Recover the original video ray from the rotated mesh.
+            val yaw = heading*PI/180
+            val pitch = view.elevation*PI/180
+            val x = world.x*cos(yaw) + world.z*sin(yaw)
+            val z = world.x*sin(yaw) - world.z*cos(yaw)
+            assertEquals(ray.x.toDouble(),x,1e-5)
+            assertEquals(ray.y.toDouble(),world.y*cos(pitch)-z*sin(pitch),1e-5)
+            assertEquals(-ray.z.toDouble(),world.y*sin(pitch)+z*cos(pitch),1e-5)
+        }
+    }
+
+    @Test fun panoramaUsesTheDecodedSizeIndependentlyOfTheWindowPreview() {
+        for (frame in listOf(PanoramaSize(8192,4096),PanoramaSize(4096,8192),PanoramaSize(7680,3840),
+                PanoramaSize(3840,1920),PanoramaSize(1920,960))) {
+            assertEquals(frame,frame.bounded())
+        }
+        assertEquals(PanoramaSize(8192,4096),PanoramaSize(16384,8192).bounded())
+        assertEquals(PanoramaSize(8192,2048),PanoramaSize(16384,4096).bounded())
+        val square = PanoramaSize(8192,8192).bounded()
+        assertEquals(square.width,square.height)
+        assertTrue(square.width * square.height <= 8192*4096)
+        assertEquals(PanoramaSize(4096,1024),vrPreviewSize(halfLr,4096))
+        assertEquals(PanoramaSize(1620,810),vrPreviewSize(VideoFormat(Projection.FULL),0))
+    }
+
+    @Test fun panoramaKeepsItsOwnerAndPackingWhileTheStreamIsLoading() {
+        class Player : PanoramaPlayer {
+            override val angle = ViewAngle(heading = 30f)
+            override val panorama: PanoramaBuffer? = null
+            val formats = mutableListOf<VideoFormat?>()
+            override fun setPanorama(next: VideoFormat?) { formats.add(next) }
+        }
+        val full = VideoFormat(Projection.FULL)
+        val stage = PanoramaStage(full)
+        val other = PanoramaStage(halfLr)
+        val previous = Player()
+        val next = Player()
+        try {
+            stage.select(full,enter = true)
+            assertTrue(stage.open())
+            stage.show()
+            stage.bind(previous)
+            stage.select(halfLr)
+            stage.bind(null)
+            assertEquals(listOf(full,halfLr,null),previous.formats)
+            assertSame(stage,PanoramaStage.owner)
+            assertTrue(stage.visible)
+            other.select(halfLr,enter = true)
+            assertFalse(other.open())
+            assertFalse(other.enterRequested)
+            other.clear()
+            stage.select(VideoFormat())
+            assertEquals(halfLr,stage.format)
+            stage.bind(next)
+            stage.bind(next)
+            assertEquals(listOf(halfLr),next.formats)
+            val replacement = Player()
+            stage.bind(replacement)
+            assertEquals(listOf(halfLr,null),next.formats)
+            assertEquals(listOf(halfLr),replacement.formats)
+            stage.clear()
+            assertEquals(listOf(halfLr,null),replacement.formats)
+            assertFalse(stage.visible)
+            assertNull(PanoramaStage.owner)
+            other.select(halfLr,enter = true)
+            assertTrue(other.open())
+            stage.clear()
+            assertSame(other,PanoramaStage.owner)
+        } finally {
+            stage.clear()
+            other.clear()
+        }
+    }
+
+    @Test fun explicitProjectionTapIsConsumedOnceAndCanReopenTheSameFormat() {
+        val auto = VideoFormat.default(true)
+        val stage = PanoramaStage(auto)
+        try {
+            assertFalse(stage.open())
+            stage.select(halfLr,enter = true)
+            assertTrue(stage.enterRequested)
+            assertTrue(stage.open())
+            stage.show()
+            val fullTb = VideoFormat(Projection.FULL,Packing.TB)
+            stage.select(fullTb)
+            assertTrue(stage.visible)
+            assertFalse(stage.enterRequested)
+            stage.clear()
+            assertEquals(fullTb,stage.format)
+            assertFalse(stage.open())
+            stage.select(fullTb.copy(packing = Packing.MONO))
+            assertFalse(stage.open())
+            stage.select(auto)
+            assertFalse(stage.open())
+            stage.select(auto,enter = true)
+            assertTrue(stage.open())
+            stage.clear() // The system declined the request before showing the stage.
+            assertFalse(stage.open())
+            stage.select(halfLr,enter = true)
+            stage.select(VideoFormat())
+            assertFalse(stage.open())
+            stage.select(halfLr,enter = true)
+            stage.clear()
+            assertFalse(stage.open())
+        } finally {
+            stage.clear()
+        }
+    }
+
+    @Test fun layoutSwitchesStayOnTheSameVideoOutput() {
+        val view = ViewAngle()
+        for (projection in Projection.entries) {
+            for (packing in VideoFormat(projection).layouts) {
+                val format = VideoFormat(projection,packing)
+                val expected = if (format.vr) VideoOutput.PROJECTION else VideoOutput.DIRECT
+                assertEquals(expected,format.output(false,view))
+                if (format.vr || format.split) {
+                    assertEquals(VideoOutput.PROJECTION,format.output(false,view.copy(effect = false)))
+                    assertEquals(VideoOutput.PROJECTION,format.output(true,view.copy(separation = .01f)))
+                }
+                val dimension = when (packing) {
+                    Packing.MONO, Packing.YOUTUBE -> VideoDimensionMode.MONO
+                    Packing.TB, Packing.HALF_TB -> VideoDimensionMode.TOP_AND_DOWN
+                    else -> VideoDimensionMode.SIDE_BY_SIDE
+                }
+                assertEquals(dimension,format.sourceDimension)
+            }
+        }
+        assertEquals(VideoOutput.DEPTH,VideoFormat().output(true,view))
+    }
+
+    @Test fun officialPanoramaFlagAllowsAnExplicit180TitleToOverrideTheDefaultAngle() {
         val json = JSONObject().put("bvid","BV1Nh4y1u7ye").put("title","VR180 3D")
         assertFalse(video(json)!!.panorama)
         json.put("rights",JSONObject().put("is_360",1))
-        assertEquals(VideoFormat(Projection.FULL,Packing.MONO),VideoFormat.default(video(json)!!.panorama))
+        val clip = video(json)!!
+        assertTrue(clip.panorama)
+        assertEquals(Projection.FULL,VideoFormat.default(clip.panorama).projection)
+        val hints = LayoutHints.fromTitles("",clip.title)
+        assertEquals(Projection.HALF,VideoFormat.default(clip.panorama,hints.projection).projection)
+        assertEquals(Projection.HALF,hints.recommended(clip.panorama))
     }
 
     @Test fun projectionsRestrictPackingAndCorrectFlatAspect() {

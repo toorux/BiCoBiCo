@@ -198,7 +198,11 @@ internal class StereoRenderer(private val context: Context, private val output: 
     fun invalidateDepth() { epoch++ }
     private var display = EGL_NO_DISPLAY
     private var eglContext = EGL_NO_CONTEXT
+    private lateinit var config: EGLConfig
     private var window = EGL_NO_SURFACE
+    private var panoramaWindow = EGL_NO_SURFACE
+    private var panoramaSize: PanoramaSize? = null
+    private var panoramaResult: ((Boolean) -> Unit)? = null
     private var decoder: Surface? = null
     private var source: SurfaceTexture? = null
     private val textures = IntArray(5)
@@ -227,6 +231,18 @@ internal class StereoRenderer(private val context: Context, private val output: 
     } }
 
     private fun failed(e: Throwable) {
+        val result = panoramaResult
+        if (!closed && result != null) {
+            Log.w("BiCoBiCo","Cannot render panorama, restoring preview",e)
+            try {
+                restoreWindow()
+                if (converted) draw()
+                result(false)
+                return
+            } catch (restoreError: Exception) {
+                Log.w("BiCoBiCo","Cannot restore the preview surface",restoreError)
+            }
+        }
         Log.w("BiCoBiCo","Stereo failed: ${e.javaClass.simpleName} ${e.message?.take(100)}")
         if (!closed) error()
     }
@@ -239,7 +255,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
             EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE)
         check(eglChooseConfig(display,attributes,0,configs,0,1,IntArray(1),0) && configs[0] != null)
         eglContext = eglCreateContext(display,configs[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
-        window = eglCreateWindowSurface(display,configs[0],output,intArrayOf(EGL_NONE),0)
+        config = requireNotNull(configs[0])
+        window = eglCreateWindowSurface(display,config,output,intArrayOf(EGL_NONE),0)
         check(eglMakeCurrent(display,window,window,eglContext)) { "EGL ${eglGetError()}" }
         val surfaceSize = IntArray(1)
         check(eglQuerySurface(display,window,EGL_WIDTH,surfaceSize,0)); width = surfaceSize[0]
@@ -660,11 +677,61 @@ internal class StereoRenderer(private val context: Context, private val output: 
     private var angle = ViewAngle()
     private var screenAspect = 16f/9f
 
-    private var sphereFormat: VideoFormat? = null
-    fun view(next: ViewAngle, ratio: Float, stage: VideoFormat?) {
+    // The shader program is fixed at construction. Its projection and eye
+    // layout can change on the GL thread without replacing the decoder input.
+    private var displayFormat = format
+    private var immersive = false
+
+    // Switch EGL draw targets, keeping the context, OES image, timestamp and decoder
+    // untouched. Redraw the current frame even when playback is paused.
+    fun setPanorama(target: Surface?, expectedSize: PanoramaSize? = null, result: (Boolean) -> Unit) {
         gl.post {
-            if (closed) return@post
-            sphereFormat = stage
+            try {
+                if (target == null) {
+                    restoreWindow()
+                } else {
+                    if (closed) return@post
+                    panoramaResult = result
+                    check(immersive && panoramaWindow == EGL_NO_SURFACE)
+                    panoramaWindow = eglCreateWindowSurface(display,config,target,intArrayOf(EGL_NONE),0)
+                    check(panoramaWindow != EGL_NO_SURFACE) { "EGL create ${eglGetError()}" }
+                    check(eglMakeCurrent(display,panoramaWindow,panoramaWindow,eglContext))
+                    val actual = IntArray(2)
+                    check(eglQuerySurface(display,panoramaWindow,EGL_WIDTH,actual,0))
+                    check(eglQuerySurface(display,panoramaWindow,EGL_HEIGHT,actual,1))
+                    val limits = IntArray(2)
+                    glGetIntegerv(GL_MAX_VIEWPORT_DIMS,limits,0)
+                    val size = PanoramaSize(actual[0],actual[1])
+                    check(size == expectedSize && actual[0] <= limits[0] && actual[1] <= limits[1]) {
+                        "Unsupported viewport $expectedSize"
+                    }
+                    panoramaSize = size
+                }
+                if (!closed && converted) draw()
+                if (target != null) result(true)
+            } catch (e: Throwable) {
+                failed(e)
+            } finally {
+                // The owner may now release a detached Surface, even during teardown.
+                if (target == null) result(false)
+            }
+        }
+    }
+
+    private fun restoreWindow() {
+        panoramaResult = null
+        panoramaSize = null
+        if (panoramaWindow == EGL_NO_SURFACE) return
+        check(eglMakeCurrent(display,window,window,eglContext))
+        eglDestroySurface(display,panoramaWindow)
+        panoramaWindow = EGL_NO_SURFACE
+    }
+
+    fun view(next: ViewAngle, ratio: Float, layout: VideoFormat, panorama: Boolean) {
+        gl.post {
+            if (closed || (angle == next && screenAspect == ratio && displayFormat == layout && immersive == panorama)) return@post
+            displayFormat = layout
+            immersive = panorama
             angle = next
             screenAspect = ratio
             if (converted) try { draw() } catch (e: Throwable) { failed(e) }
@@ -674,8 +741,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
     private fun draw(gain: Float? = null, zero: Float = plane.value) {
         if (format.render) {
             val rad = Math.PI.toFloat()/180f
-            val format = sphereFormat ?: this.format
-            if (sphereFormat != null) glUniform4f(cameraLoc,angle.heading*rad,angle.elevation*rad,angle.zoom,-1f)
+            val format = displayFormat
+            if (immersive && panoramaSize != null) glUniform4f(cameraLoc,0f,angle.elevation*rad,angle.zoom,-1f)
             else glUniform4f(cameraLoc,angle.yaw*rad,angle.pitch*rad,angle.zoom,screenAspect)
             val packing = when (format.packing) {
                 Packing.MONO, Packing.YOUTUBE -> 0f
@@ -700,10 +767,11 @@ internal class StereoRenderer(private val context: Context, private val output: 
         glUniform2f(softLoc,options.edgeBlur,options.edgeFeather)
         glUniform2f(visibleLoc,options.visible.u,options.visible.v)
         glUniform1f(brightnessLoc,options.brightness.coerceIn(.12f,1f))
-        glViewport(0,0,width,height)
+        val target = panoramaSize
+        glViewport(0,0,target?.width ?: width,target?.height ?: height)
         glUniform1i(previewMode,0)
         glDrawArrays(GL_TRIANGLE_STRIP,0,4)
-        check(glGetError() == GL_NO_ERROR && eglSwapBuffers(display,window))
+        check(glGetError() == GL_NO_ERROR && eglSwapBuffers(display,if (target != null) panoramaWindow else window))
     }
 
     fun close(onClosed: () -> Unit) {
@@ -716,6 +784,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 detailFrames?.close()
                 readback.release()
                 eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
+                if (panoramaWindow != EGL_NO_SURFACE) eglDestroySurface(display,panoramaWindow)
                 if (window != EGL_NO_SURFACE) eglDestroySurface(display,window)
                 if (eglContext != EGL_NO_CONTEXT) eglDestroyContext(display,eglContext)
                 eglReleaseThread()

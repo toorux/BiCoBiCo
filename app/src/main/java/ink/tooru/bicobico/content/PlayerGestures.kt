@@ -401,18 +401,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                               chapters: List<VideoMark>,guide: WheelGuide?,bullets: @Composable (BulletLinks?) -> Unit,content: @Composable () -> Unit) {
     val settings = options.gestures
     val wheelMode = settings.mode == GestureMode.WHEEL
-    if (p.format.vr && (!wheelMode || p.immersive)) {
-        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
-            content()
-            if (!p.immersive) {
-                val hitSurface = if (locked) Modifier else Modifier.spatialHoverEffect { _ -> alpha(1f) }
-                Box(Modifier.matchParentSize().zOffset { 10.dp.toPx() }.then(hitSurface)
-                    .background(Color.Black.copy((1f-options.brightness).coerceAtLeast(.005f))))
-            }
-            bullets(null)
-        }
-        return
-    }
+    val panorama = p.format.vr && (!wheelMode || p.immersive)
     val account = LocalAccount.current
     var feedback by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Long?>(null) }
@@ -421,14 +410,14 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
     var wheelDelta by remember { mutableStateOf(Offset.Zero) }
     var selectedSpeed by remember { mutableStateOf<SpeedStop?>(null) }
     val haptics = LocalHandControllerHaptic.current
-    val sounds = rememberWheelSound(wheelMode && !locked)
+    val sounds = rememberWheelSound(wheelMode && !locked && !panorama)
     var adjusting by remember { mutableStateOf(false) }
     var shots by remember(clip.cid) { mutableStateOf<Shots?>(null) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(preview != null) { if (preview != null) android.util.Log.i("BiCoBiCo","Seek preview frame ready") }
-    LaunchedEffect(clip.cid) {
-        if (clip.live || clip.cid <= 0 || clip.bvid.isBlank()) return@LaunchedEffect
+    LaunchedEffect(clip.cid,panorama) {
+        if (panorama || shots != null || clip.live || clip.cid <= 0 || clip.bvid.isBlank()) return@LaunchedEffect
         try {
             val data = account.read("/x/player/videoshot?bvid=${clip.bvid}&cid=${clip.cid}&index=1")
             if ((data.optJSONArray("image")?.length() ?: 0) > 0) shots = Shots(data,"https://www.bilibili.com/video/${clip.bvid}")
@@ -458,7 +447,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
     }
     val links = remember(p) { BulletLinks() }
     // Keep the recognizer above both hit targets. PICO can dispatch directly to SpatialView.
-    Box(Modifier.fillMaxSize()
+    val gestures = if (panorama) Modifier else Modifier
         .onGloballyPositioned { links.canvas = it }
         .semantics {
             contentDescription = "视频画面"
@@ -658,8 +647,19 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     target = null
                 }
             }
-        },contentAlignment = Alignment.Center) {
+        }
+    // Keep the SpatialView at the same composition position across gesture modes.
+    Box(Modifier.fillMaxSize().then(gestures),contentAlignment = Alignment.Center) {
         content()
+        if (panorama) {
+            if (!p.immersive) {
+                val hitSurface = if (locked) Modifier else Modifier.spatialHoverEffect { _ -> alpha(1f) }
+                Box(Modifier.matchParentSize().zOffset { 10.dp.toPx() }.then(hitSurface)
+                    .background(Color.Black.copy((1f-options.brightness).coerceAtLeast(.005f))))
+            }
+            bullets(null)
+            return@Box
+        }
         // PICO hits the frontmost render node. The teaching scrim must itself
         // belong to the gesture receiver, not sit in a sibling above it.
         if (!locked) {

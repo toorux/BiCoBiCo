@@ -2,6 +2,8 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.*
 import ink.tooru.bicobico.player.Playback
+import ink.tooru.bicobico.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -29,63 +32,87 @@ import ink.tooru.bicobico.player.Projection
 import ink.tooru.bicobico.player.VideoFormat
 import ink.tooru.bicobico.player.ViewAngle
 import ink.tooru.bicobico.player.ViewingPosture
+import ink.tooru.bicobico.player.panoramaPackings
+import ink.tooru.bicobico.player.youtubePackings
 import kotlin.math.roundToInt
 
 @Composable
 internal fun FormatPopup(format: VideoFormat, player: Playback?, portrait: Boolean,
-                        dismiss: () -> Unit, toggleStage: () -> Unit, select: (VideoFormat?) -> Unit) {
+                         dismiss: () -> Unit, recommended: Projection?, resolve: (Projection) -> VideoFormat,
+                         adjust: (ViewAngle) -> Unit, project: (VideoFormat) -> Unit,
+                         pack: (Packing) -> Unit, reset: () -> Unit) {
     val position = LocalPlayerMenuPosition.current ?: rememberMenuPositionProvider(
         horizontalPlacement = HorizontalPlacement.center(),
         verticalPlacement = VerticalPlacement.above(offset = (-12).dp))
     PlayerMenu(positionProvider = position,onDismissRequest = dismiss) {
         val immersive = player?.immersive == true
         val shape = RoundedCornerShape(15.dp)
+        var advanced by remember(format.projection) { mutableStateOf(false) }
         Column(Modifier.width(if (portrait) 288.dp else 352.dp).heightIn(max = if (portrait) 336.dp else 448.dp)
             .verticalScroll(rememberScrollState()).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FormatRow("视频类型",if (immersive) Projection.entries.filter { it != Projection.FLAT } else Projection.entries,format.projection,{ it.label }) {
-                select(format.project(it))
+            FormatRow("视频类型",if (immersive) Projection.entries.filter { it != Projection.FLAT } else Projection.entries,
+                format.projection,{ it.label },reselect = !immersive && format.vr,
+                recommended = recommended, caption = {
+                    val next = resolve(it)
+                    if (!next.render) "平面播放" else next.packing.label
+                }) {
+                val next = resolve(it)
+                if (!immersive && next.vr) dismiss()
+                project(next)
             }
-            if (format.vr && !immersive) {
-                val ready = player?.ready == true && player.format == format
-                Box(Modifier.fillMaxWidth().height(42.dp).background(pink.copy(.12f),shape)
-                    .then(if (ready) Modifier.target(shape) { dismiss(); toggleStage() } else Modifier),
-                    contentAlignment = Alignment.Center) {
-                    Text("进入全景",color = if (ready) pink else secondary,fontSize = 15.sp)
+            if (!immersive || format.projection == Projection.FULL) {
+                val hint = when {
+                    immersive -> "YouTube"
+                    format.vr -> "分眼与视角"
+                    else -> "平面 3D"
+                }
+                Row(Modifier.fillMaxWidth().height(42.dp).target(shape) { advanced = !advanced }
+                    .padding(horizontal = 8.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Text("高级设置",Modifier.weight(1f),color = primary,fontSize = 15.sp)
+                    Text(hint,color = secondary,fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(painterResource(R.drawable.ic_chevron_down),null,
+                        Modifier.size(16.dp).rotate(if (advanced) 180f else 0f),tint = secondary)
                 }
             }
-            FormatRow("3D 类型",format.layouts,format.packing,{ it.label }) {
-                select(format.copy(packing = it))
+            if (!immersive && !advanced) return@Column
+            if (!immersive) {
+                FormatRow(if (format.vr) "分眼方式" else "平面格式",
+                    if (format.vr) panoramaPackings else format.layouts,format.packing,{ it.label },select = pack)
+            }
+            if (advanced && format.projection == Projection.FULL) {
+                FormatRow("特殊投影",youtubePackings,format.packing,{ it.label },select = pack)
             }
             val view = player?.angle ?: ViewAngle()
             if (format.split) {
-                Setting("3D 效果",view.effect) { player?.look(view.copy(effect = it)) }
+                Setting("3D 效果",view.effect) { adjust(view.copy(effect = it)) }
                 if (view.effect) {
                     FormatSlider("眼距调节",view.separation,-.04f.. .04f) {
-                        player?.look(view.copy(separation = it))
+                        adjust(view.copy(separation = it))
                     }
                 }
             }
             if (format.vr) {
-                FormatSlider("画面远近",view.zoom,.6f..2f) { player?.look(view.copy(zoom = it)) }
+                FormatSlider("画面远近",view.zoom,.6f..2f) { adjust(view.copy(zoom = it)) }
                 val horizontal = if (immersive) view.heading else (view.yaw + 540f) % 360f - 180f
                 val vertical = if (immersive) view.elevation else view.pitch
                 if (immersive) {
                     FormatRow("观影姿势",ViewingPosture.entries,
                         ViewingPosture.entries.find { it.elevation == vertical },{ it.label }) {
-                        player?.look(view.orient(it))
+                        adjust(view.orient(it))
                     }
                 }
                 val limit = if (immersive || format.projection == Projection.FULL) 180f else 90f
                 FormatSlider("横向视角调整",horizontal.coerceIn(-limit,limit),-limit..limit) {
-                    player?.look(if (immersive) view.copy(heading = it) else view.copy(yaw = it))
+                    adjust(if (immersive) view.copy(heading = it) else view.copy(yaw = it))
                 }
                 FormatSlider("纵向视角调整",vertical,-90f..90f) {
-                    player?.look(if (immersive) view.copy(elevation = it) else view.copy(pitch = it))
+                    adjust(if (immersive) view.copy(elevation = it) else view.copy(pitch = it))
                 }
             }
             Box(Modifier.fillMaxWidth().height(44.dp).background(primary.copy(.08f),shape)
-                .target(shape) { select(null) },contentAlignment = Alignment.Center) {
+                .target(shape,reset),contentAlignment = Alignment.Center) {
                 Text("重置",color = pink,fontSize = 15.sp)
             }
         }
@@ -108,7 +135,9 @@ private fun FormatSlider(label: String,value: Float,range: ClosedFloatingPointRa
 }
 
 @Composable
-private fun <T> FormatRow(title: String,items: List<T>,current: T?,label: (T) -> String,select: (T) -> Unit) {
+private fun <T> FormatRow(title: String,items: List<T>,current: T?,label: (T) -> String,
+                          reselect: Boolean = false,recommended: T? = null,caption: ((T) -> String)? = null,
+                          select: (T) -> Unit) {
     Text(title,color = secondary,fontSize = 14.sp)
     val shape = RoundedCornerShape(12.dp)
     // Keep every tile in a row aligned when longer packing labels wrap.
@@ -119,10 +148,15 @@ private fun <T> FormatRow(title: String,items: List<T>,current: T?,label: (T) ->
             val contrast = if (primary.red > .5f) Color.Black else Color.White
             val highlight = if (primary.red > .5f) Color.White.copy(.18f) else Color.White.copy(.72f)
             val name = label(item)
-            Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = if (item is ViewingPosture) 40.dp else 52.dp)
+            val minHeight = when {
+                caption != null -> 76.dp
+                item is ViewingPosture -> 40.dp
+                else -> 52.dp
+            }
+            Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight)
                 .background(if (on) highlight else Color.Transparent,shape)
                 .semantics(mergeDescendants = true) { selected = on }
-                .target(shape) { if (!on) select(item) },
+                .target(shape) { if (!on || reselect) select(item) },
                 horizontalAlignment = Alignment.CenterHorizontally,verticalArrangement = Arrangement.Center) {
                 if (item is ViewingPosture) {
                     Text(name,color = tint,fontSize = 14.sp)
@@ -161,6 +195,12 @@ private fun <T> FormatRow(title: String,items: List<T>,current: T?,label: (T) ->
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(name,color = tint,fontSize = 13.sp,lineHeight = 16.sp,maxLines = 2,textAlign = TextAlign.Center)
+                if (caption != null) {
+                    val note = caption(item)
+                    Text(if (item == recommended) "$note · 推荐" else note,
+                        color = if (item == recommended) pink else secondary,
+                        fontSize = 12.sp,lineHeight = 16.sp,maxLines = 2,textAlign = TextAlign.Center)
+                }
             }
         }
     }

@@ -33,6 +33,10 @@ import com.pico.spatial.ui.design.Text
 import ink.tooru.bicobico.data.*
 import ink.tooru.bicobico.player.Playback
 import ink.tooru.bicobico.player.VideoFormat
+import ink.tooru.bicobico.player.VideoLayouts
+import ink.tooru.bicobico.player.LayoutHints
+import ink.tooru.bicobico.player.LayoutSuggestion
+import ink.tooru.bicobico.player.Packing
 import ink.tooru.bicobico.player.PanoramaStage
 import ink.tooru.bicobico.player.PANORAMA_STAGE
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
@@ -108,9 +112,20 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var recLoading by remember { mutableStateOf(true) }
     var recError by remember { mutableStateOf(false) }
     val clip = detail?.clip ?: source
-    val defaultFormat = VideoFormat.default(clip.panorama || markedCid == clip.cid)
-    var format by remember(clip.key,defaultFormat) { mutableStateOf(defaultFormat) }
-    val viewState = remember(clip.key,format.vr) { mutableStateOf(ViewAngle()) }
+    val marked = clip.panorama || markedCid == clip.cid ||
+        (source.panorama && (source.cid == 0L || source.cid == clip.cid))
+    val hints = remember(clip.key,clip.title,detail?.info?.title,detail?.parts) {
+        val part = detail?.parts?.firstOrNull { it.cid == clip.cid }?.title
+        LayoutHints.fromTitles(part?.ifBlank { clip.title } ?: clip.title,detail?.info?.title.orEmpty())
+    }
+    val layouts = remember(prefs,clip.key) { VideoLayouts(prefs,clip.key) }
+    val defaultProjection = VideoFormat.default(marked,hints.projection).projection
+    val stage = remember(layouts,defaultProjection) {
+        PanoramaStage(layouts.resolve(defaultProjection,LayoutSuggestion(hints,clip.videoAspect)))
+    }
+    var initialPreview by remember(stage) { mutableStateOf(true) }
+    val format = stage.format
+    val viewState = remember(clip.key) { mutableStateOf(ViewAngle()) }
     val stereo = convert && !format.render
     val overlayOpacity = opts.danmakuOpacity(stereo)
     val videoActions = rememberVideoActions(clip,reload)
@@ -137,8 +152,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             if (detail == null) loaded.clip.videoAspect?.let { previousAspect = it }
             if (detail == null && !source.live) {
                 val (selected,position) = account.progress.resolve(ownerRevision,source,loaded,prefs) { part,data ->
-                    if (data.optJSONObject("options")?.optBoolean("is_360") == true || data.optBoolean("is_360"))
-                        markedCid = part.cid
+                    if (data.markedPanorama()) markedCid = part.cid
                     cachedSubtitles = PartSubtitles(part.cid,subtitleTracks(data))
                     if (opts.timeline.chapters && part.episode == 0L) {
                         cachedChapters = PartChapters(part.bvid,part.cid,parseChapters(data))
@@ -160,32 +174,6 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 recLoading = false
             }
         }
-    }
-    // Live playback and H5 metadata start independently, with one stream request per attempt.
-    LaunchedEffect(if (source.live) source.key else detail?.clip?.key, quality, attempt, progressive, account.checking) {
-        if (account.checking) return@LaunchedEffect
-        val c = detail?.clip ?: source.takeIf { it.live } ?: return@LaunchedEffect
-        streamError = null
-        try {
-            val sources = Bili.playback(c,quality,account,progressive,previousMarks)
-            val loaded = sources.tracks.first()
-            if (c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
-                account.historyUser != null && account.videoWeb === account.historyWeb && !source.localHistory && source.historyMs == null) {
-                sources.resumeMs?.takeIf { it > 0 && (c.duration <= 0 || it < c.duration * 1000 - 3000) }?.let {
-                    start = it
-                    qualityNotice = "已从 ${timeLabel(it/1000)} 继续播放"
-                }
-            }
-            remaining = sources.tracks.drop(1)
-            if (loaded.audio != null) trackOptions = loaded.options
-            stream = loaded.copy(options = (loaded.options + trackOptions).distinct())
-            if (c.live && attempt > 0 && loaded.quality != quality)
-                qualityNotice = "当前直播画质为 " + (loaded.labels[loaded.quality] ?: liveQualityLabel(loaded.quality))
-            if (!c.live && !progressive && (sources.reason != QualityReason.MISSING || attempt > 0))
-                previousQuality = quality
-        }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { streamError = e.readable() }
     }
     var relatedRequest by remember { mutableIntStateOf(0) }
     var requestRelated by remember(feed,clip.key) { mutableStateOf(feed == null) }
@@ -249,7 +237,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var outputRevision by remember { mutableIntStateOf(0) }
     var cinemaFailed by remember(attempt,audioMode,opts.cinema.enabled) { mutableStateOf(false) }
     val theater = audioMode != AudioMode.OFF && opts.cinema.enabled && !cinemaFailed
-    val session = remember(input, fallback, attempt, outputRevision, audioMode, format, routes,theater) {
+    val session = remember(input, fallback, attempt, outputRevision, audioMode, stage, routes,theater) {
         input?.let { Playback(context.applicationContext, source.live,
             fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || volume > 1f || opts.balance != AudioBalance.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
             stereo, autoplay, audioMode, format, viewState, routes,effectiveLine,theater).also { next ->
@@ -267,8 +255,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         session?.pauseOnInput = opts.pauseOnInput
         session?.locked = panels.locked
     }
-    LaunchedEffect(session,stereo,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.brightness,opts.depthMode) {
-        if (session != null && (stereo || format.split)) session.stereoOptions(opts.tuning,stereo && opts.flip,opts.edgeBlur,opts.edgeFeather,opts.brightness,opts.depthMode)
+    LaunchedEffect(session,stereo,format.render,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.brightness,opts.depthMode) {
+        if (session != null && (stereo || format.render)) session.stereoOptions(opts.tuning,stereo && opts.flip,opts.edgeBlur,opts.edgeFeather,opts.brightness,opts.depthMode)
     }
     LaunchedEffect(session?.volume,session?.muted) {
         if (session != null) {
@@ -322,7 +310,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     fun preservePlayback() {
         if (session != null) {
-            if (!source.live && session.ready) start = if (session.ended) 0L else session.position
+            if (!source.live && session.ready) start = session.resumePosition
             previousAspect = session.aspect
             autoplay = session.playRequested || session.ended
             muted = session.muted
@@ -356,13 +344,18 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         audioFailed = false
         opts.audioMode = mode
     }
-    fun switchStereo(enable: Boolean, failed: Boolean = false) {
-        if (failed || input == null || session?.switchOutput(input,enable) != true) {
+    fun changeOutput(next: VideoFormat, enable: Boolean, failed: Boolean = false) {
+        if (failed || input == null || session?.switchOutput(input,enable,next) != true) {
             preservePlayback()
             outputRevision++
         }
+    }
+    fun switchStereo(enable: Boolean, failed: Boolean = false) {
+        val next = if (enable) VideoFormat() else format
+        initialPreview = false
+        changeOutput(next,enable,failed)
+        stage.select(next)
         if (!failed) opts.convert = enable
-        if (enable) format = VideoFormat()
         convert = enable
         conversionFailed = failed
     }
@@ -383,6 +376,26 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         prefs.saveLine(ordinary,next)
         lastRefresh = null
     }
+    val stageNavigator = LocalSpatialNavigator.current
+    val stageScope = rememberCoroutineScope()
+    var restoreStageHome by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    fun restoreHome() {
+        val restore = restoreStageHome ?: return
+        restoreStageHome = null
+        if (!restore()) android.util.Log.w("BiCoBiCo","Could not restore home container")
+    }
+    suspend fun leaveStage() {
+        if (PanoramaStage.owner !== stage) return
+        // PICO can only restore a minimized container while its stage is open.
+        val bringPlayerForward = restoreStageHome != null
+        restoreHome()
+        stageNavigator.closeStage()
+        stage.clear()
+        if (bringPlayerForward) stageNavigator.openWindowContainer(PLAYER_WINDOW,"active")
+    }
+    fun exitStage() {
+        stageScope.launch { leaveStage() }
+    }
     val restricted = session?.mediaRestricted == true
     val networkError = !restricted && session?.error != null && input?.audio != null && !source.live &&
         isNetworkFailure(session.errorCode,session.errorCause)
@@ -394,6 +407,15 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         input?.nextLiveLine(failedLines,true) else null
     LaunchedEffect(session, session?.error, manualRefresh) {
         if (restricted) return@LaunchedEffect
+        if (session?.projectionFailed == true && format.render) {
+            preservePlayback()
+            leaveStage()
+            stage.select(VideoFormat())
+            outputRevision++
+            convert = false
+            qualityNotice = "视频投影不可用，已恢复平面播放"
+            return@LaunchedEffect
+        }
         if (session?.error != null && session.theater && !networkError &&
             (session.error == "空间音频不可用" || session.errorCode in 5000..5999)) {
             preservePlayback()
@@ -440,13 +462,6 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             audioFailed = true
             return@LaunchedEffect
         }
-        if (session?.projectionFailed == true && format.render) {
-            preservePlayback()
-            format = VideoFormat()
-            convert = false
-            qualityNotice = "视频投影不可用，已恢复平面播放"
-            return@LaunchedEffect
-        }
         if (session?.error != null && stereo) {
             switchStereo(false,true)
             return@LaunchedEffect
@@ -486,12 +501,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             fallback = true
         }
     }
-    fun retry(q: Int = quality) {
+    val currentSession by rememberUpdatedState(session)
+    var streamRequest by remember { mutableIntStateOf(0) }
+    var pendingQuality by remember(clip.key,progressive) { mutableStateOf<Int?>(null) }
+    fun beginAttempt(q: Int) {
         if (session != null && session.ready) {
-            if (!source.live) start = if (session.ended) 0L else session.position
-            previousAspect = session.aspect
-            autoplay = session.continuePlaying || session.ended || session.error != null
-            muted = session.muted
+            preservePlayback()
+            if (!session.immersive) autoplay = session.continuePlaying || session.ended
+            if (session.error != null) autoplay = true
         }
         if (q != quality) prefs.edit().putInt(resolutionKey,q).apply()
         qualityNotice = ""
@@ -502,6 +519,55 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         stream = null; progressive = false; fallback = source.live; quality = q; attempt++
         if (source.live && session?.error != null) detail = null
         if (detail == null) reload++
+    }
+    fun retry(q: Int = quality) {
+        pendingQuality = null
+        beginAttempt(q)
+        streamRequest++
+    }
+    // Live playback and H5 metadata start independently, with one stream request per attempt.
+    LaunchedEffect(if (source.live) source.key else detail?.clip?.key, streamRequest, progressive, account.checking) {
+        if (account.checking) return@LaunchedEffect
+        val c = detail?.clip ?: source.takeIf { it.live } ?: return@LaunchedEffect
+        val change = pendingQuality
+        streamError = null
+        try {
+            val sources = Bili.playback(c,change ?: quality,account,progressive,previousMarks)
+            val loaded = sources.tracks.first()
+            if (change != null) {
+                pendingQuality = null
+                // Keep the old stream running until the new URL is available. Sample the
+                // position here so a slow request doesn't rewind playback.
+                if (currentSession !== session || session?.error != null) return@LaunchedEffect
+                if (loaded.quality == input?.quality && loaded.quality != change) {
+                    qualityNotice = "所选画质不可用，已保留当前画质"
+                    return@LaunchedEffect
+                }
+                beginAttempt(change)
+            }
+            if (c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
+                account.historyUser != null && account.videoWeb === account.historyWeb && !source.localHistory && source.historyMs == null) {
+                sources.resumeMs?.takeIf { it > 0 && (c.duration <= 0 || it < c.duration * 1000 - 3000) }?.let {
+                    start = it
+                    qualityNotice = "已从 ${timeLabel(it/1000)} 继续播放"
+                }
+            }
+            remaining = sources.tracks.drop(1)
+            if (loaded.audio != null) trackOptions = loaded.options
+            stream = loaded.copy(options = (loaded.options + trackOptions).distinct())
+            if (c.live && attempt > 0 && loaded.quality != quality)
+                qualityNotice = "当前直播画质为 " + (loaded.labels[loaded.quality] ?: liveQualityLabel(loaded.quality))
+            if (!c.live && !progressive && (sources.reason != QualityReason.MISSING || attempt > 0))
+                previousQuality = quality
+        }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            if (change == null) streamError = e.readable()
+            else {
+                pendingQuality = null
+                qualityNotice = "画质切换失败，已保留当前画质 · " + e.readable()
+            }
+        }
     }
     // Recoverable errors are handled above. Never flash the terminal retry panel between players.
     val recovering = if (networkError) !exhausted else session?.error != null && !restricted && (session.audioMode != AudioMode.OFF || stereo ||
@@ -529,7 +595,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val marks = rememberPlayerMarks(session,timeline,panels.locked,clip.key)
     LaunchedEffect(conversionFailed) { if (conversionFailed) { delay(6000); conversionFailed = false } }
 
-    LaunchedEffect(qualityNotice,active) { if (active && qualityNotice.isNotBlank()) { delay(4000); qualityNotice = "" } }
+    LaunchedEffect(qualityNotice,active,pendingQuality) {
+        if (active && pendingQuality == null && qualityNotice.isNotBlank()) { delay(4000); qualityNotice = "" }
+    }
     val sourceAspect = session?.displayAspect ?: format.aspect(previousAspect)
     val aspect = framing.ratio.resolve(sourceAspect)
     val focused = panels.focused
@@ -614,43 +682,85 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             else if (feed.queue.current == source && !feed.editing && feed.automatic) feed.advance(nextClip)
         }
     }
-    val qualityMenu: @Composable () -> Unit = {
-        val inset = if (!panels.locked) layout.stackedMenuInset(barWidth).dp else null
-        QualityMenu(input,active,source.live,inset,opts.audioQuality,::switchQuality) { retry(it) }
-    }
-    val stageNavigator = LocalSpatialNavigator.current
-    val stageScope = rememberCoroutineScope()
-    val immersive = session?.immersive == true
-    // The popup outlives a format switch, but each switch replaces the decoder and texture.
-    val currentSession by rememberUpdatedState(session)
-    var restoreStageHome by remember { mutableStateOf<(() -> Boolean)?>(null) }
-    fun restoreHome() {
-        val restore = restoreStageHome ?: return
-        restoreStageHome = null
-        if (!restore()) android.util.Log.w("BiCoBiCo","Could not restore home container")
-    }
-    fun toggleStage() {
-        val current = currentSession ?: return
-        stageScope.launch {
-            if (current !== currentSession) return@launch
-            if (PanoramaStage.owner === current) {
-                // PICO can only restore a minimized container while its stage is open.
-                val bringPlayerForward = restoreStageHome != null
-                restoreHome()
-                stageNavigator.closeStage()
-                PanoramaStage.clear(current)
-                if (bringPlayerForward && currentSession === current) {
-                    stageNavigator.openWindowContainer(PLAYER_WINDOW,"active")
-                }
-            } else if (current.ready && current.format.vr && PanoramaStage.owner == null) {
-                PanoramaStage.owner = current
-                val result = runCatching { stageNavigator.openStage(PANORAMA_STAGE,StageStyle.Full) }
-                android.util.Log.i("BiCoBiCo","Open panorama "+result)
-                if (result.getOrNull() !is OpenStageResult.Allowed) {
-                    PanoramaStage.clear(current)
-                    qualityNotice = "无法进入全景，已保留画布播放"
-                }
+    val immersive = stage.visible
+    val sourceRatio = clip.videoAspect ?: session?.decodedAspect
+        ?: input?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat()/it.height }
+    val suggestion = LayoutSuggestion(hints,sourceRatio,session?.sourcePacking)
+    // A track's stereo flag can arrive after the marked video's window preview was created.
+    // Never change the user's view when refreshing a stream or returning from Full Space.
+    LaunchedEffect(stage,session,session?.ready,suggestion) {
+        if (initialPreview && format.vr && session?.ready == true && !stage.visible && !stage.enterRequested) {
+            val next = layouts.resolve(format.projection,suggestion)
+            if (next != stage.format) {
+                changeOutput(next,false)
+                stage.select(next)
             }
+        }
+    }
+    fun selectFormat(next: VideoFormat, enter: Boolean = false) {
+        initialPreview = false
+        if (!stage.visible && next != stage.format) changeOutput(next,convert && !next.render)
+        stage.select(next,enter)
+    }
+    fun selectPacking(packing: Packing?) {
+        val projection = stage.format.projection
+        layouts.choose(projection,packing)
+        selectFormat(layouts.resolve(projection,suggestion))
+    }
+    fun adjustView(view: ViewAngle) {
+        val previous = viewState.value
+        session?.look(view)
+        if (format.output(stereo,previous) != format.output(stereo,view)) changeOutput(format,stereo)
+    }
+    val formatMenu: @Composable (Boolean,() -> Unit) -> Unit = { compact,dismiss ->
+        FormatPopup(format,session,compact,dismiss, recommended = hints.recommended(marked),
+            resolve = { layouts.resolve(it,suggestion) }, adjust = ::adjustView,
+            project = { selectFormat(it,enter = !stage.visible && it.vr) },
+            pack = ::selectPacking, reset = {
+                layouts.choose(format.projection,null)
+                adjustView(ViewAngle())
+                val projection = if (stage.visible) format.projection else defaultProjection
+                selectFormat(layouts.resolve(projection,suggestion))
+            })
+    }
+    val qualityMenu: @Composable () -> Unit = {
+        val inset = when {
+            immersive -> 0.dp
+            !panels.locked -> layout.stackedMenuInset(barWidth).dp
+            else -> null
+        }
+        QualityMenu(input,active && pendingQuality == null,source.live,inset,opts.audioQuality,::switchQuality) { q ->
+            if (immersive && !progressive) {
+                pendingQuality = q
+                qualityNotice = "正在切换画质…"
+                streamRequest++
+            } else retry(q)
+        }
+    }
+    // A first switch from direct playback may still be creating the GL input.
+    // Consume a user request once the current session can actually present it.
+    LaunchedEffect(stage,stage.enterRequested,session,session?.panoramaReady,format) {
+        if (!stage.enterRequested || session?.panoramaReady != true || session.format != stage.format) return@LaunchedEffect
+        if (!stage.open()) {
+            qualityNotice = "无法进入全景，已保留画布播放"
+            return@LaunchedEffect
+        }
+        stageScope.launch {
+            if (PanoramaStage.owner !== stage) return@launch
+            val result = runCatching { stageNavigator.openStage(PANORAMA_STAGE,StageStyle.Full) }
+            android.util.Log.i("BiCoBiCo","Open panorama "+result)
+            if (result.getOrNull() !is OpenStageResult.Allowed) {
+                stage.clear()
+                qualityNotice = "无法进入全景，已保留画布播放"
+            }
+        }
+    }
+    // A quality request can temporarily remove the player. Keep the stage and its controls alive.
+    SideEffect { if (immersive) stage.bind(session) }
+    LaunchedEffect(immersive,stage.failed,session?.panoramaFailed) {
+        if (immersive && (stage.failed || session?.panoramaFailed == true)) {
+            qualityNotice = "全景画面不可用，已恢复画布播放"
+            exitStage()
         }
     }
     DisposableEffect(immersive) {
@@ -665,19 +775,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             fallback?.restore()
         }
     }
-    DisposableEffect(session) {
+    DisposableEffect(stage) {
         onDispose {
-            if (session != null && PanoramaStage.owner === session) {
+            if (PanoramaStage.owner === stage) {
                 restoreHome()
-                PanoramaStage.clear(session)
+                stage.clear()
                 stageScope.launch(kotlinx.coroutines.NonCancellable) { stageNavigator.closeStage() }
             }
-        }
-    }
-    LaunchedEffect(session,immersive) {
-        if (session != null && !immersive && session.stageFormat != format && session.format == format) {
-            preservePlayback()
-            format = session.stageFormat
         }
     }
     val formatTool: @Composable () -> Unit = {
@@ -686,14 +790,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         Box {
             Tool(R.drawable.ic_video_format,"视频类型",active,format.render || formatOpen) { formatOpen = true }
             if (formatOpen) PlayerPopup {
-                FormatPopup(format,session,compact,{ formatOpen = false },{ toggleStage() }) { choice ->
-                    if (choice == null) session?.look(ViewAngle())
-                    val next = choice ?: defaultFormat
-                    if (next != format) {
-                        preservePlayback()
-                        format = next
-                    }
-                }
+                formatMenu(compact) { formatOpen = false }
             }
         }
     }
@@ -939,7 +1036,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
         // The transparent space below the picture still receives gaze pinches
         // ahead of a tilted Augment. Measure after padding to exclude it from input.
-        val pictureInput = if (belowPicture && !immersive) {
+        val pictureInput = if (belowPicture || immersive) {
             val view = LocalView.current
             DisposableEffect(view) {
                 onDispose { view.rootSurfaceControl?.setTouchableRegion(null) }
@@ -1054,19 +1151,20 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(10f)) {
         key(maxWidth) {
             if (immersive) {
-                ImmersivePlayerTools(session,active,source.live,
+                ImmersivePlayerTools(session,active,source.live,layout,
                     loading = (!active || session.recovering) && failure == null,
+                    quality = qualityMenu,videoSpeed = videoSpeed,subtitles = subtitles,reconnect = { retry() },
+                    packing = format.packing, automaticPacking = suggestion.packingFor(format.projection),
+                    manualPacking = layouts.isManual(format.projection), selectPacking = ::selectPacking,
                     formatTool = {
                         Box {
-                            var formatOpen by remember(clip.key) { mutableStateOf(false) }
-                            Tool(R.drawable.ic_video_format,"全景设置",selected = formatOpen) { formatOpen = true }
-                            if (formatOpen) FormatPopup(session.stageFormat,session,portrait,
-                                { formatOpen = false },{ toggleStage() }) { choice ->
-                                if (choice == null) session.look(ViewAngle())
-                                else session.changeStageFormat(choice)
+                            var formatOpen by remember(session) { mutableStateOf(false) }
+                            Tool(R.drawable.ic_video_format,"全景设置",active,formatOpen) { formatOpen = true }
+                            if (formatOpen && session != null) PlayerPopup {
+                                formatMenu(portrait) { formatOpen = false }
                             }
                         }
-                    },exitImmersive = { toggleStage() })
+                    },exitImmersive = ::exitStage)
             } else PlayerTools(session,active,source.live,layout,settings = settingsVisible,focused = focused,locked = panels.locked,
                 belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
                 bottomTiltDegrees = opts.playerBarTiltDegrees,
