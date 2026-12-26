@@ -213,11 +213,14 @@ internal fun ordinaryDetail(source: Clip, j: JSONObject): Detail {
     val base = video(j) ?: throw ServiceError("视频已失效")
     val parts = j.optJSONArray("pages").objects().filter { it.optLong("cid") > 0 }.map { ep ->
         base.copy(title = ep.str("part"), cid = ep.optLong("cid"), duration = ep.optLong("duration"),
+            panorama = base.panorama || ep.markedPanorama(),
             videoAspect = ep.videoAspect() ?: base.videoAspect.takeIf { ep.optLong("cid") == base.cid })
     }
     val selected = parts.find { it.cid == source.cid }
     val cid = base.cid.takeIf { it > 0 } ?: parts.firstOrNull()?.cid ?: throw ServiceError("视频缺少分 P 信息")
-    val main = base.copy(cid = cid,videoAspect = parts.firstOrNull { it.cid == cid }?.videoAspect ?: base.videoAspect)
+    val first = parts.firstOrNull { it.cid == cid }
+    val main = base.copy(cid = cid,videoAspect = first?.videoAspect ?: base.videoAspect,
+        panorama = base.panorama || first?.panorama == true)
     return Detail(if (parts.size > 1 && selected != null) selected else main, parts, videoInfo(j),creatorPlaylist(j,base))
 }
 

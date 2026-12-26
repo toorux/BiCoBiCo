@@ -2,16 +2,27 @@ package ink.tooru.bicobico.player
 
 internal enum class Projection(val label: String) { FLAT("非 VR"), HALF("VR 180°"), FULL("VR 360°") }
 internal enum class Packing(val label: String) {
-    MONO("2D"), LR("3D 左右"), HALF_LR("3D 左右半幅"), HALF_TB("3D 上下半幅"), TB("3D 上下"),
+    MONO("2D"), LR("左右 3D"), HALF_LR("左右半幅"), HALF_TB("上下半幅"), TB("上下 3D"),
     YOUTUBE("YouTube"), YOUTUBE_LR("YouTube 左右")
 }
+
+internal val panoramaPackings = listOf(Packing.MONO,Packing.LR,Packing.TB)
+internal val youtubePackings = listOf(Packing.YOUTUBE,Packing.YOUTUBE_LR)
+
+internal enum class VideoOutput { DIRECT, PROJECTION, DEPTH }
 
 internal data class VideoFormat(val projection: Projection = Projection.FLAT, val packing: Packing = Packing.MONO) {
     val vr get() = projection != Projection.FLAT
     val split get() = packing != Packing.MONO && packing != Packing.YOUTUBE
     val render get() = vr || split
-    val layouts get() = if (projection == Projection.FULL) listOf(Packing.MONO,Packing.LR,Packing.TB,Packing.YOUTUBE,Packing.YOUTUBE_LR)
-        else if (vr) listOf(Packing.MONO,Packing.LR,Packing.TB)
+    // Unadjusted flat stereo is already packed for the native video material.
+    fun output(convert: Boolean, view: ViewAngle) = when {
+        vr || (split && (!view.effect || view.separation != 0f)) -> VideoOutput.PROJECTION
+        convert && !split -> VideoOutput.DEPTH
+        else -> VideoOutput.DIRECT
+    }
+    val layouts get() = if (projection == Projection.FULL) panoramaPackings + youtubePackings
+        else if (vr) panoramaPackings
         else listOf(Packing.MONO,Packing.LR,Packing.HALF_LR,Packing.HALF_TB)
 
     fun project(next: Projection): VideoFormat {
@@ -31,7 +42,8 @@ internal data class VideoFormat(val projection: Projection = Projection.FLAT, va
     }
 
     companion object {
-        fun default(marked: Boolean) = VideoFormat(if (marked) Projection.FULL else Projection.FLAT)
+        fun default(marked: Boolean, hint: Projection? = null) =
+            VideoFormat(if (marked) hint ?: Projection.FULL else Projection.FLAT)
     }
 }
 
@@ -84,20 +96,32 @@ internal const val FORMAT_FRAGMENT = """
     }
     $STEREO_COLOR_GLSL
     void main() {
-        float eye = step(.5,uv.x);
-        vec2 q = layoutInfo.y == 0. ? uv : vec2(fract(uv.x*2.),uv.y);
+        // The sphere retains the decoder's packing. The window always outputs SBS.
+        bool sourceLayout = camera.w < 0.;
+        bool stacked = sourceLayout && layoutInfo.y == 2.;
+        float eye = stacked ? 1.-step(.5,uv.y) : step(.5,uv.x);
+        vec2 q = layoutInfo.y == 0. ? uv : (stacked ? vec2(uv.x,fract(uv.y*2.)) : vec2(fract(uv.x*2.),uv.y));
         if (adjustments.x < .5) eye = 0.;
-        else if (layoutInfo.y > .5) q.x += (eye-.5)*adjustments.y;
-        if (layoutInfo.x > 0.) {
+        float shift = adjustments.x > .5 && layoutInfo.y > .5 ? (eye-.5)*adjustments.y : 0.;
+        if (!sourceLayout) q.x += shift;
+        // With the mesh already oriented, normal equirectangular video needs just
+        // one OES sample per texel. Avoid a trig round trip at 8K, even when paused.
+        bool direct = sourceLayout && camera.z == 1. && shift == 0. && adjustments.z < .5;
+        if (layoutInfo.x > 0. && !direct) {
             vec3 ray;
-            if (camera.w < 0.) {
-                // Full Space uses the sphere's UV instead of a perspective window.
-                float az = (q.x-.5)*6.28318531-camera.x;
+            if (sourceLayout) {
+                float az = (q.x-.5)*layoutInfo.x;
                 float el = (q.y-.5)*3.14159265;
                 ray = vec3(sin(az)*cos(el),sin(el),cos(az)*cos(el));
-                // Inverse pitch after yaw keeps the whole hemisphere aligned with the viewer.
-                float c=cos(camera.y), s=sin(camera.y);
-                ray.yz = mat2(c,s,-s,c)*ray.yz;
+                if (shift != 0.) {
+                    // Apply eye separation around the world-up axis.
+                    float c=cos(camera.y), s=sin(camera.y);
+                    ray.yz = mat2(c,-s,s,c)*ray.yz;
+                    float offset = shift*6.28318531;
+                    float a=cos(offset), b=sin(offset);
+                    ray.xz = mat2(a,-b,b,a)*ray.xz;
+                    ray.yz = mat2(c,s,-s,c)*ray.yz;
+                }
                 if (layoutInfo.x < 6.) {
                     if (ray.z < 0.) { gl_FragColor=vec4(0.,0.,0.,1.); return; }
                     ray = normalize(vec3(ray.xy,ray.z*camera.z));
@@ -123,7 +147,9 @@ internal const val FORMAT_FRAGMENT = """
                 q.y = asin(clamp(ray.y,-1.,1.))/3.14159265+.5;
             }
         }
-        q=clamp(q,.0005,.9995);
+        // Direct output is already sampled at texel centers. A fixed UV inset
+        // would blur the first and last two columns of a 4096-wide eye.
+        if (!direct) q=clamp(q,.0005,.9995);
         if (layoutInfo.z > .5) eye = 1.-eye;
         if (layoutInfo.y == 1.) q.x = (eye+q.x)*.5;
         if (layoutInfo.y == 2.) q.y = (1.-eye+q.y)*.5;

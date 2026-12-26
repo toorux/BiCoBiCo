@@ -136,7 +136,7 @@ private fun mobileCard(item: JSONObject, fallbackTrack: String): Clip? {
         danmaku = danmaku,
         recommendationTrack = track,
         videoAspect = item.videoAspect(),
-        panorama = item.optJSONObject("rights")?.optInt("is_360") == 1
+        panorama = item.markedPanorama() || player?.markedPanorama() == true
     )
 }
 

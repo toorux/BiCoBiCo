@@ -291,6 +291,11 @@ internal fun JSONObject.videoAspect(): Float? {
     return if (swap) h.toFloat()/w else w.toFloat()/h
 }
 
+internal fun JSONObject.markedPanorama(): Boolean {
+    fun JSONObject.flag() = optBoolean("is_360") || optInt("is_360") == 1
+    return flag() || optJSONObject("rights")?.flag() == true || optJSONObject("options")?.flag() == true
+}
+
 internal fun video(j: JSONObject): Clip? {
     val id = j.str("bvid")
     if (!id.startsWith("BV") || j.str("goto") !in listOf("", "av")) return null
@@ -299,7 +304,7 @@ internal fun video(j: JSONObject): Clip? {
         duration = j.optLong("duration"), views = j.optJSONObject("stat")?.optLong("view") ?: 0,
         info = j.str("desc"), linkTitles = j.linkTitles(), tag = j.str("tname"), mid = j.optJSONObject("owner")?.optLong("mid") ?: 0,
         videoAspect = j.videoAspect(),
-        panorama = j.optJSONObject("rights")?.optInt("is_360") == 1,
+        panorama = j.markedPanorama(),
         danmaku = j.optJSONObject("stat")?.optLong("danmaku", -1)?.takeIf { it >= 0 })
 }
 
