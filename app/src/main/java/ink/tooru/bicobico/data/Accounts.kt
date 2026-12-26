@@ -9,31 +9,6 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal enum class Purpose(val title: String) {
-    MAIN("主账号"), HISTORY("记录观看"), HOME("推荐"), VIDEO("视频取流")
-}
-
-internal data class AccountSelection(val ids: Map<Purpose, Long>,
-                                    val quick: Boolean = ids.values.distinct().size == 1) {
-    constructor(accounts: Accounts) : this(Purpose.entries.associateWith(accounts::id))
-
-    val selectedId: Long? get() = ids.values.distinct().singleOrNull()
-    fun selectAll(id: Long) = copy(quick = true).select(Purpose.MAIN,id)
-
-    fun select(purpose: Purpose, id: Long) = copy(ids = if (quick) ids.mapValues { id } else ids + (purpose to id))
-
-    fun applyTo(accounts: Accounts): Accounts {
-        val main = ids.getValue(Purpose.MAIN)
-        var result = accounts
-        for (purpose in Purpose.entries) {
-            val id = if (quick) main else ids.getValue(purpose)
-            // Preserve existing implicit bindings when their effective account stays the same.
-            if (result.id(purpose) != id) result = result.assign(purpose,id)
-        }
-        return result
-    }
-}
-
 internal val navUrl = "https://api.bilibili.com/x/web-interface/nav".toHttpUrl()
 internal val requiredLoginCookies = setOf("SESSDATA","bili_jct","DedeUserID")
 internal val loginCookieNames = requiredLoginCookies + setOf("DedeUserID__ckMd5","sid")
@@ -98,21 +73,11 @@ internal data class Identity(val profile: Profile, val cookies: List<Cookie>, va
     override fun toString() = "Identity(redacted)"
 }
 
-internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
-                             val choices: Map<Purpose,Long> = emptyMap()) {
-    init { require(choices.values.all { it == 0L || it in users }) }
-    // Keep legacy roles readable without letting a stale profile own the active feed or history.
-    fun id(p: Purpose): Long = when (p) {
-        Purpose.MAIN, Purpose.HOME, Purpose.HISTORY -> choices[Purpose.MAIN] ?: 0L
-        Purpose.VIDEO -> choices[Purpose.VIDEO] ?: id(Purpose.MAIN)
-    }
-    fun assign(p: Purpose, mid: Long?) = copy(choices = if (mid == null) choices - p else choices + (p to mid))
+internal data class Accounts(val users: Map<Long,Identity> = emptyMap(), val activeId: Long = 0L) {
+    init { require(activeId == 0L || activeId in users) }
     fun replace(identity: Identity) = copy(users = users + (identity.id to identity))
-    fun login(identity: Identity): Accounts {
-        val updated = replace(identity)
-        return if (Purpose.MAIN !in choices && users.isEmpty()) updated.assign(Purpose.MAIN,identity.id) else updated
-    }
-    fun remove(mid: Long) = Accounts(users - mid,choices.mapValues { if (it.value == mid) 0L else it.value })
+    fun login(identity: Identity) = replace(identity).copy(activeId = identity.id)
+    fun remove(mid: Long) = Accounts(users - mid,if (mid == activeId) 0L else activeId)
     override fun toString() = "Accounts(redacted)"
 
     fun encode(): String {
@@ -127,8 +92,8 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
                 .put("level",p.level).put("vip",p.vip).put("coins",p.coins).put("active",p.vipActive)
                 .put("jar",jar).put("mobile",u.mobile?.encode()))
         }
-        val roles = JSONObject()
-        choices.forEach { (p,id) -> roles.put(p.name,id) }
+        // Keep schema 2 readable by older builds, without retaining any split bindings.
+        val roles = JSONObject().put("MAIN",activeId)
         return JSONObject().put("schema",2).put("accounts",rows).put("roles",roles).toString()
     }
 
@@ -153,7 +118,7 @@ internal data class Accounts(val users: Map<Long,Identity> = emptyMap(),
                 require(users.put(profile.id,Identity(profile,cookies,
                     j.optJSONObject("mobile")?.let(MobileToken::decode))) == null)
             }
-            return Accounts(users,roles.keys().asSequence().associate { Purpose.valueOf(it) to roles.getLong(it) })
+            return Accounts(users,if (roles.has("MAIN")) roles.getLong("MAIN") else 0L)
         }
     }
 }

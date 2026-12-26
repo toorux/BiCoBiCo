@@ -194,12 +194,12 @@ internal class Feed {
     var groups by mutableStateOf<Map<String,List<Clip>>>(emptyMap())
     var following by mutableStateOf<List<Clip>>(emptyList())
     var recommendationIndex = 0
+    var firstPageFromWeb by mutableStateOf(false)
     var savedHome: HomeRecommendations? = null
     var sort by mutableStateOf(SeriesSort.HOT)
     var days by mutableStateOf(emptyList<AirDay>())
     var date by mutableStateOf("")
     val state = LazyGridState()
-    val pageIndex = PageIndex<Clip,String> { it.key }
     var cards by mutableStateOf<List<Clip>>(emptyList())
     var page by mutableIntStateOf(1)
     var refresh by mutableIntStateOf(0)
@@ -455,6 +455,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
     val homePrefs = if (channel == Channel.HOME) {
         LocalContext.current.getSharedPreferences(viewingPreferences(account.recommendationId),Context.MODE_PRIVATE)
     } else null
+    val pageIndex = remember(channel,feed) { channel.cardIndex() }
     LaunchedEffect(channel, feed, feed.page, feed.refresh) {
         if (feed.loaded == feed.page) return@LaunchedEffect
         feed.error = null
@@ -467,8 +468,10 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                     feed.savedHome = saved
                     feed.cards = saved.cards
                     feed.recommendationIndex = saved.nextIndex
-                    if (!account.refreshHomeOnStart) {
+                    feed.firstPageFromWeb = saved.fromWeb
+                    if (!account.refreshCachedHome) {
                         feed.loaded = 1
+                        Diagnostics.record(AppEvent.HOME_CACHE)
                         Diagnostics.record(AppEvent.HOME_READY)
                         return@LaunchedEffect
                     }
@@ -480,8 +483,10 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 zone != null -> account.ranking(zone)
                 channel == Channel.HOME -> {
                     val index = homeRequestIndex(feed.page,feed.recommendationIndex)
-                    account.recommendations(index,feed.page > 1)
-                        .also { feed.recommendationIndex = index + 1 }
+                    val result = account.homeCards(index,feed.page > 1)
+                    feed.recommendationIndex = result.nextIndex
+                    if (feed.page == 1) feed.firstPageFromWeb = result.fromWeb
+                    result.cards
                 }
                 cinema -> account.cinemaPage(feed.cinema,feed.filters,feed.page)
                 followed -> account.followedLive(feed.page).also { liveCount = it.count }.items
@@ -498,7 +503,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 }
                 else -> Bili.catalog(account,channel,feed.page,feed.sort)
             }
-            val cards = mergePage(channel,feed.page,feed.cards,items,feed.pageIndex)
+            val cards = mergePage(channel,feed.page,feed.cards,items,pageIndex)
             feed.finished = zone != null || items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
                 (live && (!followed || liveCount?.let { cards.size >= it } == true)) || (cinema && items.size < 24)
             if (feed.page == 1) feed.state.requestScrollToItem(0)
@@ -532,7 +537,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             val title = when (channel) {
                 Channel.HOT -> "全站热门"
                 Channel.RANK -> "分区排行"
-                Channel.HOME -> if (account.homeWeb.auth != null) "为你推荐" else "游客推荐"
+                Channel.HOME -> when {
+                    account.homeWeb.auth == null -> "游客推荐"
+                    feed.firstPageFromWeb -> "网页推荐"
+                    else -> "为你推荐"
+                }
                 Channel.LIVE -> "正在直播"
                 Channel.SERIES -> "番剧"
                 Channel.CINEMA -> "影视"
@@ -632,11 +641,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                                 if (size == null) 0 else twoScreenCount(layout.viewportSize.width,
                                     layout.viewportSize.height,size.width,size.height,gap)
                             } }
-                            LaunchedEffect(feed,cards,limit) {
+                            LaunchedEffect(feed,cards,limit,feed.firstPageFromWeb) {
                                 if (limit <= 0 || cards.isEmpty()) return@LaunchedEffect
                                 val first = cards.take(limit)
-                                if (first == feed.savedHome?.cards) return@LaunchedEffect
-                                val snapshot = HomeRecommendations(first,feed.recommendationIndex)
+                                val snapshot = HomeRecommendations(first,feed.recommendationIndex,feed.firstPageFromWeb)
+                                if (first == feed.savedHome?.cards && snapshot.fromWeb == feed.savedHome?.fromWeb) return@LaunchedEffect
                                 val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                                     snapshot.encode()
                                 }

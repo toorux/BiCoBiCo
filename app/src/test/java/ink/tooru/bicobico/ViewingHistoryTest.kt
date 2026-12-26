@@ -98,6 +98,16 @@ class ViewingHistoryTest {
         assertEquals(listOf(1234L,3100L),local)
     }
 
+    @Test fun shortGlanceDoesNotSendZeroAndCompletionStillReports() {
+        val sent = mutableListOf<Long>()
+        val clock = ProgressClock()
+        clock.update(true,false,300,300,false,{},{ sent.add(it) })
+        clock.update(false,false,400,400,true,{},{ sent.add(it) })
+        assertTrue(sent.isEmpty())
+        clock.update(false,true,800,800,true,{},{ sent.add(it) })
+        assertEquals(listOf(-1L),sent)
+    }
+
     @Test fun shortPlaybackReportsFreshPositionsAndFailuresKeepLocalProgress() {
         val sent = mutableListOf<Long>()
         val clock = ProgressClock()

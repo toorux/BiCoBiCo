@@ -96,14 +96,14 @@ internal fun AccountSettings(account: Account, switch: () -> Unit) {
 @Composable
 internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> Unit) {
     val accounts = account.accounts
-    var draft by remember(accounts.choices,accounts.users.keys) { mutableStateOf(AccountSelection(accounts)) }
+    var selectedId by remember(accounts.activeId,accounts.users.keys) { mutableStateOf(accounts.activeId) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     @Composable fun option(id: Long, label: String) {
-        Action(label,draft.selectedId == id,!busy,modifier = Modifier.fillMaxWidth()) {
-            draft = draft.selectAll(id)
+        Action(label,selectedId == id,!busy,modifier = Modifier.fillMaxWidth()) {
+            selectedId = id
             error = null
         }
     }
@@ -131,7 +131,7 @@ internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> U
                         busy = true
                         scope.launch {
                             try {
-                                account.assign(draft)
+                                account.switchTo(selectedId)
                                 close()
                             } catch (_: SignedOut) { login() }
                             catch (e: Exception) { error = e.readable() }

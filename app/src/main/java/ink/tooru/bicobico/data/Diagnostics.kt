@@ -14,6 +14,10 @@ import kotlinx.coroutines.withContext
 // Only predefined events cross the logging boundary. No messages, identifiers or request data.
 internal enum class AppEvent(val description: String) {
     START("应用启动"), HOME_READY("首页列表加载成功"),
+    HOME_CACHE("首页沿用上次推荐"), HOME_MOBILE("获取移动端推荐成功"),
+    HOME_FALLBACK("移动推荐不可用，尝试网页推荐"), HOME_WEB("获取登录账号网页推荐成功"),
+    HOME_GUEST("获取游客推荐成功"),
+    PROGRESS_OK("观看进度同步成功"), PROGRESS_FAILED("观看进度同步失败"),
     FEED_READY("动态加载成功"), FEED_APPEND("动态翻页成功"), FEED_END("动态已到末页"),
     PLAYER_NATIVE("准备原生播放"), PLAYER_COMPAT("准备兼容播放"), PLAYER_3D("准备实时 3D 播放"),
     PLAYER_READY("播放器就绪"), SOURCE_ERROR("媒体源读取失败"), PLAYER_ERROR("播放失败"),

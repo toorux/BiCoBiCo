@@ -131,21 +131,24 @@ internal fun recommendationFields(index: Int) = mapOf(
 )
 
 internal suspend fun Account.recommendations(index: Int, more: Boolean) =
-    homeCards(index,more)
+    homeCards(index,more).cards
 
 internal fun recommendationCards(data: JSONObject, more: Boolean): List<Clip> {
     val items = data.optJSONArray("item") ?: throw ServiceError("推荐数据缺失")
     val cards = items.objects().mapNotNull { item ->
         video(item)?.copy(recommendationTrack = item.str("track_id").ifBlank { data.str("track_id") })
-    }.distinctBy { it.key }
+    }.distinctBy { it.bvid }
     if (cards.isEmpty() && !more) throw ServiceError("暂时没有推荐内容，请重试")
     return cards
 }
 
+// A Web fallback may omit the cid carried by the mobile card for the same video.
+internal fun Channel.cardIndex() = PageIndex<Clip,String> { if (this == Channel.HOME) it.bvid else it.key }
+
 internal fun mergePage(channel: Channel, page: Int, previous: List<Clip>, incoming: List<Clip>,
-                       index: PageIndex<Clip,String> = PageIndex { it.key }): List<Clip> = when {
+                       index: PageIndex<Clip,String> = channel.cardIndex()): List<Clip> = when {
     page > 1 -> index.append(previous,incoming)
-    channel == Channel.HOME -> (incoming.asSequence() + previous.asSequence()).distinctBy { it.key }.take(200).toList()
+    channel == Channel.HOME -> (incoming.asSequence() + previous.asSequence()).distinctBy { it.bvid }.take(200).toList()
     else -> incoming.distinctBy { it.key }
 }
 

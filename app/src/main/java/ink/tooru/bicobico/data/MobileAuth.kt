@@ -154,6 +154,7 @@ internal fun Request.protectMobile(): Request {
     require(header("Cookie") == null && url.username.isEmpty() && url.password.isEmpty())
     return newBuilder().url(url.newBuilder().query(null).build())
         .removeHeader("authorization").removeHeader("x-bili-metadata-bin").removeHeader("buvid")
+        .removeHeader("x-bili-mid").removeHeader("x-bili-aurora-eid")
         .tag(MobileWire::class.java,MobileWire(url,headers)).build()
 }
 
@@ -496,7 +497,9 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
             else -> error("unknown interaction")
         }
         val transport = if (path == "/x/web-interface/feedback/dislike") Transport.FEED_GET else Transport.FORM_POST
-        val root = exchange(url,params + ("access_key" to token.access),transport,check)
+        val root = exchange(url,params + ("access_key" to token.access),transport,check) {
+            if (transport == Transport.FEED_GET) recommendationIdentity(token)
+        }
         return root.optJSONObject("data") ?: JSONObject()
     }
 
@@ -545,6 +548,7 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 val data = exchange(
                     "https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check,device
                 ) {
+                    recommendationIdentity(token)
                     if (standardFeed) {
                         header("fp_local","1".repeat(64))
                         header("fp_remote","1".repeat(64))

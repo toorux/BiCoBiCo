@@ -41,6 +41,17 @@ class MobileRecommendationsTest {
     private fun token(clock: Long = 1700000000000L) =
         MobileToken(7,"fixture-key/android_hd","fixture-access","fixture-refresh",clock + 3_600_000)
 
+    @Test fun recommendationIdentityIsOnlyVisibleOnTheDedicatedTransport() {
+        val grant = MobileToken(1234567890123L,"fixture-key/android_hd","access","refresh",1000)
+        val queued = Request.Builder().url("https://app.bilibili.com/x/v2/feed/index")
+            .apply { recommendationIdentity(grant) }.build().protectMobile()
+        assertNull(queued.header("x-bili-mid"))
+        assertNull(queued.header("x-bili-aurora-eid"))
+        val wire = queued.mobileWire()
+        assertEquals("1234567890123",wire.header("x-bili-mid"))
+        assertEquals("UFYCQlQCAVkOXEtTUg",wire.header("x-bili-aurora-eid"))
+    }
+
     @Test fun parsesUpstreamMobileCardsWithFullMetadataAndIsolatesBadCards() {
         val data = JSONObject("""
         {
@@ -201,6 +212,8 @@ class MobileRecommendationsTest {
         assertEquals(3,signed.size)
         assertEquals(3,requests.map { it.url.queryParameter("ts") }.toSet().size)
         requests.forEachIndexed { index, request ->
+            assertEquals("7",request.header("x-bili-mid"))
+            assertEquals("Vg",request.header("x-bili-aurora-eid"))
             val query = request.url.encodedQuery!!.substringBefore("&sign=")
             assertEquals(signed[index],query)
             assertEquals(sign(query),request.url.queryParameter("sign"))

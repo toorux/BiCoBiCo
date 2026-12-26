@@ -34,6 +34,19 @@ class HomeRecommendationsTest {
         assertEquals(listOf(card(4)) + saved.cards,mergePage(Channel.HOME,1,restored.cards,listOf(card(4))))
     }
 
+    @Test fun homeRefreshPrependsNewCardsAndDeduplicatesAcrossMobileAndWeb() {
+        val web = card(1).copy(cid = 0)
+        val mobile = card(1)
+        val previous = listOf(web,card(2))
+        val incoming = listOf(card(3),mobile)
+        val merged = mergePage(Channel.HOME,1,previous,incoming)
+        assertEquals(listOf(card(3),mobile,card(2)),merged)
+        assertEquals(merged + card(4),mergePage(Channel.HOME,2,merged,listOf(web,card(4))))
+        val raw = HomeRecommendations(listOf(mobile,web,card(2)),2).encode()
+        assertEquals(listOf(mobile,card(2)),HomeRecommendations.decode(raw)!!.cards)
+        assertEquals(listOf(web,mobile),mergePage(Channel.SERIES,2,listOf(web),listOf(mobile)))
+    }
+
     @Test fun missingOrCorruptSnapshotsFallBackToNetwork() {
         for (raw in listOf(null,"","{","{}","""{"next":1,"cards":[]}""",HomeRecommendations(listOf(card(1)),0).encode())) {
             assertNull(HomeRecommendations.decode(raw))

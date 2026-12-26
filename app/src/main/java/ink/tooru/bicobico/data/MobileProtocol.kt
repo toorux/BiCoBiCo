@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.data
 
+import java.util.Base64
 import java.util.Locale
 import okhttp3.Request
 
@@ -19,6 +20,16 @@ internal fun baseRequest() = Request.Builder()
     .header("x-bili-aurora-zone","sh001")
     .header("app-key",BASE_CLIENT)
     .header("User-Agent",BASE_AGENT)
+
+// PiliPlus LoginAccount.headers and IdUtils.genAuroraEid. Both headers must
+// describe the same grant as the signed access_key, including on retries.
+internal fun Request.Builder.recommendationIdentity(token: MobileToken) {
+    val mid = token.mid.toString()
+    val mask = "ad1va46a7lza"
+    val bytes = ByteArray(mid.length) { i -> (mid[i].code xor mask[i % mask.length].code).toByte() }
+    header("x-bili-mid",mid)
+    header("x-bili-aurora-eid",Base64.getEncoder().withoutPadding().encodeToString(bytes))
+}
 
 internal fun loginRequest(device: DeviceInfo, config: MobileClient, mobileHeaders: Boolean = false): Request.Builder {
     val hd = config.mobiApp == "android_hd"

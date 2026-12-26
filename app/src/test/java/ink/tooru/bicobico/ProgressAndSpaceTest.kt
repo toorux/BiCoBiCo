@@ -60,9 +60,9 @@ class ProgressAndSpaceTest {
         assertTrue(sent.isEmpty() && saved.isEmpty())
         tick(1000); tick(2000); tick(6000); tick(15999)
         assertEquals(listOf(1000L,6000L,15999L),saved)
-        assertEquals(listOf(1L),sent)
+        assertEquals(listOf(1L,6L,15L),sent)
         tick(16000); tick(19000,false); tick(19000,false); tick(20100); tick(24000,false,true)
-        assertEquals(listOf(1L,16L,19L,-1L),sent)
+        assertEquals(listOf(1L,6L,15L,19L,-1L),sent)
         assertEquals(0L,saved.last())
     }
     @Test fun fitAndCropAreCentered() {

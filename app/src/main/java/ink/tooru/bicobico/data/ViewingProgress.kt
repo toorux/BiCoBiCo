@@ -82,6 +82,7 @@ internal class ProgressSync(private val account: Account) {
     }
     private val queue = Channel<Report>(32,kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     private val pending = linkedMapOf<String,Report>()
+    private var lastSyncSucceeded: Boolean? = null
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     init {
         scope.launch {
@@ -96,12 +97,19 @@ internal class ProgressSync(private val account: Account) {
                     if (!enabled(report.revision) || pending[key] !== report) continue
                     report.error = progressFailure(e)
                 }
-                if (enabled(report.revision)) account.syncIssue = pending.values.lastOrNull { it.error != null }?.error
+                if (enabled(report.revision)) {
+                    val success = report.error == null
+                    if (lastSyncSucceeded != success) {
+                        Diagnostics.record(if (success) AppEvent.PROGRESS_OK else AppEvent.PROGRESS_FAILED)
+                        lastSyncSucceeded = success
+                    }
+                    account.syncIssue = pending.values.lastOrNull { it.error != null }?.error
+                }
             }
         }
     }
     private fun enabled(revision: Int) = account.syncProgress && account.historyUser != null && account.revision == revision
-    fun reset() { pending.clear() }
+    fun reset() { pending.clear(); lastSyncSucceeded = null }
 
     suspend fun uploadLocal(clip: Clip) {
         require(clip.canUploadHistory())
@@ -200,8 +208,8 @@ internal class ProgressClock {
             lastLocal = now
         }
         // Register the first actual second, including videos closed before the first periodic update.
-        val due = if (lastRemote == Long.MIN_VALUE) second > 0 else now-lastRemote >= 15000
-        if ((force || ended || due) && second != lastSecond) {
+        val due = if (lastRemote == Long.MIN_VALUE) second > 0 else now-lastRemote >= 5000
+        if (second != 0L && (force || ended || due) && second != lastSecond) {
             lastRemote = now
             lastSecond = second
             send(second)

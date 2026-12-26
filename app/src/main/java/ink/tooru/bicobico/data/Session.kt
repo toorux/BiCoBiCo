@@ -112,14 +112,6 @@ internal fun profile(data: JSONObject): Profile {
         })
 }
 
-internal fun requestPurpose(path: String) = when (path.substringBefore('?')) {
-    "/x/click-interface/web/heartbeat", "/x/web-interface/history/cursor",
-    "/pgc/view/web/season/user/status", "/pgc/view/web/season",
-    "/x/v2/reply", "/x/v2/reply/reply" -> Purpose.HISTORY
-    "/x/web-interface/feedback/dislike" -> Purpose.HOME
-    else -> Purpose.MAIN
-}
-
 // This client never follows redirects or shares a cookie jar with covers, playback or the browser.
 internal class Account(
     private val preferences: android.content.SharedPreferences,
@@ -172,6 +164,9 @@ internal class Account(
         refreshHomeOnStart = enabled
         preferences.edit().putBoolean("refreshHomeOnStart",enabled).apply()
     }
+    // A restored login obeys the startup preference. An explicit change always gets a fresh first page.
+    @Volatile private var changedLogin = false
+    val refreshCachedHome get() = refreshHomeOnStart || changedLogin
     var showBadge by mutableStateOf(preferences.getBoolean("badge", true))
         private set
     var inboxCounts by mutableStateOf(emptyMap<Inbox,Int>())
@@ -255,17 +250,16 @@ internal class Account(
     var accounts by mutableStateOf(Accounts())
         private set
     private var storageFailed by mutableStateOf(false)
-    private var assigned = emptyMap<Purpose,Long>()
     @Volatile private var sessions: Map<Long,WebRequests> = mapOf(0L to base.nextSession(null).apply { deviceInfo = device })
-    fun session(purpose: Purpose): WebRequests = synchronized(vault) { sessions.getValue(assigned[purpose] ?: 0L) }
-    val web get() = session(Purpose.MAIN)
-    val videoWeb get() = session(Purpose.VIDEO)
-    val homeWeb get() = session(Purpose.HOME)
-    val historyWeb get() = session(Purpose.HISTORY)
+    private var activeSession = sessions.getValue(0L)
+    val web get() = synchronized(vault) { activeSession }
+    val videoWeb get() = web
+    val homeWeb get() = web
+    val historyWeb get() = web
     val videoUser get() = videoWeb.identity?.profile
-    val historyId get() = accounts.id(Purpose.HISTORY)
+    val historyId get() = accounts.activeId
     val historyUser get() = historyWeb.identity?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
-    val recommendationId get() = accounts.id(Purpose.HOME)
+    val recommendationId get() = accounts.activeId
     private val cookie get() = web.auth
     var user by mutableStateOf<Profile?>(null)
         private set
@@ -497,8 +491,7 @@ internal class Account(
                         val fresh = identity.cookies.filter { it.expiresAt > savedAt }
                         if (token.expiresAt <= savedAt || !fresh.map { it.name }.containsAll(requiredLoginCookies))
                             throw ServiceError("本次登录授权已过期，请重新登录")
-                        val updated = accounts.replace(identity.copy(cookies = fresh))
-                        commit(updated.copy(choices = mapOf(Purpose.MAIN to identity.id)),interactiveLogin = true)
+                        commit(accounts.login(identity.copy(cookies = fresh)),interactiveLogin = true)
                         mobile?.retireGuest()
                     }
                 }
@@ -508,9 +501,10 @@ internal class Account(
         }
     }
 
-    // The file, all purpose bindings and the revision change together. Old owners never
+    // The file, active account and revision change together. Old owners never
     // resolve their UID through a new map, even if the same UID logs in again.
-    private fun commit(next: Accounts, save: Boolean = true, interactiveLogin: Boolean = false) {
+    private fun commit(next: Accounts, save: Boolean = true, interactiveLogin: Boolean = false,
+                       restoring: Boolean = false) {
         if (save) vault.save(next.encode())
         val bindings = (next.users.keys + 0L).associateWith { id ->
             val identity = next.users[id]
@@ -546,10 +540,11 @@ internal class Account(
         dynamicPages.clear()
         receipts.clear()
         noticeMarks.clear()
+        changedLogin = interactiveLogin || (!restoring && accounts.activeId != next.activeId)
         accounts = next
-        assigned = Purpose.entries.associateWith(next::id)
         sessions = bindings
-        user = next.users[next.id(Purpose.MAIN)]?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
+        activeSession = bindings.getValue(next.activeId)
+        user = next.users[next.activeId]?.takeIf { it.cookies.header(navUrl,now()) != null }?.profile
         inboxCounts = emptyMap()
         hidden = emptySet()
         feedback = emptySet()
@@ -593,48 +588,44 @@ internal class Account(
         owner.identity = updated
     }
 
-    suspend fun homeCards(index: Int, more: Boolean): List<Clip> {
+    suspend fun homeCards(index: Int, more: Boolean): HomeRecommendations {
         val owner = homeWeb
-        var fallbackOwner = owner
         val lease = owner.lease
         if (mobile != null && mobileFeed && lease != null) {
-            val ownerId = owner.identity?.id ?: 0L
-            val ownerAuth = owner.auth
-            var rejectedMobile = false
+            val ownerId = owner.identity?.id ?: throw SignedOut()
             var token: MobileToken? = null
             try {
                 token = lease.acquire()
-                owner.checkSession()
-                val cards = mobile.feed(index,token,device,more,owner::checkSession)
-                owner.checkSession()
+                fun checkOwner() {
+                    owner.checkSession()
+                    if (owner.lease !== lease || token.mid != ownerId) throw CancellationException()
+                }
+                checkOwner()
+                val cards = mobile.feed(index,token,device,more,::checkOwner)
+                checkOwner()
                 if (cards.isEmpty() && !more) throw ServiceError("暂时没有推荐内容")
-                return cards
+                Diagnostics.record(AppEvent.HOME_MOBILE)
+                return HomeRecommendations(cards,index + 1)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SignedOut) {
-                rejectedMobile = true
                 token?.let { lease.reject(it) }
             } catch (e: ServiceError) {
-                if (e.status == 401) {
-                    rejectedMobile = true
-                    token?.let { lease.reject(it) }
-                }
+                if (e.status == 401) token?.let { lease.reject(it) }
                 if (!e.recoverable || e.status in setOf(400,403,412,429,451,-412,-403,-352))
                     throw e
             } catch (_: IOException) {
             }
-            if (rejectedMobile) {
-                val next = homeWeb
-                if ((next.identity?.id ?: 0L) != ownerId || next.auth != ownerAuth)
-                    throw CancellationException()
-                fallbackOwner = next
-            }
+            // A rejected lease is cleared in place. A replacement session must never finish this request.
+            owner.checkSession()
+            Diagnostics.record(AppEvent.HOME_FALLBACK)
         }
-        fallbackOwner.checkSession()
-        if (fallbackOwner.identity != null && fallbackOwner.auth == null) throw SignedOut()
-        return recommendationCards(
-            fallbackOwner.read(RequestStage.HOME,recommendationFields(index)),more
-        )
+        owner.checkSession()
+        if (owner.identity != null && owner.auth == null) throw SignedOut()
+        val cards = recommendationCards(owner.read(RequestStage.HOME,recommendationFields(index)),more)
+        owner.checkSession()
+        Diagnostics.record(if (owner.identity == null) AppEvent.HOME_GUEST else AppEvent.HOME_WEB)
+        return HomeRecommendations(cards,index + 1,fromWeb = true)
     }
 
     private val smsLock = Mutex()
@@ -771,7 +762,7 @@ internal class Account(
 
     internal suspend fun liveRead(path: String, query: String): JSONObject {
         require(path in setOf(LIVE_INDEX,LIVE_FOLLOW))
-        val owner = if (path == LIVE_INDEX) homeWeb else web
+        val owner = web
         val data = fetch("$LIVE_API$path?$query",owner.auth,owner = owner).first
         owner.checkSession()
         return data
@@ -779,7 +770,7 @@ internal class Account(
 
     // Bind the token, cookie and session revision to the same owner before any suspension.
     internal suspend fun readWithCsrf(path: String, requireLogin: Boolean = false): JSONObject {
-        val owner = session(requestPurpose(path))
+        val owner = web
         val auth = owner.auth
         if (requireLogin && auth == null) throw SignedOut()
         val token = auth?.let(::csrf).orEmpty()
@@ -790,10 +781,6 @@ internal class Account(
     }
 
     suspend fun read(path: String): JSONObject {
-        if (requestPurpose(path) == Purpose.HISTORY) {
-            val owner = historyWeb
-            return fetch(API + path,owner.auth,owner = owner).first
-        }
         if (path.startsWith(RequestStage.PREVIEW.path + "?")) {
             val url = (API + path).toHttpUrl()
             return videoWeb.read(RequestStage.PREVIEW,url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() })
@@ -877,9 +864,9 @@ internal class Account(
     suspend fun submit(path: String, fields: Map<String, String>, expectedRevision: Int? = null): JSONObject {
         val owner = synchronized(vault) {
             if (expectedRevision != null && revision != expectedRevision) throw CancellationException()
-            session(requestPurpose(path))
+            web
         }
-        val auth = owner.auth ?: throw ServiceError("请先登录对应用途的账号")
+        val auth = owner.auth ?: throw ServiceError("请先登录")
         val stage = if (path == LIVE_MESSAGE) RequestStage.SEND else RequestStage.entries.find { it.write && it.path == path }
         val lease = owner.lease
         val feedback = path == "/x/web-interface/feedback/dislike" && mobileFeed
@@ -887,7 +874,7 @@ internal class Account(
             val token = lease.acquire()
             fun checkOwner() {
                 owner.checkSession()
-                if (owner.lease !== lease || owner.identity?.id != token.mid || owner !== session(requestPurpose(path)))
+                if (owner.lease !== lease || owner.identity?.id != token.mid || owner !== web)
                     throw CancellationException()
             }
             checkOwner()
@@ -935,9 +922,9 @@ internal class Account(
                     Accounts().login(verifiedLogin(owner,legacyCookies(raw),null))
                 } else Accounts.decode(raw)
                 var warning: String? = null
-                if (!legacy) for (id in Purpose.entries.map { next.id(it) }.distinct()) {
-                    val item = next.users[id] ?: continue
-                    if (item.cookies.isEmpty()) continue
+                val id = next.activeId
+                val item = next.users[id]
+                if (!legacy && item != null && item.cookies.isNotEmpty()) {
                     val cookie = item.cookies.header(navUrl,now())
                     try {
                         if (cookie == null) throw SignedOut()
@@ -952,13 +939,13 @@ internal class Account(
                 }
                 synchronized(vault) {
                     owner.checkSession()
-                    commit(next,legacy || next.encode() != raw)
+                    commit(next,legacy || next.encode() != raw,restoring = true)
                     storageFailed = false
                     problem = warning
                 }
-                // Only renew assigned accounts. Dormant accounts renew on first use.
+                // Dormant accounts renew only after an explicit switch.
                 val restored = web
-                for (lease in Purpose.entries.mapNotNull { session(it).lease }.distinct()) {
+                restored.lease?.let { lease ->
                     try { lease.acquire() }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
@@ -986,32 +973,21 @@ internal class Account(
 
     fun needsWebLogin(id: Long) = id != 0L && accounts.users[id]?.cookies?.header(navUrl,now()) == null
 
-    suspend fun assign(selection: AccountSelection) {
-        if (selection.applyTo(accounts) == accounts) return
-        saveAssignments { current ->
-            val next = selection.applyTo(current)
-            for (purpose in Purpose.entries) {
-                if (next.id(purpose) != current.id(purpose) && needsWebLogin(next.id(purpose))) throw SignedOut()
-            }
-            next
-        }
-    }
-
-    suspend fun assign(purpose: Purpose, id: Long?) = saveAssignments {
-        val next = it.assign(purpose,id)
-        if (needsWebLogin(next.id(purpose))) throw SignedOut()
-        next
-    }
-
-    private suspend fun saveAssignments(transform: (Accounts) -> Accounts) {
+    suspend fun switchTo(id: Long) {
+        if (needsWebLogin(id)) throw SignedOut()
+        if (id == accounts.activeId) return
         try {
-            change(transform)
+            change { current ->
+                if (needsWebLogin(id)) throw SignedOut()
+                current.copy(activeId = id)
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: SignedOut) { throw e }
         catch (e: Exception) {
-            throw ServiceError("账号用途保存失败，已保留原设置，请稍后重试",cause = e,recoverable = false)
+            throw ServiceError("切换账号失败，已保留原账号，请稍后重试",cause = e,recoverable = false)
         }
     }
+
     suspend fun remove(id: Long) = change { it.remove(id) }
     suspend fun clearBroken() = change {
         require(storageFailed)
@@ -1092,7 +1068,7 @@ internal class Account(
     }
 
     suspend fun get(path: String): JSONObject {
-        val owner = session(requestPurpose(path))
+        val owner = web
         val auth = owner.auth ?: throw SignedOut()
         return try {
             val result = fetch(API + path,auth,owner = owner).first

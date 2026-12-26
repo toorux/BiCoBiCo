@@ -11,9 +11,10 @@ internal fun twoScreenCount(width: Int, height: Int, cardWidth: Int, cardHeight:
     return columns * rows
 }
 
-internal data class HomeRecommendations(val cards: List<Clip>, val nextIndex: Int) {
+internal data class HomeRecommendations(val cards: List<Clip>, val nextIndex: Int, val fromWeb: Boolean = false) {
     fun encode(): String = JSONObject().apply {
         put("next",nextIndex)
+        put("fromWeb",fromWeb)
         put("cards",JSONArray().apply {
             cards.forEach { card ->
                 put(clipJson(card).apply {
@@ -43,7 +44,7 @@ internal data class HomeRecommendations(val cards: List<Clip>, val nextIndex: In
                     )
                 }
                 require(next > 0 && cards.isNotEmpty() && cards.all { it.bvid.startsWith("BV") && it.title.isNotBlank() })
-                HomeRecommendations(cards.distinctBy { it.key },next)
+                HomeRecommendations(cards.distinctBy { it.bvid },next,root.optBoolean("fromWeb"))
             }.getOrNull()
         }
     }
