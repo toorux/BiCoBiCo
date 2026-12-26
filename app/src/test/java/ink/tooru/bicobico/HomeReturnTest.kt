@@ -54,4 +54,49 @@ class HomeReturnTest {
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { navigation.homeResumed = true }
         assertTrue(result.await())
     }
+
+    @Test fun freshHomeReplacementRetiresPreviousHomeAndClearsHiddenState() {
+        val navigation = HomeNavigation()
+        var closedFirst = 0
+        val first = HomeWindow({ false }, { false }, hideTask = { { true } })
+        navigation.attachHome(first) { closedFirst++ }
+        first.hide(42)
+        assertTrue(first.hiddenByPlayerNow)
+        assertTrue(first.taskHidden)
+
+        val second = HomeWindow({ false }, { false }, hideTask = { { true } })
+        navigation.attachHome(second) { error("active Home must not be closed") }
+        assertEquals(0, closedFirst)
+
+        navigation.retirePreviousHomes()
+        assertEquals(1, closedFirst)
+        assertFalse(first.hiddenByPlayerNow)
+        assertFalse(first.taskHidden)
+        assertSame(second, navigation.homeWindow)
+        assertEquals("home-1", navigation.nextHomeTag())
+        assertEquals("home-2", navigation.nextHomeTag())
+
+        // Disposing the retired Home must not clear the newly active Home.
+        navigation.detachHome(first)
+        assertSame(second, navigation.homeWindow)
+    }
+
+    @Test fun homeStatePersistsAcrossReplacementAndResetsOnAccountRevision() {
+        val navigation = HomeNavigation()
+        val first = navigation.homeState(1)
+        first.selectedChannel = ink.tooru.bicobico.data.Channel.LIVE
+        first.recommendationTab = ink.tooru.bicobico.data.Channel.HOT
+        first.initialized = true
+
+        val reused = navigation.homeState(1)
+        assertSame(first, reused)
+        assertEquals(ink.tooru.bicobico.data.Channel.LIVE, reused.selectedChannel)
+        assertEquals(ink.tooru.bicobico.data.Channel.HOT, reused.recommendationTab)
+        assertTrue(reused.initialized)
+
+        val switched = navigation.homeState(2)
+        assertNotSame(first, switched)
+        assertEquals(ink.tooru.bicobico.data.Channel.HOME, switched.selectedChannel)
+        assertFalse(switched.initialized)
+    }
 }

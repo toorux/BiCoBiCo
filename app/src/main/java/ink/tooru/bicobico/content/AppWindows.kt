@@ -202,10 +202,55 @@ internal class PlayerPanels {
 // Each tag click is a new request, even when the previous search had the same text.
 internal class SearchRequest(val term: String = "")
 
+internal class HomeState(val revision: Int) {
+    var initialized = false
+    var selectedChannel by mutableStateOf(Channel.HOME)
+    var recommendationTab by mutableStateOf(Channel.HOME)
+    val feeds: Map<Channel, Feed> = Channel.entries.associateWith { Feed() }
+    var season by mutableStateOf<Clip?>(null)
+}
+
 internal class HomeNavigation {
     var homeWindow: HomeWindow? = null
     var homeResumed by mutableStateOf(false)
     var returnHome: (() -> Boolean)? = null
+    private var homeGeneration = 0
+    private var activeHomeClose: (() -> Unit)? = null
+    private val retiredHomes = mutableListOf<() -> Unit>()
+    private var uiState: HomeState? = null
+
+    fun homeState(revision: Int): HomeState =
+        uiState?.takeIf { it.revision == revision } ?: HomeState(revision).also { uiState = it }
+
+    fun nextHomeTag(): String = "home-${++homeGeneration}"
+
+    fun attachHome(home: HomeWindow, close: () -> Unit) {
+        val previous = homeWindow
+        val previousClose = activeHomeClose
+        if (previous != null && previous !== home && previousClose != null) {
+            retiredHomes += {
+                previous.onTaskResumed()
+                previousClose()
+            }
+        }
+        homeWindow = home
+        activeHomeClose = close
+    }
+
+    fun detachHome(home: HomeWindow) {
+        if (homeWindow === home) {
+            homeResumed = false
+            homeWindow = null
+            activeHomeClose = null
+            homeHidden = false
+        }
+    }
+
+    fun retirePreviousHomes() {
+        val pending = retiredHomes.toList()
+        retiredHomes.clear()
+        pending.forEach { runCatching { it() } }
+    }
 
     suspend fun returnBeforeClose(): Boolean {
         if (returnHome?.invoke() != true) return false
@@ -290,6 +335,7 @@ internal class HomeWindow(private val minimize: () -> Boolean, private val show:
     }
 }
 
+internal const val HOME_WINDOW = "BiCoBiCo"
 internal const val PLAYER_WINDOW = "Player"
 internal const val CREATOR_WINDOW = "Creator"
 private const val CREATOR_MID = "profileMid"
@@ -339,6 +385,7 @@ internal class AppWindows {
             val openScope = rememberCoroutineScope()
             val activity = LocalView.current.context.hostActivity() as? LaunchActivity
                 ?: LocalContext.current.hostActivity() as? LaunchActivity
+            var localHidden by remember(activity) { mutableStateOf(false) }
             DisposableEffect(activity) {
                 navigation.markHomeStarted()
                 val caption = HomeCaption(openScope, awaitVisible = {
@@ -357,30 +404,42 @@ internal class AppWindows {
                 activity?.onHomeTouch = caption::onTouch
                 val home = HomeWindow(
                     hideTask = hideTask@{ playerTaskId ->
-                        // Keep the native caption in Default mode. Changing the mode back
-                        // after auto-hide doesn't reveal an already hidden handle on B3110.
+                        // Keep LaunchActivity as a visible task so Android 15 BAL still allows
+                        // restoring Home if the user closes Player via the system menu after
+                        // >10s, while hiding decor, Augment and caption bar during playback.
                         if (activity == null || activity.isFinishing || activity.isDestroyed ||
                             activity.taskId == playerTaskId || playerTaskId < 0 || activity.taskId < 0) {
                             Log.w("HomeTask","Cannot separate Home=${activity?.taskId} player=$playerTaskId")
                             return@hideTask null
                         }
-                        val id = activity.taskId
-                        val manager = activity.getSystemService(ActivityManager::class.java)
-                        // A spatial window can have a task ID without an entry in Recents.
-                        val moved = runCatching { activity.moveTaskToBack(true) }
-                            .onFailure { Log.w("HomeTask","Failed to background task=$id",it) }
-                            .getOrDefault(false)
-                        Log.i("HomeTask","Background task=$id player=$playerTaskId moved=$moved")
-                        if (!moved) return@hideTask null
-                        // Android hides the entire task including TabBar and Augment.
-                        // Only the decor fallback needs to remove them from Compose.
+                        if (shared?.autoHideHome == true) caption.hide()
+                        activity.decorHiddenByPlayer = true
+                        localHidden = true
+                        navigation.homeHidden = true
+                        Log.i("HomeTask","Hidden Home in-task task=${activity.taskId} player=$playerTaskId")
+                        var replacementTag: String? = null
                         val restore: () -> Boolean = {
-                            runCatching {
-                                if (activity.isDestroyed || activity.isFinishing) return@runCatching false
-                                manager.moveTaskToFront(id, 0)
-                                Log.i("HomeTask","Requested foreground task=$id")
-                                true
-                            }.onFailure { Log.w("HomeTask","Restore failed task=$id",it) }.getOrDefault(false)
+                            if (activity.isDestroyed || activity.isFinishing) false
+                            else {
+                                val tag = replacementTag ?: navigation.nextHomeTag().also { replacementTag = it }
+                                runCatching {
+                                    Log.i("HomeTask","Opening fresh Home container tag=$tag")
+                                    navigator.openWindowContainer(HOME_WINDOW, tag = tag)
+                                    true
+                                }.recoverCatching { err ->
+                                    Log.w("HomeTask","Fresh Home open failed, falling back in-place", err)
+                                    replacementTag = null
+                                    activity.decorHiddenByPlayer = false
+                                    localHidden = false
+                                    navigation.homeHidden = false
+                                    caption.restore()
+                                    runCatching {
+                                        activity.getSystemService(ActivityManager::class.java)
+                                            ?.moveTaskToFront(activity.taskId, 0)
+                                    }
+                                    true
+                                }.getOrDefault(false)
+                            }
                         }
                         restore
                     },
@@ -396,6 +455,7 @@ internal class AppWindows {
                                 if (shared?.autoHideHome == true) caption.hide()
                                 activity.decorHiddenByPlayer = true
                             }
+                            localHidden = true
                             navigation.homeHidden = true
                             Log.i("BiCoBiCo","Home hidden task=${activity.taskId} minimized=$minimized")
                             true
@@ -410,6 +470,7 @@ internal class AppWindows {
                                 true
                             } else navigator.restoreWindowContainer()
                             if (restored) {
+                                localHidden = false
                                 navigation.homeHidden = false
                                 Log.i("BiCoBiCo","Home container restored task=${activity.taskId}")
                             }
@@ -418,34 +479,43 @@ internal class AppWindows {
                     }
                 )
                 navigation.restoreHomeContainer = { navigator.restoreWindowContainer() }
-                navigation.homeWindow = home
+                navigation.attachHome(home) {
+                    if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                        Log.i("HomeTask","Retiring previous Home task=${activity.taskId}")
+                        runCatching { navigator.closeWindowContainer() }
+                            .onFailure { activity.finishAndRemoveTask() }
+                    }
+                }
                 val resumed = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_PAUSE) navigation.homeResumed = false
-                    if (event == Lifecycle.Event.ON_RESUME) navigation.homeResumed = true
-                    if (event == Lifecycle.Event.ON_RESUME && home.taskHidden) {
-                        home.onTaskResumed()
-                        navigation.homeHidden = false
+                    if (event == Lifecycle.Event.ON_PAUSE && navigation.homeWindow === home) {
+                        navigation.homeResumed = false
+                    }
+                    if (event == Lifecycle.Event.ON_RESUME && navigation.homeWindow === home) {
+                        navigation.homeResumed = true
+                        navigation.homeHidden = localHidden
                         navigation.markHomeStarted()
+                        if (!localHidden) navigation.retirePreviousHomes()
                     }
                 }
                 activity?.lifecycle?.addObserver(resumed)
+                if (activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) {
+                    navigation.homeResumed = true
+                    navigation.homeHidden = false
+                    navigation.retirePreviousHomes()
+                }
                 onDispose {
                     activity?.lifecycle?.removeObserver(resumed)
                     activity?.onHomeTouch = null
                     caption.dispose()
-                    if (navigation.homeWindow === home) {
-                        navigation.homeResumed = false
-                        navigation.homeWindow = null
-                        navigation.homeHidden = false
-                    }
+                    navigation.detachHome(home)
                 }
             }
             Box(Modifier.windowConstraints(minWidth = 1100.dp, minHeight = 640.dp).fillMaxSize()
                 .clip(RoundedCornerShape(24.dp)).windowMaterial()) {
                 val context = LocalContext.current
                 val account = remember { shared ?: Account(context).also { shared = it } }
-                CommunityScope(account, opener.loading, navigator::openCreator) {
-                    HomePage(account, historyVersion, navigation,
+                if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator) {
+                    HomePage(account, historyVersion, navigation, hidden = false,
                         showPlayer = { navigator.openWindowContainer(PLAYER_WINDOW, "active") },
                         browse = { feed ->
                             opener.cancel()

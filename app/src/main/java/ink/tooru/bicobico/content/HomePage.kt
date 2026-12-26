@@ -142,7 +142,7 @@ internal fun Notice(text: String, retry: (() -> Unit)? = null) {
     }
 }
 
-private class Feed {
+internal class Feed {
     var cinema by mutableStateOf(CinemaCategory.ALL)
     var filters by mutableStateOf<Map<String,String>>(emptyMap())
     var group by mutableStateOf(LIVE_HOME)
@@ -166,15 +166,17 @@ private class Feed {
 
 @Composable
 internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNavigation,
+                      hidden: Boolean = false,
                       showPlayer: () -> Unit, browse: (WatchFeed) -> Unit, open: (Clip) -> Unit) {
     val context = LocalContext.current
     val storage = viewingPreferences(account.historyId)
     val prefs = remember(storage) { context.getSharedPreferences(storage, Context.MODE_PRIVATE) }
     val recent = remember(historyVersion, prefs) { prefs.localViewingHistory() }
-    var selectedChannel by remember { mutableStateOf(Channel.HOME) }
-    val channel = if (account.openProfileAfterLogin) Channel.MINE else selectedChannel
+    val homeState = remember(account.revision) { navigation.homeState(account.revision) }
+    val channel = if (account.openProfileAfterLogin) Channel.MINE else homeState.selectedChannel
     if (account.openProfileAfterLogin) SideEffect {
-        selectedChannel = Channel.MINE
+        homeState.selectedChannel = Channel.MINE
+        homeState.season = null
         navigation.search = null
     }
     LaunchedEffect(account) { if (account.checking) account.restore() }
@@ -190,25 +192,25 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             kotlinx.coroutines.delay(90000)
         }
     }
-    LaunchedEffect(account.revision) {
+    LaunchedEffect(homeState) {
+        if (homeState.initialized) return@LaunchedEffect
+        homeState.initialized = true
         navigation.search = null
         account.reloadPreferences()
         if (account.user != null) try { account.enrich() } catch (e: Exception) { e.readable() }
     }
-    val feeds = remember(account.revision) { Channel.entries.associateWith { Feed() } }
-    var recommendationTab by remember { mutableStateOf(Channel.HOME) }
-    val section = if (channel == Channel.HOME) recommendationTab else channel
+    val feeds = homeState.feeds
+    val section = if (channel == Channel.HOME) homeState.recommendationTab else channel
     val feed = feeds.getValue(section)
     val control = key(section,feed) { rememberRefreshControl() }
     val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
-    var season by remember(account.revision,section,search) { mutableStateOf<Clip?>(null) }
     val inspect: (Clip) -> Unit = { clip ->
-        if (!clip.live && (clip.season > 0 || clip.episode > 0)) season = clip else open(clip)
+        if (!clip.live && (clip.season > 0 || clip.episode > 0)) homeState.season = clip else open(clip)
     }
     val tabs = remember { Channel.entries.filterNot { it == Channel.MINE || it == Channel.HOT } }
     val maskClip = navigation.playingClip?.takeIf { !account.autoHideHome && account.autoBlurHome && !navigation.homeMaskDismissed }
-    val showNavigation = maskClip == null && !navigation.homeHidden
+    val showNavigation = maskClip == null && !hidden && !navigation.homeHidden
     val tabWidth = 72.dp
     val barWidth = tabWidth * (tabs.size + 1) + 4.dp * tabs.size + 16.dp
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
@@ -217,6 +219,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val item = Modifier.width(tabWidth).fillMaxHeight()
             Box(item.choiceTarget(searching,CircleShape) {
+                homeState.season = null
                 navigation.search = if (searching) null else SearchRequest()
             },contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.ic_search),"搜索",Modifier.size(25.dp),tint = primary)
@@ -224,8 +227,12 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             tabs.forEach { tab ->
                 val selected = !searching && channel == tab
                 Box(item.choiceTarget(selected,CircleShape) {
-                    if (selected && season != null) season = null
-                    else if (selected) control.reselect() else { navigation.search = null; selectedChannel = tab }
+                    if (selected && homeState.season != null) homeState.season = null
+                    else if (selected) control.reselect() else {
+                        homeState.season = null
+                        navigation.search = null
+                        homeState.selectedChannel = tab
+                    }
                 },contentAlignment = Alignment.Center) {
                     Text(tab.label,fontSize = 20.sp,color = primary)
                 }
@@ -238,9 +245,13 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         enableMaterialBackground = false, cornerRadius = 32.dp) {
         Box(Modifier.size(64.dp),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().clip(CircleShape).windowMaterial().choiceTarget(mine,CircleShape) {
-                if (mine && season != null) season = null
+                if (mine && homeState.season != null) homeState.season = null
                 else if (mine) control.reselect()
-                else { navigation.search = null; selectedChannel = Channel.MINE }
+                else {
+                    homeState.season = null
+                    navigation.search = null
+                    homeState.selectedChannel = Channel.MINE
+                }
             },contentAlignment = Alignment.Center) {
                 val user = account.user
                 if (user == null) Icon(painterResource(R.drawable.ic_person_fill),"我的",Modifier.size(28.dp),tint = primary)
@@ -265,7 +276,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             .clearAndSetSemantics {}
         Box(Modifier.fillMaxSize().then(backdrop)) {
             // Keep the originating search, filters and scroll position without placing its targets.
-            val detail = season
+            val detail = homeState.season
             Box(Modifier.fillMaxSize().layout { measurable, constraints ->
                 val page = measurable.measure(constraints)
                 layout(page.width,page.height) { if (detail == null) page.place(0,0) }
@@ -278,9 +289,12 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                         val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
                         val cursor = if (section == Channel.HOME) feed.recommendationIndex else feed.loaded + 1
                         browse(WatchFeed(section,account.revision,cursor,cards.drop(first),prefs))
-                    }) { recommendationTab = it }
+                    }) {
+                    homeState.season = null
+                    homeState.recommendationTab = it
+                }
             }
-            if (detail != null) SeasonPage(account,detail,open) { season = null }
+            if (detail != null) SeasonPage(account,detail,open) { homeState.season = null }
         }
         if (maskClip != null) PlaybackMask(maskClip,showPlayer) { navigation.homeMaskDismissed = true }
     }
