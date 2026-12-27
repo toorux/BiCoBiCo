@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -114,9 +113,11 @@ internal fun BoxScope.WheelGuideMenu(guide: WheelGuide, live: Boolean, resumePla
     val done = step == GuideStep.PRACTICE
     val idle = step == GuideStep.HOLD || done
     val shape = RoundedCornerShape(24.dp)
+    val surface = Modifier.windowMaterial(shape)
     BoxWithConstraints(Modifier.align(if (guide.above) Alignment.TopCenter else Alignment.BottomCenter)
         .padding(horizontal = 12.dp,vertical = 20.dp).zOffset { 30.dp.toPx() }
-        .widthIn(max = 460.dp).fillMaxWidth().clip(shape).windowMaterial().playerBarGlass(shape)) {
+        .widthIn(max = 460.dp).fillMaxWidth()
+        .then(if (primary.red > .5f) surface else surface.playerBarGlass(shape))) {
         val button = when {
             !done -> "跳过教学"
             resumePlayback -> "完成并播放"

@@ -48,7 +48,7 @@ internal fun IntroList(content: LazyListScope.() -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),content = content)
         if (showTop) {
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp,bottom = 12.dp)
-                .clip(CircleShape).windowMaterial()) {
+                .windowMaterial(CircleShape)) {
                 Tool(R.drawable.ic_back_to_top,"返回顶部",buttonSize = 44.dp,iconSize = 22.dp) {
                     scope.launch { list.animateScrollToItem(0) }
                 }

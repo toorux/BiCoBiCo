@@ -230,7 +230,7 @@ private fun PostDetail(account: Account, post: Post, open: (Clip) -> Unit, origi
                     }
                     if (scroll.canScrollBackward) {
                         Box(Modifier.align(Alignment.BottomEnd).padding(20.dp).size(48.dp)
-                            .clip(CircleShape).windowMaterial().target(CircleShape) {
+                            .windowMaterial(CircleShape).target(CircleShape) {
                                 owner.launch { scroll.animateScrollTo(0) }
                             },contentAlignment = Alignment.Center) {
                             Icon(painterResource(R.drawable.ic_back_to_top),"回到顶部",Modifier.size(24.dp),tint = primary)

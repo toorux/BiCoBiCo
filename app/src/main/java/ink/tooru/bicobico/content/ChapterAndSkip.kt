@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
@@ -80,7 +79,7 @@ internal fun SkipNotice(player: Playback, state: PlayerMarks, width: Dp, top: Dp
         LaunchedEffect(Unit) { shown = true }
         val slide by animateFloatAsState(if (shown) 1f else 0f,tween(170),label = "提示")
         Row(Modifier.graphicsLayer { translationX = (1-slide)*8.dp.toPx(); alpha = slide }
-            .clip(CircleShape).windowMaterial()
+            .windowMaterial(CircleShape)
             .padding(start = 16.dp,end = 3.dp),verticalAlignment = Alignment.CenterVertically) {
             if (change != null) {
                 Text("已跳至 ${timeLabel(change.destination/1000)}",color = primary,fontSize = 14.sp)

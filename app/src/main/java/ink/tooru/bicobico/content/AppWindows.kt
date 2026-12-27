@@ -8,8 +8,6 @@ import androidx.compose.ui.draw.clip
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.window.Augment
 import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
-import com.pico.spatial.ui.foundation.material.backgroundMaterial
-import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import com.pico.spatial.ui.design.windows.SubwindowPlacement
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
@@ -79,9 +77,6 @@ internal fun panelRotation(side: SubwindowPlacement, angle: Float): Rotation3D {
         if (left) NormalizedPoint3D.Right else NormalizedPoint3D.Left)
 }
 
-@Composable
-internal fun Modifier.windowMaterial() = backgroundMaterial(enable = true, style = Material.Regular).themeSurface()
-
 // Work in the panel's local coordinates. Both edges stay inside the panel
 // even when the trigger is next to the video or on the outermost card.
 internal fun panelPopupLeft(center: Int, panelWidth: Int, menuWidth: Int, inset: Int): Int {
@@ -107,8 +102,9 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
         rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = !transparent
     ) {
         var bounds by remember { mutableStateOf<IntRange?>(null) }
-        val surface = if (transparent) Modifier.size(panelWidth,sideHeight.dp)
-            else Modifier.size(panelWidth,sideHeight.dp).clip(RoundedCornerShape(24.dp)).themeSurface()
+        val shape = RoundedCornerShape(24.dp)
+        val panel = Modifier.size(panelWidth,sideHeight.dp)
+        val surface = if (transparent) panel else panel.clip(shape).themeSurface(shape)
         Box(surface
             .onGloballyPositioned {
             val left = it.positionInWindow().x.roundToInt()
@@ -572,7 +568,7 @@ internal class AppWindows {
                 }
             }
             Box(Modifier.windowConstraints(minWidth = 1100.dp, minHeight = 640.dp).fillMaxSize()
-                .clip(RoundedCornerShape(24.dp)).windowMaterial()) {
+                .windowMaterial(RoundedCornerShape(24.dp))) {
                 val context = LocalContext.current
                 val account = remember { shared ?: Account(context).also { shared = it } }
                 if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator) {

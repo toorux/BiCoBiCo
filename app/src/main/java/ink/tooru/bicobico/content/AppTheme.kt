@@ -74,10 +74,13 @@ internal val pink @Composable get() = if (primary.red > .5f) SakuraPink else Day
 private val LocalSettings = compositionLocalOf { ThemeSettings() }
 private val LocalTint = compositionLocalOf { Color.Transparent }
 
+// Native dialogs, menus and Augments already supply the material underneath.
+// BasicAlertDialog uses 20 dp corners. Keep the original light fill on its host.
 @Composable
-internal fun Modifier.themeSurface(shape: Shape = RectangleShape): Modifier {
+internal fun Modifier.themeSurface(shape: Shape? = null): Modifier {
+    if (primary.red > .5f) return playerBarGlass(shape ?: RoundedCornerShape(20.dp))
     val tint = LocalTint.current
-    return if (tint == Color.Transparent) this else background(tint,shape)
+    return if (tint == Color.Transparent) this else background(tint,shape ?: RectangleShape)
 }
 
 @Composable
@@ -97,12 +100,13 @@ internal fun Modifier.playerBarGlass(shape: Shape): Modifier {
 }
 
 @Composable
-internal fun Modifier.floatingGlassCard(shape: Shape): Modifier =
-    clip(shape).backgroundMaterial(enable = true, style = Material.Thin).playerBarGlass(shape)
+internal fun Modifier.windowMaterial(shape: Shape): Modifier =
+    clip(shape).backgroundMaterial(enable = true, style = Material.Regular).themeSurface(shape)
 
 @Composable
-internal fun Modifier.floatingChatCapsule(shape: Shape): Modifier =
-    clip(shape).backgroundMaterial(enable = true, style = Material.Thin).playerBarGlass(shape)
+internal fun Modifier.floatingGlassCard(shape: Shape): Modifier =
+    if (primary.red > .5f) windowMaterial(shape)
+    else clip(shape).backgroundMaterial(enable = true, style = Material.Thin).playerBarGlass(shape)
 
 @Composable
 private fun themePrefs() = LocalContext.current.getSharedPreferences("presentation",Context.MODE_PRIVATE)

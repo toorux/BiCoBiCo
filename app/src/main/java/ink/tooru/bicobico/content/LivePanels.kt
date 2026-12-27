@@ -119,7 +119,7 @@ internal fun LiveDanmakuPanel(
 @Composable
 private fun LiveStatusCapsule(text: String, clickable: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(18.dp)
-    val base = Modifier.floatingChatCapsule(shape)
+    val base = Modifier.floatingGlassCard(shape)
         .then(if (clickable != null) Modifier.spatialHoverEffect().clickable(role = Role.Button, onClick = clickable) else Modifier)
         .padding(horizontal = 13.dp, vertical = 8.dp)
     Row(base, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -135,7 +135,7 @@ private fun LiveDanmakuCapsule(comment: Comment) {
     val authorColor = if (comment.vip) SakuraPink else accent
     val hasAvatar = comment.avatar.isNotBlank()
     Row(
-        Modifier.widthIn(max = 352.dp).floatingChatCapsule(shape)
+        Modifier.widthIn(max = 352.dp).floatingGlassCard(shape)
             .padding(start = if (hasAvatar) 8.dp else 13.dp, top = 8.dp, end = 13.dp, bottom = 8.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -305,7 +305,7 @@ private fun LiveDanmakuComposerCapsule(clip: Clip, player: Playback?, dismissSig
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (result.isNotBlank()) {
             Box(
-                Modifier.floatingChatCapsule(CircleShape)
+                Modifier.floatingGlassCard(CircleShape)
                     .padding(horizontal = 11.dp, vertical = 4.dp)
             ) {
                 Text(result, color = SakuraPink, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -288,7 +288,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
     val top = -barHeight - 24.dp * navScale
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
         offset = DpOffset3D(0.dp,top,0.dp),enableMaterialBackground = false,cornerRadius = barHeight / 2) {
-        Row(Modifier.height(barHeight).clip(CircleShape).windowMaterial().padding(inset),
+        Row(Modifier.height(barHeight).windowMaterial(CircleShape).padding(inset),
             horizontalArrangement = Arrangement.spacedBy(tabGap)) {
             val item = Modifier.width(tabWidth).fillMaxHeight()
             HomeNavItem(null, R.drawable.ic_search, searching, item, navScale, textTabs) {
@@ -313,7 +313,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         offset = DpOffset3D(barWidth / 2 + 12.dp * navScale + barHeight / 2, top, 0.dp),
         enableMaterialBackground = false, cornerRadius = barHeight / 2) {
         Box(Modifier.size(barHeight),contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().clip(CircleShape).windowMaterial().choiceTarget(mine,CircleShape) {
+            Box(Modifier.fillMaxSize().windowMaterial(CircleShape).choiceTarget(mine,CircleShape) {
                 if (mine && homeState.season != null) homeState.season = null
                 else if (mine) control.reselect()
                 else {
