@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.data
 
 import android.content.SharedPreferences
+import ink.tooru.bicobico.content.FieldControl
 import ink.tooru.bicobico.content.PlaybackOptions
 import ink.tooru.bicobico.content.VideoFraming
 import ink.tooru.bicobico.content.GestureMode
@@ -152,6 +153,46 @@ class TimelineSettingsTest {
         assertEquals(AudioMode.AMBIENT,reopened.audioMode)
     }
 
+    @Test fun cinemaSlidersWorkIndependentlyAndKeepTheirValuesAcrossReopens() {
+        val prefs = preferences()
+        val opts = PlaybackOptions(prefs)
+        val sliders = FieldControl.entries.associateWith { it.sliderChange(opts) }
+        val rear = sliders.getValue(FieldControl.REAR)
+        rear(.84f)
+        sliders.getValue(FieldControl.SURROUND)(.73f)
+        rear(.94f)
+        assertEquals(.94f,opts.cinema.rear,0f)
+        assertEquals(.73f,opts.cinema.surround,0f)
+
+        opts.cinema = opts.cinema.copy(bass = true,contrast = false,compensate = false)
+        for ((control,value) in listOf(FieldControl.WIDTH to .41f,FieldControl.HEIGHT to .56f,
+            FieldControl.VOICE to .67f,FieldControl.ROOM to .22f)) {
+            sliders.getValue(control)(value)
+            assertEquals(value,control.value(opts.cinema),0f)
+        }
+        val expected = Cinema(width = .41f,surround = .73f,rear = .94f,height = .56f,
+            dialogue = .67f,room = .22f,bass = true,contrast = false,compensate = false)
+        assertEquals(expected,opts.cinema)
+        opts.save()
+        assertEquals(expected,PlaybackOptions(prefs).cinema)
+        opts.cinema = opts.cinema.defaultField()
+        rear(.32f)
+        assertEquals(Cinema(rear = .32f),opts.cinema)
+        opts.cinema = opts.cinema.copy(enabled = false)
+        rear(.64f)
+        assertEquals(Cinema(enabled = false,rear = .32f),opts.cinema)
+    }
+
+    @Test fun cinemaSliderLabelsShowTheActualAngleGainAndLevels() {
+        val mix = Cinema(width = .7f,surround = .73f,rear = .34f,height = .56f,dialogue = .67f,room = .22f)
+        assertEquals("±30°",FieldControl.WIDTH.label(mix))
+        assertEquals("135%",FieldControl.REAR.label(mix))
+        assertEquals("73%",FieldControl.SURROUND.label(mix))
+        assertEquals("56%",FieldControl.HEIGHT.label(mix))
+        assertEquals("67%",FieldControl.VOICE.label(mix))
+        assertEquals("22%",FieldControl.ROOM.label(mix))
+    }
+
     @Test fun nativeModeKeepsBoostAndBalanceAcrossReopens() {
         val prefs = preferences()
         prefs.edit().putString("audioMode",AudioMode.NATIVE.name).putFloat("volume",2.5f).apply()
@@ -249,6 +290,38 @@ class TimelineSettingsTest {
         assertEquals(SoundTuning.flat,reset.sound.tuning)
         reset.audioMode = AudioMode.OBJECT
         assertEquals(SoundPreset.ANIME,reset.sound.preset)
+    }
+
+    @Test fun legacySharedCinemaAndBalanceSeedIndependentModesAndRejectLateEvents() {
+        val prefs = preferences()
+        prefs.edit().putString("audioBalance","OFF").putFloat("cinemaRear",.28f).apply()
+        val opts = PlaybackOptions(prefs)
+        for (mode in AudioMode.entries) {
+            opts.audioMode = mode
+            assertEquals(AudioBalance.OFF,opts.balance)
+        }
+        opts.audioMode = AudioMode.AMBIENT
+        val slide = FieldControl.REAR.sliderChange(opts)
+        slide(.65f)
+        opts.balance = AudioBalance.NORMALIZE
+        opts.audioMode = AudioMode.OBJECT
+        slide(.91f)
+        assertEquals(.28f,opts.cinema.rear,0f)
+        opts.save()
+        val restored = PlaybackOptions(prefs)
+        assertEquals(.28f,restored.cinema.rear,0f)
+        assertEquals(AudioBalance.OFF,restored.balance)
+        restored.audioMode = AudioMode.AMBIENT
+        assertEquals(.65f,restored.cinema.rear,0f)
+        assertEquals(AudioBalance.NORMALIZE,restored.balance)
+        restored.resetSounds()
+        restored.save()
+        val reset = PlaybackOptions(prefs)
+        for (mode in AudioMode.entries) {
+            reset.audioMode = mode
+            assertEquals(AudioBalance.DYNAMIC,reset.balance)
+            if (mode.spatial) assertEquals(Cinema(),reset.cinema)
+        }
     }
 
     @Test fun dynamicBalanceIsTheDefaultAndSavedChoicesTakePriority() {

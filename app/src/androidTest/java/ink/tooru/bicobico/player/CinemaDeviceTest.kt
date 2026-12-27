@@ -20,26 +20,6 @@ class CinemaDeviceTest {
         }
     }
 
-    @Test fun calibrationTrackPlaysAllDirectionsMuted() {
-        val extension = SpatialAudioTrackExtension()
-        val track = buildCinemaProbe(extension)
-        try {
-            assertEquals(4,track.channelCount)
-            assertEquals(AudioTrack.SUCCESS,track.setVolume(0f))
-            val noise = cinemaNoise()
-            assertTrue(noise.any { it > 0f })
-            assertTrue(noise.takeLast(4800).all { it == 0f })
-            val heard = mutableListOf<CinemaSpeaker>()
-            kotlinx.coroutines.runBlocking {
-                streamCinemaProbe(track,PlayerAudioProcessor(null,true),CinemaSpeaker.entries,{ heard.add(it) }) { 0f }
-            }
-            assertEquals(CinemaSpeaker.entries,heard)
-            assertTrue(track.playbackHeadPosition >= 48000*12-960)
-        } finally {
-            releaseTrack(extension,track)
-        }
-    }
-
     @Test fun fourChannelTrackAcceptsProcessedPcmAndFlushDropsRoomTail() {
         val dsp = PlayerAudioProcessor(null,true)
         val format = AudioProcessor.AudioFormat(48000,2,C.ENCODING_PCM_16BIT)

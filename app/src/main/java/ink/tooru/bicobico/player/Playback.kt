@@ -947,23 +947,6 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         seekFeedback.committed(origin,t,gestureMs)
         seekRevision++
     }
-    suspend fun testCinema(speakers: List<CinemaSpeaker>, compare: Boolean, highlight: (CinemaSpeaker) -> Unit) {
-        val panel = requireNotNull(entity)
-        val dsp = requireNotNull(processor)
-        check(theater && !closed && ready && foreground && !locked && !ended && !inputPause.active)
-        val token = Any()
-        if (inputPause.acquire(token,exo?.playWhenReady == true)) pause()
-        try {
-            playCinemaProbe(panel,dsp,compare,speakers,highlight) {
-                if (closed || !foreground || locked || ended || error != null || exo?.playWhenReady == true) null
-                else if (muted) 0f else volume.coerceIn(0f,1f)
-            }
-        } finally {
-            if (inputPause.release(token) && !closed && autoplay && !ended && error == null) {
-                if (foreground) play() else resumeOnStart = true
-            }
-        }
-    }
 
     fun pauseForGuide(token: Any, manual: Boolean = false): Boolean {
         if (closed || !foreground || !ready || locked || ended ||

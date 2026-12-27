@@ -5,14 +5,14 @@ import kotlin.math.*
 
 internal data class Cinema(
     val enabled: Boolean = true,
-    val width: Float = .7f,
-    val surround: Float = .4f,
+    val width: Float = .65f,
+    val surround: Float = .25f,
     val dialogue: Float = .25f,
-    val room: Float = .15f,
+    val room: Float = .06f,
     val bass: Boolean = false,
     val compensate: Boolean = true,
-    val rear: Float = .65f,
-    val height: Float = .4f,
+    val rear: Float = .34f,
+    val height: Float = .20f,
     val contrast: Boolean = true
 ) {
     // Keep stored slider positions, but give quiet surrounds enough headroom to be audible.
@@ -48,11 +48,11 @@ internal data class CinemaDirection(
 }
 
 // The rear center is a phantom image. LFE goes directly to W.
-internal enum class CinemaSpeaker(val label: String, val azimuth: Float, val high: Boolean = false) {
-    FL("左前",30f), C("正前",0f), FR("右前",-30f),
-    SR("右侧",-90f), BR("右后",-145f), BC("正后",180f), BL("左后",145f), SL("左侧",90f),
-    TFL("左前上",45f,true), TFR("右前上",-45f,true),
-    TBR("右后上",-135f,true), TBL("左后上",135f,true);
+internal enum class CinemaSpeaker(val azimuth: Float, val high: Boolean = false) {
+    FL(30f), C(0f), FR(-30f),
+    SR(-90f), BR(-145f), BC(180f), BL(145f), SL(90f),
+    TFL(45f,true), TFR(-45f,true),
+    TBR(-135f,true), TBL(135f,true);
 
     fun angle(settings: Cinema) = when (this) {
         FL -> settings.frontAngle
@@ -60,13 +60,6 @@ internal enum class CinemaSpeaker(val label: String, val azimuth: Float, val hig
         else -> azimuth
     }
 
-    fun gain(settings: Cinema) = when (this) {
-        BL, BR, BC -> settings.bedGain*settings.rearTrim
-        SL, SR -> settings.bedGain
-        C -> settings.centerGain*.8f
-        FL, FR -> 1f
-        else -> settings.height
-    }
 }
 
 /** Single-clock, first-order AmbiX (ACN/SN3D W,Y,Z,X). PICO performs the binaural decode. */
@@ -173,27 +166,6 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         if (peak*limiter > ceiling) limiter = ceiling/peak
         val gain = level*limiter
         for (i in 0..3) out.putShort((field[i]*gain).roundToInt().toShort())
-    }
-
-    // Route the same noise through the selected speaker's orientation and live trim.
-    fun probe(out: ByteBuffer, settings: Cinema, direction: CinemaDirection,
-              speaker: CinemaSpeaker, noise: FloatArray, start: Int, frames: Int, compare: Boolean = false) {
-        aim(direction,settings)
-        val gain = if (compare) 1f else speaker.gain(settings)
-        val room = if (compare) 0f else settings.room
-        for (i in start until start+frames) {
-            speakers.fill(0f)
-            val direct = noise[i]*gain
-            val wall = echo(walls,1f)
-            val side = echo(walls,.54f)
-            walls[cursor] = direct*.35f + wall*room*.38f
-            if (++cursor == size) cursor = 0
-            speakers[CinemaSpeaker.BC.ordinal] = wall*room*.6f
-            speakers[CinemaSpeaker.SL.ordinal] = side*room*.2f
-            speakers[CinemaSpeaker.SR.ordinal] = echo(walls,.61f)*room*.2f
-            speakers[speaker.ordinal] += direct
-            write(out,1f,0f)
-        }
     }
 
     private fun tap(line: FloatArray, offset: Int): Float {

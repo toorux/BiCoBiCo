@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import com.pico.spatial.ui.design.PicoTheme
+import ink.tooru.bicobico.content.CinemaSliders
 import ink.tooru.bicobico.content.PlaybackOptions
 import ink.tooru.bicobico.content.ManualTuning
 import ink.tooru.bicobico.platform.LaunchActivity
@@ -178,6 +179,43 @@ class CinemaSettingsDeviceTest {
                 collect(root)
                 assertEquals(listOf("低音","厚度","人声清晰度","高频明亮度","立体声宽度","左右平衡","虚拟低音",
                     "超低音","低音","鼓点力度","中低音","人声厚度","中音","人声清晰","中高音","高音","空气感"),names)
+            }
+        }
+    }
+
+    @Test fun narrowPanelShowsAllSixSlidersInSeparateRows() {
+        val ready = CountDownLatch(1)
+        lateinit var panel: ComposeView
+        ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val opts = PlaybackOptions(activity.getSharedPreferences("cinema-layout-test",0))
+                panel = ComposeView(activity).apply {
+                    alpha = 0f
+                    setContent {
+                        PicoTheme {
+                            Column(Modifier.onGloballyPositioned { ready.countDown() }) {
+                                CinemaSliders(opts)
+                            }
+                        }
+                    }
+                }
+                val width = (224 * activity.resources.displayMetrics.density).roundToInt()
+                activity.addContentView(panel,ViewGroup.LayoutParams(width,ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            assertTrue("Cinema settings did not lay out",ready.await(8,TimeUnit.SECONDS))
+            scenario.onActivity {
+                val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
+                val sliders = mutableListOf<SemanticsNode>()
+                fun collect(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsProperties.ContentDescription) != null) sliders.add(node)
+                    node.children.forEach(::collect)
+                }
+                collect(root)
+                assertEquals(listOf("前方开角","环绕强度","后方增益","天空声道","人声增强","房间混响"),
+                    sliders.map { it.config[SemanticsProperties.ContentDescription].single() })
+                val bounds = sliders.map { it.boundsInRoot }
+                assertTrue(bounds.all { it.width > 0 && it.height > 0 })
+                assertTrue(bounds.zipWithNext().all { (above,below) -> above.bottom <= below.top })
             }
         }
     }

@@ -8,6 +8,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CinemaTest {
+    @Test fun resetRestoresAllCinemaSettingsWithoutEnablingOrDisablingCinema() {
+        for (enabled in listOf(false,true)) {
+            val tuned = Cinema(enabled = enabled,width = 0f,surround = 1f,dialogue = .8f,
+                room = .85f,bass = true,compensate = false,rear = .1f,height = .9f,contrast = false)
+            val defaults = tuned.defaultField()
+            assertEquals(Cinema(enabled = enabled),defaults)
+            assertEquals(defaults,defaults.defaultField())
+        }
+    }
+
     private fun render(samples: IntArray, frames: Int = 1, direction: CinemaDirection = CinemaDirection(),
                        settings: Cinema = Cinema()): ShortArray {
         val input = ByteBuffer.allocate(frames*samples.size*2).order(ByteOrder.nativeOrder())
@@ -156,43 +166,18 @@ class CinemaTest {
         assertTrue((1 until 4800).all { voice.getShort(it*8).toInt()==0 })
     }
 
-    @Test fun calibrationUsesSpeakerTrimsWithFourElevatedSpeakers() {
-        val probe = floatArrayOf(8000f)
-        val directions = CinemaSpeaker.entries.map { speaker ->
-            val out = ByteBuffer.allocate(8)
-            CinemaEncoder(48000,1).probe(out,Cinema(),CinemaDirection(),speaker,probe,0,1)
-            assertEquals(8000f*speaker.gain(Cinema()),out.getShort(0).toFloat(),1f)
-            val y = out.getShort(2).toInt()
-            val z = out.getShort(4).toInt()
-            val x = out.getShort(6).toInt()
-            assertEquals(speaker.high,z>0)
-            if (speaker.label.startsWith("左")) assertTrue(y>0)
-            if (speaker.label.startsWith("右")) assertTrue(y<0)
-            if ("后" in speaker.label) assertTrue(x<0)
-            if ("前" in speaker.label) assertTrue(x>0)
-            Triple(x,y,z)
-        }
-        assertEquals(12,directions.distinct().size)
-        assertEquals(4,directions.count { it.third > 0 })
-    }
-
-    @Test fun auditionAndFilmShareRearTrimAndCenterStaysPut() {
-        fun probe(s: CinemaSpeaker, mix: Cinema): Int {
-            val buffer = ByteBuffer.allocate(8)
-            CinemaEncoder(48000,1).probe(buffer,mix,CinemaDirection(),s,floatArrayOf(4000f),0,1)
-            return buffer.getShort(0).toInt()
-        }
-        val min = Cinema(rear = 0f)
-        val max = Cinema(rear = 1f)
+    @Test fun rearTrimScalesTheMovieBedWithoutChangingCenterOrFront() {
         val back = intArrayOf(0,0,0,0,4000,0)
-        for (mix in listOf(min,Cinema(),max)) {
+        val center = intArrayOf(0,0,4000,0,0,0)
+        val front = intArrayOf(4000,0,0,0,0,0)
+        for (mix in listOf(Cinema(rear = 0f),Cinema(),Cinema(rear = 1f))) {
             val movie = render(back,settings = mix)
-            assertEquals(movie[0].toFloat(),probe(CinemaSpeaker.BL,mix)*.87f,1f)
+            assertEquals(4000f*mix.bedGain*mix.rearTrim*.87f,movie[0].toFloat(),1f)
+            assertArrayEquals(render(center),render(center,settings = mix))
+            assertArrayEquals(render(front),render(front,settings = mix))
         }
-        assertEquals(probe(CinemaSpeaker.FL,min),probe(CinemaSpeaker.FL,max))
-        assertEquals(0,probe(CinemaSpeaker.TBR,Cinema(height = 0f)))
-        assertTrue(probe(CinemaSpeaker.BC,max)>5*probe(CinemaSpeaker.BC,min))
-        assertTrue(Cinema().rearTrim > 2f)
+        assertEquals(1.35f,Cinema().rearTrim,.001f)
+        assertEquals(2.125f,Cinema(rear = .65f).rearTrim,.001f)
     }
 
     @Test fun peaksStayBoundedAcrossLayouts() {

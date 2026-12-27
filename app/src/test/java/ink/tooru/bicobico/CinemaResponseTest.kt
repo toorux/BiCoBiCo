@@ -25,38 +25,53 @@ class CinemaResponseTest {
         return sqrt(power/(frames-frames/2))
     }
 
-    private fun compare(speaker: CinemaSpeaker, freq: Int, gaze: CinemaPoint = forward,
+    private fun spectrum(speaker: CinemaSpeaker, freq: Int, gaze: CinemaPoint = forward,
                         settings: Cinema = Cinema()): Double {
+        // Drive one discrete movie channel, excluding reflections from the measurement.
+        val dry = settings.copy(room = 0f,height = 0f)
+        val channels = if (speaker == BC) 7 else 8
+        val index = when (speaker) {
+            FL -> 0; FR -> 1; C -> 2; BL -> 4; BR -> 5; SL,BC -> 6; SR -> 7
+            else -> error("Height channels contain only reflections")
+        }
+        val trim = when (speaker) {
+            BL,BR,BC -> dry.bedGain*dry.rearTrim
+            SL,SR -> dry.bedGain
+            C -> dry.centerGain*.8f
+            FL,FR -> .5f // The movie encoder sends half of each main channel to the field.
+            else -> error("Not a discrete channel")
+        }
         val src = tone(freq,48000)
+        val input = ByteBuffer.allocate(src.size*channels*2)
+        for (i in src.indices) input.putShort((i*channels+index)*2,src[i].roundToInt().toShort())
         val out = ByteBuffer.allocate(src.size*8)
-        CinemaEncoder(48000,1).probe(out,settings,CinemaDirection(gaze = gaze),
-            speaker,src,0,src.size,compare = true)
-        return rms(out)
+        CinemaEncoder(48000,channels).encode(input,out,dry,CinemaDirection(gaze = gaze))
+        return rms(out)/trim
     }
 
     @Test fun threeDirectionsDifferInSpectrumOnBothSides() {
         for ((front,side,rear) in listOf(listOf(FL,SL,BL),listOf(FR,SR,BR))) {
-            val a = compare(front,4200)
-            val b = compare(side,4200)
-            val c = compare(rear,4200)
+            val a = spectrum(front,4200)
+            val b = spectrum(side,4200)
+            val c = spectrum(rear,4200)
             assertTrue(a > b && b > c)
-            assertTrue(compare(rear,8100) > compare(side,8100))
-            assertTrue(compare(front,8100) > compare(side,8100))
+            assertTrue(spectrum(rear,8100) > spectrum(side,8100))
+            assertTrue(spectrum(front,8100) > spectrum(side,8100))
             for (speaker in listOf(front,side,rear,BC,C)) for (hz in listOf(250,1000,4200,8100)) {
-                val turn = 20*log10(compare(speaker,hz,away)/compare(speaker,hz))
+                val turn = 20*log10(spectrum(speaker,hz,away)/spectrum(speaker,hz))
                 assertTrue("$speaker $hz Hz changed by $turn dB",abs(turn) < 1.6)
             }
-            assertEquals(compare(front,250),compare(rear,250),8.0)
+            assertEquals(spectrum(front,250),spectrum(rear,250),8.0)
             println("$front $side $rear 4.2 kHz RMS $a $b $c")
         }
     }
 
-    @Test fun comparisonIgnoresTrimsAndRoomAndCanBypassContrast() {
+    @Test fun drySpectrumCanBypassContrastForEveryDiscreteDirection() {
         val off = Cinema(contrast = false,rear = 1f,room = 1f,surround = 0f)
-        for (s in CinemaSpeaker.entries) assertEquals(compare(FL,4200,settings = off),
-            compare(s,4200,settings = off),.01)
-        assertEquals(compare(BL,4200),compare(BL,4200,settings = Cinema(rear = 0f,room = 1f)),.01)
-        assertEquals(compare(BL,4200),compare(BR,4200),.01)
+        for (s in CinemaSpeaker.entries.filterNot { it.high }) assertEquals(spectrum(FL,4200,settings = off),
+            spectrum(s,4200,settings = off),1.0)
+        assertEquals(spectrum(BL,4200),spectrum(BL,4200,settings = Cinema(rear = 0f,room = 1f)),1.0)
+        assertEquals(spectrum(BL,4200),spectrum(BR,4200),.01)
     }
 
     @Test fun lowShelfCoversFrontSurroundAndLfeWithoutLiftingSpeechBand() {
@@ -94,6 +109,7 @@ class CinemaResponseTest {
             return out
         }
         val wet = impulse(Cinema())
+        val previous = impulse(Cinema(width = .7f,surround = .4f,room = .15f,rear = .65f,height = .4f))
         val dry = impulse(Cinema(room = 0f))
         val wallOnly = impulse(Cinema(surround = 0f))
         assertEquals(10000.0,wet.getShort(0).toDouble(),5.0)
@@ -101,7 +117,12 @@ class CinemaResponseTest {
         assertTrue((1 until 4800).all { dry.getLong(it*8) == 0L })
         val rear = (1 until 4800).filter { wet.getShort(it*8)*wet.getShort(it*8+6) < 0 }
         assertTrue(rear.first() in 700..1100)
-        assertTrue(rear.maxOf { abs(wet.getShort(it*8).toInt()) } in 650..1800)
+        fun rearPeak(buffer: ByteBuffer) = (1 until 4800)
+            .filter { buffer.getShort(it*8)*buffer.getShort(it*8+6) < 0 }
+            .maxOf { abs(buffer.getShort(it*8).toInt()) }
+        assertEquals(previous.getShort(0),wet.getShort(0))
+        assertTrue(rearPeak(previous) in 650..1800)
+        assertTrue(rearPeak(wet) in 150..350)
         assertTrue(rear.any { wet.getShort(it*8+2) > 50 })
         assertTrue(rear.any { wet.getShort(it*8+2) < -50 })
         assertTrue(rear.any { wet.getLong(it*8) != wallOnly.getLong(it*8) })

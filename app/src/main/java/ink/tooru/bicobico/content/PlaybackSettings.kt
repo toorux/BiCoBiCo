@@ -709,7 +709,8 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                             modeSound.cinema = modeSound.cinema.copy(enabled = it)
                         }
                         if (mix.enabled) {
-                            CinemaTestPanel(p?.takeIf { it.theater && active && !it.ended },mix) { modeSound.cinema = it }
+                            CinemaSliders(opts)
+                            Separator()
                             Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱。") {
                                 modeSound.cinema = modeSound.cinema.copy(contrast = it)
                             }
@@ -717,6 +718,8 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                                 modeSound.cinema = modeSound.cinema.copy(bass = it)
                             }
                             Setting("音量补偿",mix.compensate) { modeSound.cinema = modeSound.cinema.copy(compensate = it) }
+                            Separator()
+                            ResetCinema(modeSound)
                         }
                     }
                 }
