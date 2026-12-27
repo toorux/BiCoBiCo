@@ -19,21 +19,23 @@ import ink.tooru.bicobico.R
 import ink.tooru.bicobico.data.*
 import ink.tooru.bicobico.domain.model.*
 import ink.tooru.bicobico.ui.SearchScreen
+import ink.tooru.bicobico.ui.SearchEvent
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
 @Composable
-internal fun SearchPage(account: Account,prefs: SharedPreferences,open: (Clip) -> Unit,initialTerm: String,close: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(SearchKind.VIDEO) }
-    var order by remember { mutableStateOf("") }
+internal fun SearchPage(account: Account,prefs: SharedPreferences,open: (Clip) -> Unit,request: SearchRequest,close: () -> Unit) {
+    val initialTerm = request.term
+    var text by request.text
+    var query by request.query
+    var kind by request.kind
+    var order by request.order
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var history by remember(prefs) {
         val saved = runCatching { JSONArray(prefs.getString("searches","[]")) }.getOrNull() ?: JSONArray()
         mutableStateOf(List(saved.length()) { saved.optString(it) })
     }
-    var revision by remember { mutableIntStateOf(0) }
+    var revision by request.revision
     val focus = LocalFocusManager.current
     fun save(items: List<String>) {
         history = items
@@ -49,7 +51,7 @@ internal fun SearchPage(account: Account,prefs: SharedPreferences,open: (Clip) -
         save((listOf(term)+history).distinct().take(18))
     }
     LaunchedEffect(initialTerm) {
-        if (initialTerm.isNotBlank()) submit(initialTerm)
+        if (revision == 0 && initialTerm.isNotBlank()) submit(initialTerm)
     }
     LaunchedEffect(text,query) {
         suggestions = emptyList()
@@ -105,7 +107,7 @@ internal fun SearchPage(account: Account,prefs: SharedPreferences,open: (Clip) -
                     }
                 }
             }
-            key(query,kind,order,revision) { SearchScreen(account,query,kind,order,open) }
+            key(query,kind,order,revision) { SearchScreen(account,request,SearchEvent.Submit(query,kind,order,revision),open) }
         }
     }
 }

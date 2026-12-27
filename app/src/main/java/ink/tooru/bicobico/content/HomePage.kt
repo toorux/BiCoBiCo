@@ -356,7 +356,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
             }) {
                 if (search != null) key(account.revision,search) {
                     val searches = context.getSharedPreferences(viewingPreferences(account.recommendationId),0)
-                    SearchPage(account,searches,inspect,search.term) { navigation.search = null }
+                    SearchPage(account,searches,inspect,search) { navigation.search = null }
                 } else HomeSection(section,feed,control,account,recent,inspect,navigation.playingClip?.title,showPlayer,
                     zone, { homeState.rankZone = it },
                     browse = { cards ->

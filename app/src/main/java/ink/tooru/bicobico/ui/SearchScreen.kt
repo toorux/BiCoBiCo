@@ -23,19 +23,27 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 
 @Composable
-internal fun SearchScreen(account: Account,query: String,kind: SearchKind,order: String,open: (Clip) -> Unit) {
+internal fun SearchScreen(account: Account,request: SearchRequest,submission: SearchEvent.Submit,open: (Clip) -> Unit) {
     val visit = LocalCreator.current
-    val vm: SearchViewModel = viewModel(factory = SearchViewModel.factory(account))
+    val vm: SearchViewModel = viewModel(viewModelStoreOwner = request, factory = SearchViewModel.factory(account))
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(query,kind,order) { vm.handle(SearchEvent.Submit(query,kind,order)) }
-    DisposableEffect(vm) { onDispose { vm.handle(SearchEvent.Close) } }
+    val kind = submission.kind
+    LaunchedEffect(vm,submission) { vm.handle(submission) }
+    if (state.submission != submission) return
     val (entries,more,loading,error) = state
     val hidden = account.hidden
     val visible = remember(entries,hidden) {
         if (hidden.isEmpty()) entries else entries.filterNot { it.key in hidden || "mid:${it.clip?.mid ?: it.mid}" in hidden }
     }
     PullRefresh(enabled = !loading,refreshing = loading && state.page == 1 && entries.isNotEmpty(),refresh = { vm.handle(SearchEvent.Refresh) }) {
-        val grid = refreshGrid()
+        val grid = rememberLazyGridState(vm.firstIndex,vm.firstOffset)
+        RefreshViewport(grid)
+        LaunchedEffect(grid) {
+            snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.collect { (index,offset) ->
+                vm.firstIndex = index
+                vm.firstOffset = offset
+            }
+        }
         val end = rememberPageEnd(grid, visible.size, loading && state.page == 1)
         LazyVerticalGrid(GridCells.Adaptive(when(kind) {
             SearchKind.USER -> 310.dp

@@ -235,7 +235,14 @@ internal class PlayerPanels {
 }
 
 // Each tag click is a new request, even when the previous search had the same text.
-internal class SearchRequest(val term: String = "")
+internal class SearchRequest(val term: String = "") : androidx.lifecycle.ViewModelStoreOwner {
+    override val viewModelStore = androidx.lifecycle.ViewModelStore()
+    val text = mutableStateOf("")
+    val query = mutableStateOf("")
+    val kind = mutableStateOf(ink.tooru.bicobico.domain.model.SearchKind.VIDEO)
+    val order = mutableStateOf("")
+    val revision = mutableIntStateOf(0)
+}
 
 internal class HomeState(val revision: Int) {
     var initialized = false
@@ -297,7 +304,14 @@ internal class HomeNavigation {
             snapshotFlow { homeResumed && !homeHidden }.first { it }
         } == true
     }
-    var search by mutableStateOf<SearchRequest?>(null)
+    private var currentSearch by mutableStateOf<SearchRequest?>(null)
+    var search: SearchRequest?
+        get() = currentSearch
+        set(value) {
+            if (currentSearch === value) return
+            currentSearch?.viewModelStore?.clear()
+            currentSearch = value
+        }
     var playingClip by mutableStateOf<Clip?>(null)
     var homeMaskDismissed by mutableStateOf(false)
     var homeHidden by mutableStateOf(false)
