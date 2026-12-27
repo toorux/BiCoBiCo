@@ -304,7 +304,7 @@ internal fun PlayerTools(
             } else {
                 Column(surface.width(controls.width.dp).padding(horizontal = if (controls.width < 350) 8.dp else 12.dp)
                     .padding(top = 7.dp,bottom = if (live) 7.dp else 0.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                    ShortcutRow(controls,render) { PlayButton(p,active,loading) }
+                    ShortcutRow(controls,render,mode.liveWindow) { PlayButton(p,active,loading) }
                     if (mode.panorama) ShortcutButtons(controls.grid,render)
                     if (!live) Timeline(p,width = 0,compact = true,modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
                 }

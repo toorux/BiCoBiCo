@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.content
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -23,12 +24,14 @@ import ink.tooru.bicobico.content.PlayerAction.SETTINGS
 import kotlinx.coroutines.delay
 
 internal class ShortcutPreferences(private val prefs: SharedPreferences, val mode: ShortcutMode) {
-    var order by mutableStateOf(mode.decode(prefs.getString(mode.key,null)))
+    private val key = if (mode.liveWindow) mode.key + ".row" else mode.key
+    var order by mutableStateOf(if (mode.liveWindow && !prefs.contains(key))
+        mode.restoreLiveRow(prefs.getString(mode.key,null)) else mode.decode(prefs.getString(key,null)))
         private set
 
     fun save(next: ShortcutOrder) {
         order = next
-        prefs.edit().putString(mode.key,next.encode()).apply()
+        prefs.edit().putString(key,next.encode()).apply()
     }
 }
 
@@ -86,26 +89,33 @@ internal fun shortcutRenderer(
 }
 
 @Composable
-internal fun ShortcutRow(layout: ShortcutLayout, render: @Composable (PlayerAction) -> Unit, play: @Composable () -> Unit) {
+internal fun ShortcutRow(layout: ShortcutLayout, render: @Composable (PlayerAction) -> Unit,
+                         liveWindow: Boolean = false, play: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
-        ShortcutSide(layout.left,true,render)
+        ShortcutSide(layout.left,true,liveWindow,render)
         play()
-        ShortcutSide(layout.right,false,render)
+        ShortcutSide(layout.right,false,liveWindow,render)
     }
 }
 
 // Keep a contiguous group of transport keys next to Play without changing the saved order.
 @Composable
-private fun RowScope.ShortcutSide(items: List<PlayerAction>, left: Boolean, render: @Composable (PlayerAction) -> Unit) {
+private fun RowScope.ShortcutSide(items: List<PlayerAction>, left: Boolean, liveWindow: Boolean,
+                                  render: @Composable (PlayerAction) -> Unit) {
     val middle = if (left) items.indexOfLast { !it.transport } + 1
         else items.indexOfFirst { !it.transport }.let { if (it < 0) items.size else it }
     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
         items.forEachIndexed { index, action ->
             if (index == middle) Spacer(Modifier.weight(1f))
-            if (!left || index > 0) Spacer(Modifier.width(3.dp))
+            if (liveWindow) {
+                val divider = if (left) PlayerAction.FORMAT else PlayerAction.FOCUS
+                if (index > 0 && action == divider) {
+                    Spacer(Modifier.padding(horizontal = 3.dp).width(1.dp).height(18.dp).background(primary.copy(.14f)))
+                }
+            } else if (!left || index > 0) Spacer(Modifier.width(3.dp))
             key(action) { render(action) }
         }
-        if (left) Spacer(Modifier.width(3.dp))
+        if (left && !liveWindow) Spacer(Modifier.width(3.dp))
         if (middle == items.size) Spacer(Modifier.weight(1f))
     }
 }
@@ -160,10 +170,11 @@ internal fun ShortcutEditor(
         layout.hasMore -> "「更多」"
         else -> "右侧面板下方"
     }
-    fun hint(action: PlayerAction) = when (action) {
-        layout.fixedExit -> "聚焦时固定显示退出"
-        !in available -> "当前不可用"
-        in layout.overflow -> "显示在$destination"
+    fun hint(action: PlayerAction) = when {
+        action == layout.fixedExit -> "聚焦时固定显示退出"
+        mode.liveWindow && action !in order.left && action !in order.right -> null
+        action !in available -> "当前不可用"
+        action in layout.overflow -> "显示在$destination"
         else -> null
     }
     Column(Modifier.fillMaxWidth(),verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -171,9 +182,11 @@ internal fun ShortcutEditor(
             Text(mode.title + "快捷按钮", Modifier.weight(1f), color = primary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             ShortcutText("恢复默认",enabled = order != mode.defaults) { save(mode.defaults) }
         }
-        SettingHint(if (mode.panorama) "底栏放不下的按钮会显示在第二行。调整后自动保存。"
-            else "实时转 3D 和播放设置固定在底栏。其余未在底栏显示的按钮放在右侧面板下方，聚焦时收进「更多」。",
-            Modifier.padding(horizontal = 4.dp))
+        SettingHint(when {
+            mode.panorama -> "底栏放不下的按钮会显示在第二行。调整后自动保存。"
+            mode.liveWindow -> "直播按钮常驻底栏。移除的按钮可以在下方重新添加。"
+            else -> "实时转 3D 和播放设置固定在底栏。其余未在底栏显示的按钮放在右侧面板下方，聚焦时收进「更多」。"
+        },Modifier.padding(horizontal = 4.dp))
         listOf(true,false).forEach { left ->
             val side = if (left) order.left else order.right
             Group(if (left) "播放键左侧" else "播放键右侧") {

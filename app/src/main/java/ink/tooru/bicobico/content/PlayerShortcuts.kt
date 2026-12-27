@@ -69,6 +69,7 @@ internal class ShortcutGrid(actions: List<PlayerAction>) {
 }
 
 internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
+    val liveWindow = live && !panorama
     val key = "playerShortcuts." + (if (panorama) "panorama." else "window.") + if (live) "live" else "video"
     val title = (if (panorama) "全景" else "") + if (live) "直播" else "点播"
     // Only editable shortcuts are persisted. Ignore older placements of the fixed buttons.
@@ -85,7 +86,7 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
     }
     val defaults = when {
         panorama -> ShortcutOrder(listOf(VOLUME, FORMAT, PACKING, BACK), listOf(FORWARD, QUALITY, RECONNECT))
-        live -> ShortcutOrder(listOf(HOME, VOLUME, QUALITY), listOf(RECONNECT, DANMAKU))
+        live -> ShortcutOrder(listOf(HOME, VOLUME, FORMAT, QUALITY), listOf(RECONNECT, DANMAKU, FOCUS))
         else -> ShortcutOrder(listOf(HOME, VOLUME, QUALITY, PREVIOUS, BACK), listOf(FORWARD, NEXT, SPEED, DANMAKU))
     }.let { order -> ShortcutOrder(order.left.filter { it in actions }, order.right.filter { it in actions }) }
 
@@ -98,10 +99,31 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
         return ShortcutOrder(read(value.substringBefore('|')), read(value.substringAfter('|')))
     }
 
+    // Older live orders only listed the main row. Bring the former panel actions
+    // back to their respective sides without disturbing the user's button order.
+    fun restoreLiveRow(value: String?): ShortcutOrder {
+        val saved = decode(value)
+        val placed = saved.left + saved.right
+        return ShortcutOrder(saved.left + defaults.left.filterNot { it in placed },
+            saved.right + defaults.right.filterNot { it in placed })
+    }
+
     fun layout(windowWidth: Int, order: ShortcutOrder, home: Boolean, navigation: Boolean, focused: Boolean): ShortcutLayout {
+        if (liveWindow) {
+            // Live controls stay together even when a portrait stream is narrower than the bar.
+            // The side windows already stop at the picture edge when the bar overhangs.
+            val exit = FOCUS.takeIf { focused }
+            fun visible(side: List<PlayerAction>) = side.filter { it in actions && (it != HOME || home) && it != exit }
+            val left = visible(order.left).toMutableList()
+            val quality = left.indexOf(QUALITY)
+            left.add(if (quality < 0) left.size else quality + 1, STEREO)
+            val right = visible(order.right) + listOfNotNull(exit, SETTINGS)
+            val width = (windowWidth * .8f).roundToInt().coerceIn(if (home) 500..560 else 448..520)
+            val minimum = 24 + 46 + 2 * (maxOf(left.size,right.size) * ShortcutGrid.ICON_BUTTON + 7)
+            return ShortcutLayout(maxOf(width,minimum),left,right,emptyList(),exit)
+        }
         val width = when {
             panorama -> if (live) 448 else 528 // Full Space has no flat window edge to fit.
-            live -> (windowWidth * .8f).roundToInt().coerceIn(544,560).coerceAtMost(windowWidth)
             else -> (windowWidth * .8f).roundToInt().coerceIn(600,640).coerceAtMost(windowWidth)
         }
         val slots = when {
@@ -139,7 +161,6 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
                     PREVIOUS, NEXT -> transportSlots >= 1
                     BACK, FORWARD -> transportSlots >= (if (navigation) 2 else 1)
                     SPEED -> limit > transportSlots + 1
-                    RECONNECT -> limit >= 2
                     else -> true
                 }
             }.take(limit)

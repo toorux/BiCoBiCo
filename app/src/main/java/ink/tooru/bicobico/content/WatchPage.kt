@@ -610,7 +610,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         if (saved != null && saved != restored) prefs.edit().putInt(profile.key,restored).apply()
         mutableIntStateOf(restored)
     }
-    val detachedBar = opts.autoHideControls
+    val detachedBar = !source.live && opts.autoHideControls
     val layout = PlayerSize.fit(panels.focusHeight ?: pictureHeight,aspect,detachedBar)
     val portrait = sourceAspect < 1f || aspect < 1f
     val belowPicture = detachedBar || !panels.locked

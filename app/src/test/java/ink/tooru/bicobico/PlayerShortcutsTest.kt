@@ -40,7 +40,7 @@ class PlayerShortcutsTest {
                 assertEquals(empty,right.remove(action))
                 assertTrue(action in mode.layout(360,left,true,true,false).left)
                 assertTrue(action in mode.layout(360,right,true,true,false).right)
-                assertTrue(action in mode.layout(360,empty,true,true,false).overflow)
+                assertEquals(!mode.liveWindow,action in mode.layout(360,empty,true,true,false).overflow)
             }
         }
     }
@@ -69,7 +69,7 @@ class PlayerShortcutsTest {
             assertEquals(listOf(DANMAKU,SETTINGS),custom.right)
             val cleared = mode.layout(320,empty,true,true,true)
             assertEquals(listOf(STEREO),cleared.left)
-            assertEquals(listOf(FOCUS,SETTINGS,MORE),cleared.right)
+            assertEquals(if (mode.live) listOf(FOCUS,SETTINGS) else listOf(FOCUS,SETTINGS,MORE),cleared.right)
             assertFalse(STEREO in mode.actions || SETTINGS in mode.actions)
         }
     }
@@ -122,10 +122,6 @@ class PlayerShortcutsTest {
         assertEquals(listOf(FOCUS,SETTINGS,MORE),crowded.right.takeLast(3))
         assertEquals(0,crowded.sidePanelHeight)
         assertEquals(360,crowded.commentHeight(360,false))
-        val live = ShortcutMode(true,false)
-        val stream = live.layout(920,live.defaults,true,false,true)
-        assertTrue(stream.hasMore)
-        assertEquals(listOf(FORMAT),stream.overflow)
     }
 
     @Test fun focusRespectsCustomOrderAndKeepsRemovedShortcutsInMore() {
@@ -153,18 +149,44 @@ class PlayerShortcutsTest {
     }
 
     @Test fun moreKeepsCustomizeWithoutHidingAnyExplicitShortcut() {
+        val custom = video.decode("VOLUME,FORMAT,QUALITY,BACK,SUBTITLES|FORWARD,DANMAKU,SPEED")
+        val focused = video.layout(920,custom,false,false,true)
+        assertTrue(focused.overflow.isEmpty())
+        assertEquals(listOf(CUSTOMIZE),focused.grid.rows.single())
+        assertEquals(listOf(FOCUS,SETTINGS,MORE),focused.right.takeLast(3))
+        assertTrue(FORMAT in focused.left)
+    }
+
+    @Test fun liveKeepsOneRowAndFullChatHeightInAndOutOfFocus() {
         val live = ShortcutMode(true,false)
-        for (custom in listOf(live.decode("HOME,VOLUME,QUALITY,FORMAT|RECONNECT,DANMAKU"),
-                live.decode("HOME,VOLUME,QUALITY,RECONNECT|DANMAKU,FORMAT"))) {
-            val focused = live.layout(920,custom,true,false,true)
-            assertTrue(focused.overflow.isEmpty())
-            assertEquals(listOf(CUSTOMIZE),focused.grid.rows.single())
-            assertEquals(listOf(FOCUS,SETTINGS,MORE),focused.right.takeLast(3))
-            assertTrue(FORMAT in focused.left || FORMAT in focused.right)
-            val normal = live.layout(920,custom,true,false,false)
-            assertTrue(FORMAT in normal.left || FORMAT in normal.right)
-            assertFalse(normal.hasMore)
+        for (focused in listOf(false,true)) for (home in listOf(false,true)) {
+            for (width in listOf(320,480,544,640,920,2700)) {
+                val row = live.layout(width,live.defaults,home,false,focused)
+                assertEquals(listOfNotNull(HOME.takeIf { home },VOLUME,FORMAT,QUALITY,STEREO),row.left)
+                assertEquals(listOf(RECONNECT,DANMAKU,FOCUS,SETTINGS),row.right)
+                assertTrue(row.overflow.isEmpty() && row.grid.rows.isEmpty())
+                assertFalse(row.hasMore)
+                assertEquals(0,row.sidePanelHeight)
+                assertEquals(520,row.commentHeight(520,false))
+                assertEquals(FOCUS.takeIf { focused },row.fixedExit)
+                if (width == 320) assertEquals(if (home) 500 else 448,row.width)
+                if (width == 920) assertEquals(if (home) 560 else 520,row.width)
+            }
         }
+    }
+
+    @Test fun liveRestoresOldPanelActionsAndRespectsNewEdits() {
+        val live = ShortcutMode(true,false)
+        val restored = live.restoreLiveRow("VOLUME,HOME,QUALITY|DANMAKU,RECONNECT")
+        assertEquals(listOf(VOLUME,HOME,QUALITY,FORMAT),restored.left)
+        assertEquals(listOf(DANMAKU,RECONNECT,FOCUS),restored.right)
+        assertEquals(live.defaults,live.restoreLiveRow(null))
+        assertEquals(live.defaults,live.restoreLiveRow("|"))
+        val edited = restored.remove(VOLUME).move(FORMAT,false,0)
+        val narrow = live.layout(320,live.decode(edited.encode()),true,false,true)
+        assertEquals(listOf(HOME,QUALITY,STEREO),narrow.left)
+        assertEquals(listOf(FORMAT,DANMAKU,RECONNECT,FOCUS,SETTINGS),narrow.right)
+        assertTrue(narrow.grid.rows.isEmpty())
     }
 
     @Test fun everyAvailableActionIsReachableExactlyOnceAndFitsBesideCenteredPlay() {
@@ -177,7 +199,16 @@ class PlayerShortcutsTest {
                 val all = bar.left + bar.right + bar.overflow
                 assertEquals(all.size,all.distinct().size)
                 val available = mode.actions.filterNot { (!home && it == HOME) || (!nav && it in listOf(PREVIOUS,NEXT)) }
-                val more = focused && !mode.panorama
+                val more = focused && !mode.panorama && !mode.live
+                if (mode.liveWindow) {
+                    val chosen = (order.left + order.right).filter { it in available }
+                    val expected = chosen + listOfNotNull(STEREO,SETTINGS,FOCUS.takeIf { focused })
+                    assertEquals(expected.toSet(),all.toSet())
+                    assertFalse(bar.hasMore)
+                    assertTrue(bar.grid.rows.isEmpty())
+                    assertTrue(70 + 2 * (40 * maxOf(bar.left.size,bar.right.size) + 7) <= bar.width)
+                    continue
+                }
                 val fixed = if (mode.panorama) listOf(EXIT) else listOfNotNull(STEREO,SETTINGS,MORE.takeIf { more })
                 assertEquals((available + fixed).toSet(),all.toSet())
                 assertEquals(more,bar.hasMore)
