@@ -342,6 +342,18 @@ class TimelineSettingsTest {
         assertFalse(custom.any { it.endpoint == primary.endpoint })
     }
 
+    @Test fun communityStartsEnabledAndRespectsSavedOptOut() {
+        val prefs = preferences()
+        val options = PlaybackOptions(prefs)
+        assertTrue(options.timeline.community.enabled)
+        assertTrue(enabledEndpoints(options.communitySources,options.timeline.community.enabled).isNotEmpty())
+        options.timeline = options.timeline.copy(community = options.timeline.community.copy(enabled = false))
+        options.save()
+        val reopened = PlaybackOptions(prefs)
+        assertFalse(reopened.timeline.community.enabled)
+        assertTrue(enabledEndpoints(reopened.communitySources,reopened.timeline.community.enabled).isEmpty())
+    }
+
     @Test fun communityDefaultsToNoActionAndPersistsEachModeIndependently() {
         val prefs = preferences()
         assertEquals(SkipMode.NONE,PlaybackOptions(prefs).timeline.community.mode)

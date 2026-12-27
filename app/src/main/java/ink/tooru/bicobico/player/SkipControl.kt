@@ -34,7 +34,7 @@ internal data class TimelineOptions(
     val chapters: Boolean = true,
     val top: TopBarMode = TopBarMode.AUTO,
     val official: SkipPolicy = SkipPolicy(enabled = true,mode = SkipMode.AUTO),
-    val community: SkipPolicy = SkipPolicy(),
+    val community: SkipPolicy = SkipPolicy(enabled = true),
     val preferCommunity: Boolean = false,
     val categories: Set<MarkKind> = MarkKind.entries.filter { it.category.isNotEmpty() }.toSet()
 ) {

@@ -44,7 +44,6 @@ class VideoTimelineTest {
         assertFalse(request.url.toString().contains("BV1xx411c7mD"))
         assertEquals(setOf("categories","actionTypes"),request.url.queryParameterNames)
         assertEquals(0,request.headers.size)
-        assertFalse(TimelineOptions().community.enabled)
     }
 
     @Test fun hashCollisionsAndDifferentPartsNeverLeakIntoCurrentCid() {
@@ -111,7 +110,8 @@ class VideoTimelineTest {
     }
 
     @Test fun officialNoActionKeepsBothLabelsAndManualJumpsWithoutPromptsOrSkips() {
-        val options = TimelineOptions(official = SkipPolicy(enabled = true,mode = SkipMode.NONE))
+        val options = TimelineOptions(official = SkipPolicy(enabled = true,mode = SkipMode.NONE),
+            community = SkipPolicy(enabled = false))
         val t = timeline(options)
         val control = SkipControl()
         assertEquals(listOf(chapter,op,ed),t.labelMarks)
@@ -138,8 +138,7 @@ class VideoTimelineTest {
     }
 
     @Test fun defaultCommunityModeKeepsLabelsAndManualActionsButNeverPromptsOrSkips() {
-        val options = TimelineOptions(community = SkipPolicy(enabled = true),preferCommunity = true)
-        val t = timeline(options,listOf(ad,otherOp))
+        val t = timeline(TimelineOptions(),listOf(ad,otherOp))
         val control = SkipControl()
         assertTrue(t.showTopBar)
         assertEquals(listOf(otherOp,ad),t.labelMarks)
@@ -213,7 +212,7 @@ class VideoTimelineTest {
     @Test fun autoBarRequiresAtLeastOneEnabledTimestampedLabel() {
         assertFalse(timeline(data = emptyList()).showTopBar)
         assertFalse(timeline(data = listOf(ad.copy(kind = MarkKind.FULL,start = 0,end = 0))).showTopBar)
-        assertFalse(timeline(TimelineOptions(chapters = false),listOf(chapter,ad)).showTopBar)
+        assertFalse(timeline(TimelineOptions(chapters = false,community = SkipPolicy(enabled = false)),listOf(chapter,ad)).showTopBar)
         assertFalse(timeline(enabled.copy(categories = emptySet()),listOf(ad)).showTopBar)
         for (mark in listOf(chapter,op,ed,ad,ad.copy(kind = MarkKind.HIGHLIGHT,end = ad.start))) {
             assertTrue(timeline(data = listOf(mark)).showTopBar)
