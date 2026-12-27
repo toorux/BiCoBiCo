@@ -340,10 +340,11 @@ private fun NetworkSettings() {
             save(options.copy(enabled = it))
         }
         if (options.enabled) {
-            DropdownSetting("备用 DNS",options.backup,BackupDns.entries,{ it.label }) {
+            DropdownSetting("备用 DNS",options.backup,BackupDns.entries,{ it.label },
+                hint = "自动模式按需向阿里、腾讯查询站点域名。选择「仅系统」可停用公共 DNS 回退。",
+                hintMark = "!") {
                 save(options.copy(backup = it))
             }
-            SettingHint("自动模式按需向阿里、腾讯查询站点域名。选择仅系统可停用公共 DNS 回退。")
             Setting("优先 IPv4",options.ipv4First,hint = "IPv6 不稳定时可开启。") {
                 save(options.copy(ipv4First = it))
             }

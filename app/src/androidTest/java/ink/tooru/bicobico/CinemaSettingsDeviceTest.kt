@@ -1,0 +1,144 @@
+package ink.tooru.bicobico
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewGroup
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import ink.tooru.bicobico.content.SliderSetting
+import ink.tooru.bicobico.content.SettingsSlider
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.test.core.app.ActivityScenario
+import com.pico.spatial.ui.design.PicoTheme
+import ink.tooru.bicobico.platform.LaunchActivity
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+import org.junit.Assert.*
+import org.junit.Test
+
+class CinemaSettingsDeviceTest {
+    @Test fun tapLeavesSliderAloneAndVerticalSwipeScrollsThePage() {
+        val ready = CountDownLatch(1)
+        val scroll = ScrollState(0)
+        val changes = mutableListOf<Float>()
+        lateinit var panel: ComposeView
+        ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                panel = ComposeView(activity).apply {
+                    alpha = 0f
+                    setContent {
+                        PicoTheme {
+                            Column(Modifier.height(180.dp).verticalScroll(scroll)
+                                .onGloballyPositioned { ready.countDown() }) {
+                                Spacer(Modifier.height(80.dp))
+                                SliderSetting("亮度",.5f,0f..1f) { changes.add(it) }
+                                Spacer(Modifier.height(320.dp))
+                            }
+                        }
+                    }
+                }
+                val width = (320 * activity.resources.displayMetrics.density).roundToInt()
+                activity.addContentView(panel,ViewGroup.LayoutParams(width,ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            assertTrue(ready.await(8,TimeUnit.SECONDS))
+            scenario.onActivity {
+                val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
+                fun findSlider(node: SemanticsNode): SemanticsNode? {
+                    if (node.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("亮度")) return node
+                    return node.children.firstNotNullOfOrNull(::findSlider)
+                }
+                val bounds = requireNotNull(findSlider(root)).boundsInRoot
+                // Exercise only this isolated test view, using its measured track geometry.
+                fun gesture(start: Float, dx: Float, dy: Float) {
+                    val time = SystemClock.uptimeMillis()
+                    fun send(action: Int, step: Int) {
+                        val x = bounds.left + bounds.width*(start + dx*step/6)
+                        val y = bounds.center.y + bounds.height*dy*step/6
+                        val event = MotionEvent.obtain(time,time+step*16L,action,x,y,0)
+                        try { panel.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN,0)
+                    for (i in 1..6) send(MotionEvent.ACTION_MOVE,i)
+                    send(MotionEvent.ACTION_UP,6)
+                }
+                gesture(.8f,0f,0f)
+                assertTrue(changes.isEmpty())
+                gesture(.5f,.35f,.05f)
+                assertTrue("Horizontal drag should adjust the slider",changes.lastOrNull()?.let { it > .7f } == true)
+                changes.clear()
+                gesture(.45f,.05f,-2f)
+                assertTrue("Vertical swipe changed the value",changes.isEmpty())
+            }
+            scenario.onActivity { assertTrue("Page did not scroll",scroll.value > 0) }
+        }
+    }
+
+    @Test fun hoveringOverTheTrackEnlargesOnlyTheThumbWithoutChangingTheValue() {
+        val ready = CountDownLatch(1)
+        lateinit var panel: ComposeView
+        var edits = 0
+        ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                panel = ComposeView(activity).apply {
+                    alpha = 0f
+                    setContent {
+                        PicoTheme {
+                            SettingsSlider("测试",.5f,0f..1f,"50%",
+                                Modifier.height(38.dp).onGloballyPositioned { ready.countDown() }) { edits++ }
+                        }
+                    }
+                }
+                val width = (208 * activity.resources.displayMetrics.density).roundToInt()
+                activity.addContentView(panel,ViewGroup.LayoutParams(width,ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            assertTrue(ready.await(8,TimeUnit.SECONDS))
+            // Render just this test view. Measure the solid thumb, excluding its soft shadow.
+            fun thumbHeight(): Int {
+                var height = 0
+                scenario.onActivity {
+                    val frame = Bitmap.createBitmap(panel.width,panel.height,Bitmap.Config.ARGB_8888)
+                    panel.draw(Canvas(frame))
+                    height = (0 until frame.height).count { y ->
+                        Color.alpha(frame.getPixel(frame.width/2,y)) > 180
+                    }
+                    frame.recycle()
+                }
+                return height
+            }
+            fun hover(action: Int) {
+                scenario.onActivity {
+                    val now = SystemClock.uptimeMillis()
+                    val event = MotionEvent.obtain(now,now,action,panel.width*.25f,panel.height*.5f,0)
+                    event.source = InputDevice.SOURCE_MOUSE
+                    try { panel.dispatchGenericMotionEvent(event) } finally { event.recycle() }
+                }
+            }
+            val rest = thumbHeight()
+            assertTrue("Missing thumb",rest > 0)
+            hover(MotionEvent.ACTION_HOVER_ENTER)
+            hover(MotionEvent.ACTION_HOVER_MOVE)
+            SystemClock.sleep(350)
+            val focused = thumbHeight()
+            assertTrue("Thumb height did not increase enough ($rest to $focused)",focused >= rest*1.35f)
+            hover(MotionEvent.ACTION_HOVER_EXIT)
+            SystemClock.sleep(350)
+            assertEquals(rest,thumbHeight())
+            assertEquals(0,edits)
+        }
+    }
+}

@@ -6,6 +6,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.clip
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.foundation.tooltip
+import com.pico.spatial.ui.graphics.TooltipDirection
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -70,9 +72,9 @@ import kotlin.math.roundToInt
 internal const val STEREO_TEST_HINT = "测试功能，如有不适请关闭。"
 
 @Composable
-internal fun Group(title: String,content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(title: String,hint: String? = null,content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (title.isNotEmpty()) Text(title,color = secondary,fontSize = 15.sp)
+        if (title.isNotEmpty()) SettingLabel(title,hint,heading = true)
         Column(Modifier.fillMaxWidth().background(Color.White.copy(if (primary.red > .5f) .08f else .24f),
             RoundedCornerShape(19.dp)).padding(horizontal = 12.dp,vertical = 5.dp),content = content)
     }
@@ -87,15 +89,33 @@ internal fun SettingHint(text: String, modifier: Modifier = Modifier, maxLines: 
         maxLines = maxLines,overflow = TextOverflow.Ellipsis)
 }
 
+// Only the label and its hint mark own the hover target. The control remains independent.
+@Composable
+internal fun SettingLabel(name: String, hint: String?, modifier: Modifier = Modifier, heading: Boolean = false,
+                          hintMark: String = "?") {
+    val color = if (heading) secondary else primary
+    val size = if (heading) 15.sp else 16.sp
+    if (hint.isNullOrBlank()) {
+        Text(name,modifier,color = color,fontSize = size)
+        return
+    }
+    Row(modifier.heightIn(min = 38.dp)
+        .tooltip(text = name,description = hint,direction = TooltipDirection.Left)
+        .semantics(mergeDescendants = true) { stateDescription = hint },
+        verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(name,Modifier.weight(1f,fill = false),fontSize = size,color = color)
+        Box(Modifier.size(16.dp).border(1.dp,secondary.copy(alpha = .65f),CircleShape)
+            .clearAndSetSemantics {},contentAlignment = Alignment.Center) {
+            Text(hintMark,color = secondary,fontSize = 12.sp,lineHeight = 14.sp,fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
 @Composable
 internal fun Setting(name: String,enabled: Boolean,available: Boolean = true,hint: String? = null,change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).then(if (available) Modifier.target { change(!enabled) } else Modifier).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = if (hint == null) 0.dp else 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(name,color = primary,fontSize = 16.sp)
-            if (hint != null) SettingHint(hint)
-        }
+        SettingLabel(name,hint,Modifier.weight(1f))
         Switch(checked = enabled,enabled = available,onCheckedChange = change,modifier = Modifier.size(48.dp,40.dp))
     }
 }
@@ -125,11 +145,12 @@ internal fun OptionGrid(labels: List<String>,current: Int,columns: Int,group: St
 }
 
 @Composable
-internal fun <T> DropdownSetting(name: String, current: T, options: List<T>, label: (T) -> String, change: (T) -> Unit) {
+internal fun <T> DropdownSetting(name: String, current: T, options: List<T>, label: (T) -> String,
+                                 hint: String? = null, hintMark: String = "?", change: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(50.dp).padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(name,Modifier.weight(1f),fontSize = 16.sp,color = primary)
+        SettingLabel(name,hint,Modifier.weight(1f),hintMark = hintMark)
         Box {
             Row(Modifier.height(38.dp).widthIn(min = 94.dp,max = 152.dp)
                 .background(primary.copy(.065f),RoundedCornerShape(11.dp))
@@ -171,9 +192,9 @@ private fun toolbarMenuPosition(): PopupPositionProvider {
 }
 
 @Composable
-private fun ModeSetting(name: String, content: @Composable ColumnScope.() -> Unit) {
+private fun ModeSetting(name: String, hint: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(name,Modifier.padding(start = 4.dp),fontSize = 16.sp,color = primary)
+        SettingLabel(name,hint,Modifier.padding(start = 4.dp))
         content()
     }
 }
@@ -202,12 +223,11 @@ internal fun StereoDanmakuSelector(opts: PlaybackOptions, compact: Boolean) {
 @Composable
 internal fun SliderSetting(name: String,value: Float,range: ClosedFloatingPointRange<Float>,
                           label: String = "${(value*100).roundToInt()}%",nameWidth: Dp = 46.dp,
-                          labelWidth: Dp = 48.dp,change: (Float) -> Unit) {
+                          labelWidth: Dp = 48.dp,hint: String? = null,change: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth().height(50.dp),verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(name,Modifier.width(nameWidth),fontSize = 16.sp,color = primary,maxLines = 1)
-        Slider(value = value,valueRange = range,onValueChange = change,
-            modifier = Modifier.weight(1f).height(38.dp).semantics { contentDescription = name })
+        SettingLabel(name,hint,Modifier.width(nameWidth))
+        SettingsSlider(name,value,range,label,Modifier.weight(1f).height(38.dp),change)
         Text(label,Modifier.width(labelWidth),fontSize = 14.sp,color = secondary,textAlign = TextAlign.End,maxLines = 1)
     }
 }
@@ -260,17 +280,14 @@ private fun StepSetting(name: String,value: Int,range: IntRange,step: Int,label:
 
 @Composable
 private fun SkipSettings(title: String, policy: SkipPolicy, change: (SkipPolicy) -> Unit) {
-    Setting(title,policy.enabled) { change(policy.copy(enabled = it)) }
+    Setting(title,policy.enabled,hint = if (policy.enabled && policy.mode == SkipMode.NONE)
+        "仅显示标注，可点击标签手动跳转。" else null) { change(policy.copy(enabled = it)) }
     if (!policy.enabled) return
     val modes = SkipMode.entries
     OptionGrid(modes.map { it.label },modes.indexOf(policy.mode),modes.size,title) {
         change(policy.copy(mode = modes[it]))
     }
-    if (policy.mode == SkipMode.NONE) {
-        SettingHint("仅显示标注，可点击标签手动跳转。",
-            modifier = Modifier.padding(horizontal = 4.dp,vertical = 8.dp))
-        return
-    }
+    if (policy.mode == SkipMode.NONE) return
     Setting("提前提醒",policy.early) { change(policy.copy(early = it)) }
     if (policy.early) StepSetting("提前秒数",policy.seconds,1..15,1,"${policy.seconds} 秒") {
         change(policy.copy(seconds = it))
@@ -288,7 +305,8 @@ private fun SourceEditor(sources: List<CommunitySource>, index: Int, cancel: () 
     val endpoint = remember(address) { sourceEndpoint(address) }
     val duplicate = sources.indices.any { it != index && sources[it].endpoint == endpoint }
     Column(Modifier.fillMaxWidth().padding(vertical = 9.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (source == null) "添加来源" else "编辑来源",fontSize = 16.sp,color = primary)
+        SettingLabel(if (source == null) "添加来源" else "编辑来源",
+            "填写兼容空降助手的服务地址或 /api/skipSegments 接口地址。")
         TextField(value = name,onValueChange = { name = it.lineSequence().first().take(40) },
             modifier = Modifier.fillMaxWidth(),placeholder = { Text("来源名称（可选）") })
         TextField(value = address,onValueChange = { address = it.trim() },
@@ -300,8 +318,7 @@ private fun SourceEditor(sources: List<CommunitySource>, index: Int, cancel: () 
             duplicate -> "这个地址已添加，可在来源列表中启用。"
             else -> null
         }
-        if (error == null) SettingHint("填写兼容空降助手的服务地址或 /api/skipSegments 接口地址。")
-        else Text(error.orEmpty(),color = PicoTheme.colorScheme.error,fontSize = 14.sp)
+        if (error != null) Text(error,color = PicoTheme.colorScheme.error,fontSize = 14.sp)
         Setting("启用此来源",enabled) { enabled = it }
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp,Alignment.End)) {
             Action("取消") { focus.clearFocus(); cancel() }
@@ -322,7 +339,11 @@ private fun SourceSettings(opts: PlaybackOptions) {
     fun replace(index: Int, source: CommunitySource) {
         opts.changeCommunitySources(sources.toMutableList().apply { set(index,source) })
     }
-    Group("来源") {
+    val hasBackup = sources.any { it.enabled && it.endpoint == CommunitySource.default.endpoint } &&
+        sources.any { it.enabled && it.endpoint == CommunitySource.backup.endpoint }
+    val help = "空降助手仅查询已启用的来源，不携带登录信息。" +
+        if (hasBackup) "主站查询失败时自动切换到备用站，其他来源独立查询。" else ""
+    Group("来源",help) {
         sources.forEachIndexed { index, source ->
             if (index > 0) Separator()
             if (editing == index) {
@@ -335,11 +356,7 @@ private fun SourceSettings(opts: PlaybackOptions) {
             } else {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(source.name,color = primary,fontSize = 16.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                        SettingHint(source.endpoint.toString().removeSuffix("/api/skipSegments").removePrefix("https://"),
-                            maxLines = 1)
-                    }
+                    SettingLabel(source.name,source.endpoint.toString(),Modifier.weight(1f))
                     Action("编辑",enabled = editing == null,
                         modifier = Modifier.semantics { contentDescription = "编辑来源 ${source.name}" }) { editing = index }
                     Switch(checked = source.enabled,onCheckedChange = { replace(index,source.copy(enabled = it)) },
@@ -360,7 +377,7 @@ private fun SourceSettings(opts: PlaybackOptions) {
                     sources.none { it.enabled } -> "未启用任何来源"
                     else -> "已启用 ${sources.count { it.enabled }} 个来源"
                 }
-                SettingHint(status,Modifier.weight(1f))
+                Text(status,Modifier.weight(1f),fontSize = 14.sp,color = secondary)
                 Action("添加来源",selected = true) { editing = -1 }
             }
         }
@@ -392,13 +409,18 @@ private fun TimelineSettings(opts: PlaybackOptions, openCommunitySettings: () ->
             }
         }
         Separator()
-        Row(Modifier.fillMaxWidth().height(49.dp).target { openCommunitySettings() }.padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("来源与类型",Modifier.weight(1f),color = primary,fontSize = 16.sp)
-            val count = opts.communitySources.count { it.enabled }
-            Text("${count} 个来源 · ${options.categories.size} 种类型",color = secondary,fontSize = 14.sp)
-            Box(Modifier.rotate(-90f)) { DropdownArrow(false) }
-        }
+        val count = opts.communitySources.count { it.enabled }
+        SettingsLink("来源与类型","${count} 个来源 · ${options.categories.size} 种类型",openCommunitySettings)
+    }
+}
+
+@Composable
+private fun SettingsLink(title: String, summary: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(49.dp).target(open).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title,Modifier.weight(1f),color = primary,fontSize = 16.sp)
+        Text(summary,color = secondary,fontSize = 14.sp,maxLines = 1)
+        Box(Modifier.rotate(-90f)) { DropdownArrow(false) }
     }
 }
 
@@ -406,11 +428,6 @@ private fun TimelineSettings(opts: PlaybackOptions, openCommunitySettings: () ->
 internal fun CommunitySettings(opts: PlaybackOptions) {
     val options = opts.timeline
     SourceSettings(opts)
-    if (opts.communitySources.any { it.enabled && it.endpoint == CommunitySource.default.endpoint } &&
-        opts.communitySources.any { it.enabled && it.endpoint == CommunitySource.backup.endpoint }) {
-        SettingHint("主站查询失败时自动切换到备用站。其他已启用的来源独立查询。",Modifier.padding(horizontal = 4.dp))
-    }
-    SettingHint("空降助手开启后只查询已启用的来源，不携带登录信息。",Modifier.padding(horizontal = 4.dp))
     Group("类型") {
         TimelineOptions().categories.forEach { kind ->
             Setting(if (kind == MarkKind.HIGHLIGHT) "高光 · 仅定位" else kind.label,
@@ -479,7 +496,7 @@ internal fun DanmakuSettings(opts: PlaybackOptions, stereo: Boolean, popup: Bool
             opts.danStyle = style.copy(strokeHalfDp = it)
         }
     }
-    if (popup) Column(Modifier.fillMaxWidth(),content = controls) else Group("",controls)
+    if (popup) Column(Modifier.fillMaxWidth(),content = controls) else Group("",content = controls)
     SettingsReset {
         opts.dan.value = true
         opts.alpha.floatValue = DanmakuDefaults.OPACITY
@@ -492,7 +509,8 @@ internal fun DanmakuSettings(opts: PlaybackOptions, stereo: Boolean, popup: Bool
 }
 
 @Composable
-private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, selected: Int, select: (Int) -> Unit) {
+internal fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, selected: Int,
+                         select: (Int) -> Unit, openSpeedTest: (() -> Unit)? = null) {
     val urls = remember(stream) { stream?.let { listOf(it.url) + it.videoBackup }.orEmpty() }
     val labels = remember(urls) { urls.mapIndexed { i,url -> cdnLabel(i,cdnHost(url)) } }
     val targets = remember(urls,ordinary) { cdnTargets(urls,ordinary) }
@@ -502,6 +520,21 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
         CDN_ORIGINAL -> "原始主线"
         CDN_AUTO -> "自动优选"
         else -> Mirror.find(index)?.label ?: labels.getOrNull(index) ?: "原始主线"
+    }
+    if (openSpeedTest != null) {
+        Group("CDN 线路") {
+            DropdownSetting("视频线路",selected,options,::label,hint = when (selected) {
+                CDN_AUTO -> "缓冲不足时自动尝试更快的同画质线路。"
+                CDN_ORIGINAL -> "优先使用原始地址，连接失败时重试备用线路。"
+                in providers -> "视频和声音优先使用此线路，失败时使用原始或备用地址。"
+                else -> "优先使用所选备用线路，仅对当前视频生效。"
+            }) { if (it != selected) select(it) }
+            if (urls.isNotEmpty()) {
+                Separator()
+                SettingsLink("线路测速","${targets.count { it.url != null }} 条可测",openSpeedTest)
+            }
+        }
+        return
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -542,25 +575,15 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
         cancel()
         select(line)
     }
-    Group("CDN 线路") {
-        DropdownSetting("视频线路",selected,options,::label,::choose)
-        SettingHint(when (selected) {
-            CDN_AUTO -> "缓冲不足时自动尝试更快的同画质线路"
-            CDN_ORIGINAL -> "优先使用原始地址，连接失败时重试备用线路"
-            in providers -> "普通视频的画面和声音优先使用此线路，不兼容或连接失败时使用原始或备用地址"
-            else -> "优先使用所选备用线路，仅对当前视频生效"
-        },Modifier.padding(horizontal = 4.dp,vertical = 5.dp))
-        if (urls.isEmpty()) return@Group
-        Separator()
+    Group("") {
         val testing = job != null
         val waiting = player?.waitingSince != null
-        val button = if (testing) "停止测速" else if (waiting) "缓冲中，稍后可测" else "一键测速"
-        Row(Modifier.fillMaxWidth().height(44.dp).target(::toggleTest).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(button,Modifier.weight(1f),color = pink,fontSize = 16.sp)
-            Text("每条最多 1 MiB",fontSize = 13.sp,color = secondary)
+        val button = if (testing) "停止测速" else if (waiting) "缓冲中" else if (results.isEmpty()) "开始测速" else "重新测速"
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp),verticalAlignment = Alignment.CenterVertically) {
+            SettingLabel("线路测速","每条最多下载 1 MiB。首字节表示开始响应的耗时，均速包含连接时间。点击可用线路切换。",
+                Modifier.weight(1f))
+            Action(button,selected = !testing,enabled = testing || !waiting) { toggleTest() }
         }
-        SettingHint("首字节为发起请求到收到首个字节的时间，均速含连接耗时。点击可用线路切换。")
         val best = if (testing || cancelled) null else fastest(results)
         targets.forEachIndexed { index,target ->
             val sample = results[index]
@@ -578,16 +601,19 @@ private fun CdnSettings(player: Playback?, stream: Stream?, ordinary: Boolean, s
                 index == current && testing -> "测试中…"
                 else -> "未测"
             }
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                target.lines.forEach { line ->
-                    val name = if (line == CDN_ORIGINAL) labels.first() else label(line)
-                    val action = if (available && line != selected) Modifier.target { choose(line) } else Modifier
-                    Row(Modifier.fillMaxWidth().then(action).padding(4.dp,7.dp),verticalAlignment = Alignment.CenterVertically) {
-                        Text(name,Modifier.weight(1f),color = primary,fontSize = 15.sp)
-                        if (available) Text(if (line == selected) "已选" else "切换",color = pink,fontSize = 14.sp)
+            target.lines.forEach { line ->
+                Separator()
+                val name = if (line == CDN_ORIGINAL) labels.first() else label(line)
+                val action = if (available && line != selected) Modifier.target { choose(line) } else Modifier
+                Row(Modifier.fillMaxWidth().then(action).padding(horizontal = 4.dp,vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(name,color = primary,fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                        Text(status,color = if (index == best) pink else secondary,fontSize = 13.sp)
                     }
+                    if (line == selected || available) Text(if (line == selected) "已选" else "切换",
+                        color = if (line == selected) secondary else pink,fontSize = 14.sp)
                 }
-                SettingHint(status,Modifier.padding(horizontal = 4.dp))
             }
         }
     }
@@ -598,7 +624,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
     active: Boolean, changeStereo: (Boolean) -> Unit, changeAudio: (AudioMode) -> Unit,
     changeQuality: (AudioQuality) -> Unit, preserveAudioPosition: () -> Unit,
     stream: Stream?, ordinary: Boolean, cdnPreference: Int, selectLine: (Int) -> Unit,
-    feed: WatchFeed?,barOverhangs: Boolean,openCommunitySettings: () -> Unit,practiceWheel: (() -> Unit)?) {
+    feed: WatchFeed?,barOverhangs: Boolean,openDetail: (SettingsDetail) -> Unit,practiceWheel: (() -> Unit)?) {
     if (category == 1) {
         DanmakuSettings(opts,stereo)
         return
@@ -607,18 +633,14 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
         0 -> {
             Group("画面与播放") {
                 DropdownSetting("播放控制栏模式",opts.autoHideControls,listOf(false,true),
-                    { if (it) "自动隐藏" else "常驻" },opts::changeAutoHideControls)
-                if (opts.autoHideControls) {
-                    SettingHint("单击画面切换显隐，3 秒无操作后自动隐藏",
-                        Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
-                } else {
+                    { if (it) "自动隐藏" else "常驻" },
+                    "自动隐藏时，单击画面切换显隐，3 秒无操作后自动隐藏。",change = opts::changeAutoHideControls)
+                if (!opts.autoHideControls) {
                     Separator()
                     DropdownSetting("侧栏高度",opts.matchPictureHeight,listOf(true,false),
-                        { if (it) "半高" else "全高" },opts::changeSidePanelHeight)
-                    if (barOverhangs && !opts.matchPictureHeight) {
-                        SettingHint("控制栏超出窗口宽度，侧栏暂时与画面等高",
-                            Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
-                    }
+                        { if (it) "半高" else "全高" },
+                        if (barOverhangs && !opts.matchPictureHeight) "控制栏超出窗口宽度，侧栏暂时与画面等高。" else null,
+                        change = opts::changeSidePanelHeight)
                 }
                 Separator()
                 DropdownSetting("画面比例",framing.ratio,PictureRatio.entries,{ it.label }) { framing.ratio = it }
@@ -655,7 +677,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 if (!live) {
                     if (stream != null && stream.audioTracks.isNotEmpty()) {
                         DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),
-                            stream.audioOptions,{ it.label },changeQuality)
+                            stream.audioOptions,{ it.label },change = changeQuality)
                     }
                     SettingHint(when {
                         stream == null -> "正在获取音轨"
@@ -664,7 +686,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     },Modifier.padding(4.dp))
                     Separator()
                 }
-                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },changeAudio)
+                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },change = changeAudio)
                 if (opts.audioMode == AudioMode.NATIVE) {
                     SettingHint("解码后交给系统播放，跳过应用均衡和影院混音。音量上限为 100%，空间化由系统决定。",Modifier.padding(4.dp))
                 } else if (opts.audioMode.spatial) {
@@ -696,11 +718,11 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             }
             if (live && stream != null && stream.liveLines.isNotEmpty()) Group("直播线路") {
                 DropdownSetting("视频线路",stream.liveIndex,stream.liveLines.indices.toList(),
-                    { "线路 ${it+1} · ${stream.liveLines[it].label}" },selectLine)
-                SettingHint("仅使用直播间提供的同画质线路，播放失败时最多自动切换三次")
+                    { "线路 ${it+1} · ${stream.liveLines[it].label}" },
+                    "仅使用直播间提供的同画质线路，播放失败时最多自动切换三次。",change = selectLine)
             }
             if (!live && (ordinary || stream?.audio != null)) key(stream,p,ordinary) {
-                CdnSettings(p,stream,ordinary,cdnPreference,selectLine)
+                CdnSettings(p,stream,ordinary,cdnPreference,selectLine) { openDetail(SettingsDetail.SPEED) }
             }
             if (!live && p != null) {
                 Text("倍速",color = secondary,fontSize = 15.sp)
@@ -715,9 +737,9 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 Setting("锁定播放控制",panels.locked) { panels.locked = it }
             }
             if (panels.locked) return
-            if (!live) TimelineSettings(opts,openCommunitySettings)
+            if (!live) TimelineSettings(opts) { openDetail(SettingsDetail.SOURCES) }
             Group("") {
-                Setting("侧面板倾斜",opts.tiltEnabled) { opts.tiltEnabled = it }
+                Setting("侧面板倾斜",opts.tiltEnabled,hint = if (panels.focused) "退出聚焦模式后将显示侧面板。" else null) { opts.tiltEnabled = it }
                 if (opts.tiltEnabled) {
                     Separator()
                     StepSetting("倾斜角度",opts.tiltDegrees,panelTiltRange,1,"${opts.tiltDegrees}°") {
@@ -730,7 +752,6 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     opts.playerBarTiltDegrees = it
                 }
             }
-            if (panels.focused) SettingHint("退出聚焦模式后将显示侧面板",Modifier.padding(horizontal = 4.dp))
             val gestures = opts.gestures
             Group("手势操作") {
                 DropdownSetting("手势操作模式",gestures.mode,GestureMode.entries,{ it.label }) {
@@ -775,23 +796,20 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
         }
         3 -> {
             Group("") {
-                Setting("实时转 3D",stereo,active || stereo,hint = STEREO_TEST_HINT,change = changeStereo)
+                Setting("实时转 3D",stereo,active || stereo,
+                    hint = "建议从轻微开始。如有重影、头晕或眼部不适，请关闭实时 3D。",change = changeStereo)
                 Separator()
                 StereoDanmakuSetting(opts)
                 Separator()
-                ModeSetting("推理模式") {
+                ModeSetting("推理模式","均衡兼顾功耗和速度，性能优先提高深度更新速度。精细为点播提前计算高分辨率深度，用光流补齐中间帧。直播沿用性能模式，过热时自动降档。") {
                     DepthModeSelector(opts)
-                    SettingHint("均衡兼顾功耗和速度，性能优先提高深度更新速度。精细为点播提前计算高分辨率深度，用光流补齐中间帧。直播沿用性能模式，过热时自动降档。",Modifier.padding(horizontal = 4.dp))
                 }
             }
             Group("立体效果") {
                 StereoSliders(opts.tuningState,opts)
-                SettingHint("虚化让边缘失焦，羽化控制边缘逐渐变透明的范围。",
-                    Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
                 Separator()
                 Setting("交换左右眼",opts.flip) { opts.flip = it }
             }
-            SettingHint("建议从轻微开始。如有重影、头晕或眼部不适，请关闭实时 3D。",Modifier.padding(horizontal = 4.dp))
             if (stereo && p?.depthReady == false) SettingHint("正在计算深度…",Modifier.padding(horizontal = 4.dp))
         }
     }
@@ -863,15 +881,23 @@ internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOpt
                 first: Boolean = false, update: (Float) -> Unit) {
         if (panel) {
             if (!first) Separator()
-            SliderSetting(title,value,range,label,nameWidth = 68.dp,labelWidth = 84.dp,change = update)
+            val hint = when (title) {
+                "边缘虚化" -> "让画面边缘逐渐失焦。"
+                "边缘羽化" -> "控制画面边缘逐渐变透明的范围。"
+                "立体强度" -> "建议从轻微开始。极强为实验效果，出现重影时请降低强度。"
+                else -> null
+            }
+            SliderSetting(title,value,range,label,nameWidth = if (hint == null) 68.dp else 88.dp,
+                labelWidth = 84.dp,hint = hint,change = update)
             return
         }
         StereoControlRow(title,compact) {
-            Slider(value = value,valueRange = range,onValueChange = update,
-                modifier = Modifier.weight(1f).height(38.dp).semantics {
-                    contentDescription = title
-                    if (compact) stateDescription = label
-                })
+            if (video != null) {
+                SettingsSlider(title,value,range,label,Modifier.weight(1f).height(38.dp),update)
+            } else {
+                Slider(value = value,valueRange = range,onValueChange = update,
+                    modifier = Modifier.weight(1f).height(38.dp).semantics { contentDescription = title })
+            }
             Text(label,Modifier.width(if (compact) 78.dp else 90.dp),fontSize = 13.sp,
                 color = secondary,textAlign = TextAlign.End)
         }
@@ -907,10 +933,8 @@ internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOpt
                 video.edgeFeather = (it*100).roundToInt()/100f
             }
         }
-        if (strength >= 175) {
-            val warning = "极强为实验效果，出现重影时请降低强度。"
-            if (panel) SettingHint(warning,Modifier.padding(start = 4.dp,end = 4.dp,bottom = 6.dp))
-            else Text(warning,color = secondary,fontSize = 13.sp)
+        if (!panel && strength >= 175) {
+            Text("极强为实验效果，出现重影时请降低强度。",color = secondary,fontSize = 13.sp)
         }
     }
 }

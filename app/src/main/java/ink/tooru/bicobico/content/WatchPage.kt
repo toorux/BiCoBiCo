@@ -823,7 +823,11 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     val danTool: @Composable () -> Unit = { DanmakuTool(opts,stereo) }
     val settingsVisible = if (focused) panels.focusSettings else panels.settingsOpen
-    fun setSettings(open: Boolean) {
+    var detailPage by remember(clip.key,panels.locked,focused,immersive) {
+        mutableStateOf<SettingsDetail?>(null)
+    }
+    fun setSettings(open: Boolean, page: SettingsDetail? = null) {
+        detailPage = page
         if (focused) panels.focusSettings = open else panels.settingsOpen = open
     }
     var guideToken by remember(session,opts) { mutableStateOf(WheelGuide()) }
@@ -839,19 +843,25 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }
     val subtitles = rememberSubtitles(detail?.clip,cachedSubtitles,settingsVisible && panels.settingsTab == 0,prefs)
     val settingsContent: @Composable () -> Unit = {
-        var communityOpen by remember(panels.settingsTab,clip.live,panels.locked,settingsVisible) { mutableStateOf(false) }
+        val playbackScroll = rememberScrollState()
         Column(Modifier.fillMaxSize().observeBarActivity(bar).padding(horizontal = 16.dp)) {
-            if (communityOpen) {
+            val page = detailPage
+            if (page != null) {
                 Row(Modifier.fillMaxWidth().height(54.dp),verticalAlignment = Alignment.CenterVertically) {
-                    BackButton { communityOpen = false }
+                    BackButton { detailPage = null }
                     Box(Modifier.weight(1f),contentAlignment = Alignment.Center) {
-                        Text("来源与类型",color = primary,fontSize = 18.sp,fontWeight = FontWeight.Medium)
+                        Text(page.title,color = primary,fontSize = 18.sp,fontWeight = FontWeight.Medium)
                     }
                     Tool(R.drawable.ic_cross,"关闭播放与弹幕设置") { setSettings(false) }
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CommunitySettings(opts)
+                    when (page) {
+                        SettingsDetail.SOURCES -> CommunitySettings(opts)
+                        SettingsDetail.SPEED -> key(input,ordinary) {
+                            CdnSettings(session,input,ordinary,selectedLine,::selectLine)
+                        }
+                    }
                 }
                 return@Column
             }
@@ -867,13 +877,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     PlaybackInfoPanel(clip,playingTitle,quality,input,session,Modifier.weight(1f))
                     return@PanelPager
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                val scroll = if (category == 0) playbackScroll else rememberScrollState()
+                Column(Modifier.weight(1f).verticalScroll(scroll).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (conversionFailed) Text("实时转换不可用，已恢复 2D", color = pink)
                     if (category == 0 && !clip.live) SubtitleSettings(subtitles)
                     PlaybackSettings(panels,category,framing,session,clip.live,opts,videoSpeed,stereo,active,{ switchStereo(it) },::switchAudio,::switchQuality,::preservePlayback,
                         input,ordinary,selectedLine,::selectLine,
-                        feed,barOverhangs = layout.barOverhangs(barWidth),openCommunitySettings = { communityOpen = true },
+                        feed,barOverhangs = layout.barOverhangs(barWidth),openDetail = { detailPage = it },
                         practiceWheel = if (immersive) null else ::practiceWheel)
                     if (category == 1 && (bulletError || (active && dan && !clip.live && archive.ready && bullets.isEmpty())))
                         SettingHint(archive.failure ?: if (archive.filtered) "没有符合显示条件的弹幕" else "当前分段暂无弹幕",Modifier.padding(horizontal = 4.dp))
@@ -1262,4 +1273,8 @@ private fun FollowSeason(account: Account, season: Long, cinema: Boolean) {
         }
     }
     if (status.isNotEmpty()) Text(status,color = secondary,fontSize = 16.sp)
+}
+
+internal enum class SettingsDetail(val title: String) {
+    SOURCES("来源与类型"), SPEED("线路测速")
 }

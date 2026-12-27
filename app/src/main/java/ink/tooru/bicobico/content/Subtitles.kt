@@ -84,7 +84,7 @@ internal fun SubtitleSettings(state: SubtitleState) {
         val selected = state.selected
         if (selected != null && tracks != null) {
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(.08f)))
-            DropdownSetting("语言",selected,tracks,{ it.label },state::choose)
+            DropdownSetting("语言",selected,tracks,{ it.label },change = state::choose)
         }
         if (state.failed) Choice("字幕加载失败，点击重试",false) {
             state.failure = null
