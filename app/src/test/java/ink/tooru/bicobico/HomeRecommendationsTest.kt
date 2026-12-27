@@ -3,6 +3,7 @@ package ink.tooru.bicobico
 import ink.tooru.bicobico.data.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class HomeRecommendationsTest {
     @Test fun refreshResetsBothFeedProtocolsButPaginationKeepsCachedCursor() {
@@ -22,6 +23,31 @@ class HomeRecommendationsTest {
         assertEquals(20,twoScreenCount(1036,510,250,220,12))
         assertEquals(25,twoScreenCount(1296,510,250,220,12))
         assertEquals(0,twoScreenCount(0,0,0,0,12))
+    }
+
+    @Test fun shortRefreshFillsThreeRowsBeforeRepeatsAndAdvancesCursor() = runBlocking {
+        val requests = mutableListOf<Int>()
+        val first = HomeRecommendations((1..6).map(::card),1,true)
+        val result = fillHomeRefresh(first,listOf(card(1)),6,setOf(card(2).key),emptySet()) {
+            requests.add(it)
+            HomeRecommendations((if (it == 1) 6..19 else 19..20).map(::card),it + 1,true)
+        }
+        assertEquals(listOf(1,2),requests)
+        assertEquals((3..20).map(::card),result.cards.take(18))
+        assertEquals(20,result.cards.size)
+        assertEquals(3,result.nextIndex)
+        assertTrue(result.fromWeb)
+    }
+
+    @Test fun refreshStopsWhenFullAndKeepsPartialResultsOnFailure() = runBlocking {
+        val first = HomeRecommendations((1..6).map(::card),1)
+        assertEquals(first,fillHomeRefresh(first,emptyList(),2,emptySet(),emptySet()) { error("full") })
+        val result = fillHomeRefresh(first,emptyList(),6,emptySet(),emptySet()) {
+            if (it == 2) throw ServiceError("busy",429)
+            HomeRecommendations(listOf(card(7)),2)
+        }
+        assertEquals((1..7).map(::card),result.cards)
+        assertEquals(2,result.nextIndex)
     }
 
     @Test fun restartPreservesCardsAndContinuesWithoutRepeats() {

@@ -3,6 +3,46 @@ package ink.tooru.bicobico.data
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+
+// A refresh can return a short batch or repeat videos from the previous grid.
+internal suspend fun fillHomeRefresh(
+    first: HomeRecommendations, previous: List<Clip>, columns: Int,
+    hidden: Set<String>, feedback: Set<String>, loadMore: suspend (Int) -> HomeRecommendations
+): HomeRecommendations {
+    val target = columns.coerceIn(1, 10) * 3
+    val old = previous.mapTo(hashSetOf()) { it.bvid }
+    val seen = hashSetOf<String>()
+    val fresh = mutableListOf<Clip>()
+    val repeated = mutableListOf<Clip>()
+    fun add(batch: HomeRecommendations) {
+        for (card in batch.cards) {
+            if (!seen.add(card.bvid)) continue
+            if (card.bvid in old || card.hiddenFromFeed(hidden, feedback)) repeated.add(card)
+            else fresh.add(card)
+        }
+    }
+    add(first)
+    var cursor = first.nextIndex
+    // Keep successful batches if optional pagination stalls or fails.
+    if (fresh.size < target) withTimeoutOrNull(2000L) {
+        for (attempt in 1..2) {
+            val next = try {
+                loadMore(cursor)
+            } catch (_: IOException) {
+                break
+            } catch (_: ServiceError) {
+                break
+            }
+            if (next.cards.isEmpty() || next.nextIndex <= cursor) break
+            cursor = next.nextIndex
+            add(next)
+            if (fresh.size >= target) break
+        }
+    }
+    return first.copy(cards = fresh + repeated, nextIndex = cursor)
+}
 
 internal fun twoScreenCount(width: Int, height: Int, cardWidth: Int, cardHeight: Int, gap: Int): Int {
     if (minOf(width,height,cardWidth,cardHeight) <= 0) return 0

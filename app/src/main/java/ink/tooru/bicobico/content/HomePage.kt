@@ -210,6 +210,7 @@ internal class Feed {
     var date by mutableStateOf("")
     val state = LazyGridState()
     var cards by mutableStateOf<List<Clip>>(emptyList())
+    var pendingScrollToTop by mutableStateOf(false)
     var page by mutableIntStateOf(1)
     var refresh by mutableIntStateOf(0)
     var error by mutableStateOf<String?>(null)
@@ -509,7 +510,16 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 zone != null -> account.ranking(zone)
                 channel == Channel.HOME -> {
                     val index = homeRequestIndex(feed.page,feed.recommendationIndex)
-                    val result = account.homeCards(index,feed.page > 1)
+                    val manualRefresh = feed.page == 1 && feed.refresh > 0 && feed.cards.isNotEmpty()
+                    val first = account.homeCards(index,feed.page > 1)
+                    val result = if (manualRefresh) {
+                        val columns = feed.state.layoutInfo.visibleItemsInfo
+                            .filter { it.contentType == Channel.HOME && it.column >= 0 }
+                            .maxOfOrNull { it.column + 1 } ?: 6
+                        fillHomeRefresh(first,feed.cards,columns,account.hidden,account.feedback) {
+                            account.homeCards(it,true)
+                        }
+                    } else first
                     feed.recommendationIndex = result.nextIndex
                     if (feed.page == 1) feed.firstPageFromWeb = result.fromWeb
                     result.cards
@@ -532,8 +542,8 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             val cards = mergePage(channel,feed.page,feed.cards,items,pageIndex)
             feed.finished = zone != null || items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
                 (live && (!followed || liveCount?.let { cards.size >= it } == true)) || (cinema && items.size < 24)
-            if (feed.page == 1) feed.state.requestScrollToItem(0)
             feed.cards = cards
+            if (feed.page == 1) feed.pendingScrollToTop = true
             feed.loaded = feed.page
             Diagnostics.record(AppEvent.HOME_READY)
         } catch (e: Exception) { feed.error = e.readable() }
@@ -600,7 +610,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                         feed.finished = true
                         feed.loaded = 1
                         feed.page = 1
-                        feed.state.requestScrollToItem(0)
+                        feed.pendingScrollToTop = true
                     }
                 }
                 else -> Spacer(Modifier.weight(1f))
@@ -653,6 +663,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                         }
                     } else {
                         RefreshViewport(feed.state)
+                        // Commit the new item keys before dropping the old first-visible anchor.
+                        if (feed.pendingScrollToTop) SideEffect {
+                            feed.state.requestScrollToItem(0)
+                            feed.pendingScrollToTop = false
+                        }
                         val end = rememberPageEnd(feed.state, cards.size, feed.refresh)
                         val cardWidth = when (channel) {
                             Channel.SERIES, Channel.CINEMA -> 147.dp
