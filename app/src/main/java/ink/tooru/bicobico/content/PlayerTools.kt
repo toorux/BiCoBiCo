@@ -42,8 +42,6 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalViewConfiguration
-import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -73,6 +71,7 @@ import com.pico.spatial.ui.foundation.geometry.RotationAxis3D
 import com.pico.spatial.ui.foundation.window.Augment
 import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
 import ink.tooru.bicobico.R
+import ink.tooru.bicobico.content.PlayerAction.*
 import ink.tooru.bicobico.data.timeLabel
 import ink.tooru.bicobico.player.AudioMode
 import ink.tooru.bicobico.player.Playback
@@ -118,12 +117,14 @@ internal fun PlayerMenu(positionProvider: PopupPositionProvider, onDismissReques
 }
 
 @Composable
-private fun PlayerSpatialPopup(popupPositionProvider: PopupPositionProvider, onDismissRequest: () -> Unit,
+internal fun PlayerSpatialPopup(popupPositionProvider: PopupPositionProvider, onDismissRequest: () -> Unit,
                                disableMaterialBackground: Boolean = false, content: @Composable () -> Unit) {
     SpatialPopup(popupPositionProvider = popupPositionProvider, onDismissRequest = onDismissRequest,
         defaultMinHeight = Dp.Unspecified, defaultMinWidth = Dp.Unspecified,
         disableMaterialBackground = disableMaterialBackground) {
-        PlayerMenuContent(content)
+        // Use the same app theme tint as the side panels over the system glass.
+        if (disableMaterialBackground) PlayerMenuContent(content)
+        else Box(Modifier.menuSurface()) { PlayerMenuContent(content) }
     }
 }
 
@@ -159,23 +160,6 @@ internal val LocalToolTipDirection = staticCompositionLocalOf { TooltipDirection
 
 private val PLAYER_BAR_RADIUS = 30.dp
 
-internal fun stackedBarWidth(windowWidth: Int, live: Boolean, hasReturnHome: Boolean, hasNavigation: Boolean): Int {
-    val minimum = when {
-        live && hasReturnHome -> 500
-        live -> 448
-        hasReturnHome && hasNavigation -> 684
-        hasNavigation -> 672
-        hasReturnHome -> 600
-        else -> 580
-    }
-    val maximum = when {
-        live && hasReturnHome -> 560
-        live -> 520
-        else -> maxOf(740,minimum)
-    }
-    return (windowWidth * .8f).roundToInt().coerceIn(minimum,maximum)
-}
-
 @Composable
 private fun barContentColor(icon: Int, enabled: Boolean, selected: Boolean): Color {
     val color = if (selected) pink else primary
@@ -190,11 +174,6 @@ private fun barContentColor(icon: Int, enabled: Boolean, selected: Boolean): Col
 }
 
 @Composable
-private fun BarDivider() {
-    Spacer(Modifier.padding(horizontal = 3.dp).width(1.dp).height(18.dp).background(primary.copy(.14f)))
-}
-
-@Composable
 internal fun Tool(icon: Int, label: String, enabled: Boolean = true, selected: Boolean = false,
                   description: String = "", iconSize: Dp? = null, buttonSize: Dp? = null,
                   containerColor: Color = Color.Transparent, click: () -> Unit) {
@@ -205,14 +184,14 @@ internal fun Tool(icon: Int, label: String, enabled: Boolean = true, selected: B
 }
 
 @Composable
-private fun ToolButton(label: String, enabled: Boolean, contentColor: Color, click: () -> Unit,
+internal fun ToolButton(label: String, enabled: Boolean, contentColor: Color, click: () -> Unit,
                        description: String = "", buttonSize: Dp? = null,
                        containerColor: Color = Color.Transparent, content: @Composable () -> Unit) {
     IconButton(onClick = click, shape = CircleShape, enabled = enabled,
         modifier = Modifier.clip(CircleShape)
             .semantics { contentDescription = if (description.isEmpty()) label else "$label，$description" }
             .tooltip(text = label,description = description,direction = LocalToolTipDirection.current),
-        size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) 40.dp else LocalHomeScale.current.control(38.dp)),
+        size = IconButtonDefaults.iconButtonSize(buttonSize ?: if (LocalPlayerBar.current) ShortcutGrid.ICON_BUTTON.dp else LocalHomeScale.current.control(38.dp)),
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = containerColor, contentColor = contentColor)) {
         content()
@@ -234,86 +213,108 @@ internal fun LoadingTool(label: String = "正在加载视频") {
     }
 }
 
+internal class PanoramaControls(
+    val packing: Packing, val automatic: Packing, val manual: Boolean,
+    val select: (Packing?) -> Unit, val exit: () -> Unit
+)
+
 @Composable
-internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize,
-                         belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
-                         bottomTiltDegrees: Int, returnHome: (() -> Unit)?,
-                         settings: Boolean, focused: Boolean, locked: Boolean, unlock: () -> Unit, toggleFocus: () -> Unit,
-                         reconnect: () -> Unit, toggleSettings: () -> Unit, settingsContent: @Composable () -> Unit,
-                         subtitles: SubtitleState, navigation: PlayerNavigation?, quality: @Composable () -> Unit, stereoTool: @Composable () -> Unit, formatTool: @Composable () -> Unit, danTool: @Composable () -> Unit, speedTool: @Composable () -> Unit,
-                         loading: Boolean = false) {
-    PlayerBarWindow(belowPicture, layout, bottomTiltDegrees, bar) {
-        CompositionLocalProvider(LocalPlayerBar provides true) {
-            val baseSurface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(PLAYER_BAR_RADIUS))
-                .observeBarActivity(bar)
-            val homeTool: @Composable () -> Unit = {
-                if (returnHome != null) Tool(R.drawable.ic_arrow_left,"返回主窗口",click = returnHome)
-            }
-            val settingsTool: @Composable () -> Unit = {
-                Box {
-                    Tool(R.drawable.ic_player_gear,"播放与弹幕设置",selected = settings,click = toggleSettings)
-                    if (focused && settings) PlayerPopup {
-                        PlayerSpatialPopup(
-                            popupPositionProvider = LocalPlayerMenuPosition.current ?: rememberSpatialPopupPositionProvider(
-                                horizontalPlacement = HorizontalPlacement.alignEnd(),
-                                verticalPlacement = VerticalPlacement.above(offset = (-12).dp)),
-                            onDismissRequest = toggleSettings) {
-                            Box(Modifier.size(328.dp,388.dp)) {
-                                CompositionLocalProvider(LocalPlayerBar provides false) { settingsContent() }
-                            }
-                        }
+internal fun PlayerTools(
+    p: Playback?, active: Boolean, layout: PlayerSize, mode: ShortcutMode,
+    controls: ShortcutLayout, sideHeight: Int,
+    belowPicture: Boolean, bar: PlayerBarVisibility?, onBarSize: (IntSize) -> Unit,
+    returnHome: (() -> Unit)?, settings: Boolean, focused: Boolean, locked: Boolean,
+    unlock: () -> Unit, toggleFocus: () -> Unit, reconnect: () -> Unit,
+    toggleSettings: () -> Unit, openShortcuts: () -> Unit, settingsContent: @Composable () -> Unit,
+    subtitles: SubtitleState, navigation: PlayerNavigation?, opts: PlaybackOptions,
+    input: Stream?, qualityReady: Boolean, changeAudio: (AudioQuality) -> Unit, changeQuality: (Int) -> Unit,
+    stereo: Boolean, changeStereo: (Boolean) -> Unit, formatSelected: Boolean,
+    formatMenu: @Composable (() -> Unit) -> Unit, videoSpeed: VideoSpeed,
+    panorama: PanoramaControls?, loading: Boolean
+) {
+    val live = mode.live
+    val muted = p?.muted == true
+    val speed = p?.speed ?: videoSpeed.current
+    val hiddenDan = opts.danmakuMode(stereo) == StereoDanmaku.HIDE
+    fun button(action: PlayerAction): ShortcutButton = when (action) {
+        HOME -> ShortcutButton(action, click = returnHome)
+        VOLUME -> ShortcutButton(action, icon = if (muted) R.drawable.ic_volume_slash else action.icon,
+            enabled = active, selected = muted, doubleClick = { p?.toggleMute() })
+        PREVIOUS -> ShortcutButton(action, enabled = navigation?.previous != null, click = navigation?.previous)
+        NEXT -> ShortcutButton(action, enabled = navigation?.next != null, click = navigation?.next)
+        BACK -> ShortcutButton(action, enabled = active, click = { p?.seek(p.position - 10000) })
+        FORWARD -> ShortcutButton(action, enabled = active, click = { p?.seek(p.position + 10000) })
+        QUALITY -> ShortcutButton(action, icon = qualityIcon(input,live), enabled = active && qualityReady && input != null,
+            title = if (live) "画质" else action.title, detail = qualityButtonLabel(input,live))
+        FORMAT -> ShortcutButton(action, enabled = active, selected = formatSelected,
+            title = if (mode.panorama) "全景设置" else action.title)
+        STEREO -> ShortcutButton(action, enabled = active, selected = stereo, doubleClick = { changeStereo(!stereo) })
+        SPEED -> ShortcutButton(action, enabled = active, selected = speed != 1f,
+            detail = speed.toString().removeSuffix(".0") + "×",
+            doubleClick = { if (p != null) videoSpeed.select(p,videoSpeed.toggleTarget(speed)) })
+        SUBTITLES -> ShortcutButton(action, selected = subtitles.enabled, doubleClick = { subtitles.toggle(!subtitles.enabled) })
+        DANMAKU -> if (hiddenDan) ShortcutButton(action, detail = "转 3D 时已暂时关闭")
+            else ShortcutButton(action, selected = opts.dan.value, doubleClick = { opts.dan.value = !opts.dan.value })
+        FOCUS -> ShortcutButton(action, selected = focused, click = toggleFocus,
+            title = if (focused) "退出聚焦模式" else action.title,
+            icon = if (focused) R.drawable.ic_player_focus_exit else action.icon)
+        SETTINGS -> ShortcutButton(action, selected = settings, click = toggleSettings)
+        CUSTOMIZE -> ShortcutButton(action, click = openShortcuts)
+        RECONNECT -> ShortcutButton(action, enabled = !loading, click = reconnect)
+        PACKING -> ShortcutButton(action, enabled = active, icon = packingIcon(requireNotNull(panorama).packing),
+            detail = panorama.packing.label)
+        EXIT -> ShortcutButton(action, selected = true, click = requireNotNull(panorama).exit)
+        MORE -> ShortcutButton(action)
+    }
+
+    val render = key(p,mode,focused,locked) {
+        shortcutRenderer(controls,::button,focusSettings = focused && settings && !mode.panorama,
+            closeSettings = toggleSettings) { action, dismiss ->
+            when (action) {
+                FORMAT -> formatMenu(dismiss)
+                PACKING -> PackingPopup(requireNotNull(panorama),dismiss)
+                QUALITY -> if (input != null) QualityPopup(input,active,live,opts.audioQuality,changeAudio,changeQuality,dismiss)
+                VOLUME -> if (p != null) VolumePopup(p,dismiss)
+                SPEED -> if (p != null) SpeedPopup(p,videoSpeed,dismiss)
+                STEREO -> StereoPopup(active,stereo,opts,layout.windowWidth < 432,dismiss,changeStereo)
+                DANMAKU -> PlayerSettingsPopup(272.dp,dismiss) { DanmakuSettings(opts,stereo,popup = true) }
+                SUBTITLES -> {
+                    DisposableEffect(subtitles) {
+                        subtitles.expanded = true
+                        onDispose { subtitles.expanded = false }
+                    }
+                    PlayerSettingsPopup(236.dp,dismiss) { SubtitleSettings(subtitles) }
+                }
+                SETTINGS -> PlayerSpatialPopup(playerPopupPosition(),dismiss) {
+                    Box(Modifier.size(328.dp,388.dp)) {
+                        CompositionLocalProvider(LocalPlayerBar provides false) { settingsContent() }
                     }
                 }
+                else -> Unit
             }
-            val focusTool: @Composable () -> Unit = {
-                Tool(if (focused) R.drawable.ic_player_focus_exit else R.drawable.ic_player_focus_enter,
-                    if (focused) "退出聚焦模式" else "聚焦模式",selected = focused,click = toggleFocus)
-            }
+        }
+    }
+    CompositionLocalProvider(LocalPlayerBar provides true, LocalToolTipDirection provides TooltipDirection.Top) {
+        PlayerBarWindow(belowPicture,layout,opts.playerBarTiltDegrees,bar,faceViewer = mode.panorama) {
+            val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(PLAYER_BAR_RADIUS)).observeBarActivity(bar)
             if (locked) {
-                Row(baseSurface.padding(horizontal = 12.dp, vertical = 7.dp),verticalAlignment = Alignment.CenterVertically) {
+                Row(surface.padding(horizontal = 12.dp,vertical = 7.dp)) {
                     Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
                 }
             } else {
-                // Keep all controls in one balanced top row and give the slim scrubber the full bottom width.
-                val width = stackedBarWidth(layout.windowWidth,live,returnHome != null,navigation != null)
-                Column(baseSurface.width(width.dp)
-                    .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    CompositionLocalProvider(LocalToolTipDirection provides TooltipDirection.Top) {
-                        Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
-                                homeTool()
-                                VolumeTool(p,active)
-                                BarDivider()
-                                formatTool()
-                                stereoTool()
-                                quality()
-                            }
-                            Transport(p,active,live,loading,navigation)
-                            Row(Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically) {
-                                if (live) {
-                                    Tool(R.drawable.ic_refresh,"重新连接直播",iconSize = 20.dp,click = reconnect)
-                                    danTool()
-                                    BarDivider()
-                                    focusTool()
-                                    settingsTool()
-                                } else {
-                                    speedTool()
-                                    SubtitleTool(subtitles)
-                                    danTool()
-                                    BarDivider()
-                                    focusTool()
-                                    settingsTool()
-                                }
-                            }
-                        }
-                    }
-                    if (!live) {
-                        Timeline(p, width = 0, compact = true,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-                    }
+                Column(surface.width(controls.width.dp).padding(horizontal = if (controls.width < 350) 8.dp else 12.dp)
+                    .padding(top = 7.dp,bottom = if (live) 7.dp else 0.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+                    ShortcutRow(controls,render) { PlayButton(p,active,loading) }
+                    if (mode.panorama) ShortcutButtons(controls.grid,render)
+                    if (!live) Timeline(p,width = 0,compact = true,modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                }
+            }
+        }
+        if (!locked && controls.sidePanelHeight > 0) {
+            PlayerSideWindow(SubwindowPlacement.Right,opts.panelTilt,controls.sidePanelHeight,
+                topOffset = sideHeight - controls.sidePanelHeight) {
+                Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+                    ShortcutButtons(controls.grid,render)
                 }
             }
         }
@@ -321,62 +322,12 @@ internal fun PlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: P
 }
 
 @Composable
-private fun Transport(p: Playback?, active: Boolean, live: Boolean, loading: Boolean, navigation: PlayerNavigation? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (!live && navigation != null) Tool(R.drawable.ic_player_previous,"上一个",navigation.previous != null) { navigation.previous?.invoke() }
-        if (!live) Tool(R.drawable.ic_skip_back_10, "后退 10 秒", active, iconSize = 20.dp) { p?.seek(p.position - 10000) }
-        val playing = p?.playing == true
-        if (loading) LoadingTool()
-        else Tool(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-            when { playing -> "暂停"; p?.ended == true -> "重播"; else -> "播放" },
-            active, iconSize = 24.dp, buttonSize = 46.dp, containerColor = primary.copy(.10f)) { p?.toggle() }
-        if (!live) Tool(R.drawable.ic_skip_forward_10, "前进 10 秒", active, iconSize = 20.dp) { p?.seek(p.position + 10000) }
-        if (!live && navigation != null) Tool(R.drawable.ic_player_next,"下一个",navigation.next != null) { navigation.next?.invoke() }
-    }
-}
-
-@Composable
-internal fun ImmersivePlayerTools(p: Playback?, active: Boolean, live: Boolean, layout: PlayerSize, loading: Boolean,
-                                  formatTool: @Composable () -> Unit, quality: @Composable () -> Unit,
-                                  packing: Packing, automaticPacking: Packing, manualPacking: Boolean,
-                                  selectPacking: (Packing?) -> Unit,
-                                  videoSpeed: VideoSpeed, subtitles: SubtitleState, reconnect: () -> Unit,
-                                  exitImmersive: () -> Unit) {
-    PlayerBarWindow(belowPicture = true,layout = layout,bar = null,faceViewer = true) {
-        CompositionLocalProvider(LocalPlayerBar provides true,
-            LocalToolTipDirection provides TooltipDirection.Top) {
-            Column(Modifier.width(if (live) 448.dp else 528.dp)
-                .padding(start = 12.dp,top = 7.dp,end = 12.dp,bottom = if (live) 7.dp else 0.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth().height(46.dp),verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
-                        VolumeTool(p,active)
-                        BarDivider()
-                        formatTool()
-                        PackingTool(packing,automaticPacking,manualPacking,active,selectPacking)
-                    }
-                    Transport(p,active,live,loading)
-                    Row(Modifier.weight(1f),horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        quality()
-                        if (live) {
-                            Tool(R.drawable.ic_refresh,"重新连接直播",!loading,iconSize = 20.dp,click = reconnect)
-                        } else {
-                            PlaybackSpeedTool(p,videoSpeed,active)
-                            SubtitleTool(subtitles)
-                        }
-                        BarDivider()
-                        Tool(R.drawable.ic_player_focus_exit,"退出全景",selected = true,click = exitImmersive)
-                    }
-                }
-                if (!live) {
-                    Timeline(p,width = 0,compact = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-                }
-            }
-        }
-    }
+private fun PlayButton(p: Playback?, active: Boolean, loading: Boolean) {
+    val playing = p?.playing == true
+    if (loading) LoadingTool()
+    else Tool(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+        when { playing -> "暂停"; p?.ended == true -> "重播"; else -> "播放" },
+        active, iconSize = 24.dp, buttonSize = 46.dp, containerColor = primary.copy(.10f)) { p?.toggle() }
 }
 
 internal fun packingIcon(packing: Packing) = when (packing) {
@@ -386,22 +337,18 @@ internal fun packingIcon(packing: Packing) = when (packing) {
 }
 
 @Composable
-private fun PackingTool(current: Packing, automatic: Packing, manual: Boolean, active: Boolean, select: (Packing?) -> Unit) {
-    var expanded by remember(active) { mutableStateOf(false) }
-    Box(contentAlignment = Alignment.Center) {
-        Tool(packingIcon(current),"分眼方式",active,expanded,description = current.label) { expanded = true }
-        if (expanded) PlayerSettingsPopup(284.dp,{ expanded = false }) {
-            Text(if (manual) "分眼方式 · 已记住" else "分眼方式 · 自动",color = secondary,fontSize = 14.sp)
-            OptionGrid(panoramaPackings.map { it.label },panoramaPackings.indexOf(current),3) { index ->
-                expanded = false
-                select(panoramaPackings[index])
-            }
-            if (manual) Box(Modifier.fillMaxWidth().height(40.dp).target(RoundedCornerShape(18.dp)) {
-                expanded = false
-                select(null)
-            },contentAlignment = Alignment.Center) {
-                Text("恢复自动 · ${automatic.label}",color = pink,fontSize = 14.sp)
-            }
+private fun PackingPopup(panorama: PanoramaControls, dismiss: () -> Unit) {
+    PlayerSettingsPopup(284.dp,dismiss) {
+        Text(if (panorama.manual) "分眼方式 · 已记住" else "分眼方式 · 自动",color = secondary,fontSize = 14.sp)
+        OptionGrid(panoramaPackings.map { it.label },panoramaPackings.indexOf(panorama.packing),3) { index ->
+            dismiss()
+            panorama.select(panoramaPackings[index])
+        }
+        if (panorama.manual) Box(Modifier.fillMaxWidth().height(40.dp).target(RoundedCornerShape(18.dp)) {
+            dismiss()
+            panorama.select(null)
+        },contentAlignment = Alignment.Center) {
+            Text("恢复自动 · ${panorama.automatic.label}",color = pink,fontSize = 14.sp)
         }
     }
 }
@@ -512,23 +459,6 @@ private fun barPopupPosition(buttonX: Dp, pictureWidth: Int): PopupPositionProvi
     }
 }
 
-@Composable
-internal fun DanmakuTool(opts: PlaybackOptions, stereo: Boolean) {
-    var expanded by remember(opts) { mutableStateOf(false) }
-    Box(contentAlignment = Alignment.Center) {
-        if (opts.danmakuMode(stereo) == StereoDanmaku.HIDE) {
-            Tool(R.drawable.ic_danmaku,"弹幕",description = "转 3D 时已暂时关闭") { expanded = !expanded }
-        } else QuickToggleTool(R.drawable.ic_danmaku, "弹幕", opts.dan.value,
-            owner = opts, open = { expanded = !expanded }) {
-            expanded = false
-            opts.dan.value = it
-        }
-        if (expanded) PlayerSettingsPopup(272.dp, { expanded = false },offsetX = (-30).dp) {
-            DanmakuSettings(opts,stereo,popup = true)
-        }
-    }
-}
-
 internal class VideoSpeed(initial: Float, private val save: (Float) -> Unit) {
     var current = 1f
         private set
@@ -557,87 +487,39 @@ internal class VideoSpeed(initial: Float, private val save: (Float) -> Unit) {
 }
 
 @Composable
-internal fun PlaybackSpeedTool(p: Playback?, videoSpeed: VideoSpeed, active: Boolean) {
-    var expanded by remember(p) { mutableStateOf(false) }
+private fun SpeedPopup(p: Playback, videoSpeed: VideoSpeed, dismiss: () -> Unit) {
     val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,3f)
-    val current = p?.speed ?: videoSpeed.current
-    val label = current.toString().removeSuffix(".0") + "×"
-    Box(contentAlignment = Alignment.Center) {
-        QuickToggleTool(R.drawable.ic_player_speed,"播放倍速 $label",current != 1f,expanded,
-            active,p,open = { expanded = !expanded }) {
-            expanded = false
-            if (p != null) videoSpeed.select(p,videoSpeed.toggleTarget(p.speed))
-        }
-        if (expanded && active) PlayerSettingsPopup(264.dp, { expanded = false }) {
-            Text("播放倍速",color = secondary,fontSize = 15.sp)
-            OptionGrid(speeds.map { it.toString().removeSuffix(".0") + "×" },
-                speeds.indexOfFirst { it == current }.coerceAtLeast(0),4) { index ->
-                val speed = speeds[index]
-                expanded = false
-                if (p != null) videoSpeed.select(p,speed)
-            }
+    PlayerSettingsPopup(264.dp,dismiss) {
+        Text("播放倍速",color = secondary,fontSize = 15.sp)
+        OptionGrid(speeds.map { it.toString().removeSuffix(".0") + "×" },speeds.indexOf(p.speed),4) { index ->
+            dismiss()
+            videoSpeed.select(p,speeds[index])
         }
     }
 }
 
 @Composable
-private fun SubtitleTool(state: SubtitleState) {
-    DisposableEffect(state) { onDispose { state.expanded = false } }
-    Box(contentAlignment = Alignment.Center) {
-        QuickToggleTool(R.drawable.ic_player_subtitles, "字幕", state.enabled, state.expanded,
-            owner = state, open = { state.expanded = !state.expanded }) {
-            state.expanded = false
-            state.toggle(it)
-        }
-        if (state.expanded) PlayerSettingsPopup(236.dp, { state.expanded = false }) {
-            SubtitleSettings(state)
-        }
+internal fun playerPopupPosition() = LocalPlayerMenuPosition.current ?: rememberSpatialPopupPositionProvider(
+    horizontalPlacement = HorizontalPlacement.center(),
+    verticalPlacement = VerticalPlacement.above(offset = (-18).dp))
+
+@Composable
+private fun PlayerSettingsPopup(width: Dp, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    PlayerSpatialPopup(playerPopupPosition(),dismiss) {
+        Column(Modifier.width(width).heightIn(max = 320.dp)
+            .verticalScroll(rememberScrollState()).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
     }
 }
 
 @Composable
-private fun PlayerSettingsPopup(width: Dp, dismiss: () -> Unit, offsetX: Dp = (-6).dp,
-                                content: @Composable () -> Unit) {
-    PlayerPopup {
-        PlayerSpatialPopup(
-            popupPositionProvider = LocalPlayerMenuPosition.current ?: rememberSpatialPopupPositionProvider(
-                horizontalPlacement = HorizontalPlacement.center(offset = offsetX),
-                verticalPlacement = VerticalPlacement.above(offset = (-18).dp)),
-            onDismissRequest = dismiss) {
-            Column(Modifier.width(width).heightIn(max = 320.dp)
-                .verticalScroll(rememberScrollState()).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                CompositionLocalProvider(LocalPlayerBar provides true) { content() }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun VolumeTool(p: Playback?, active: Boolean) {
-    var expanded by remember(p) { mutableStateOf(false) }
-    val muted = p?.muted == true
-    val toolbar = LocalPlayerBar.current
-    Box(contentAlignment = Alignment.Center) {
-        QuickToggleTool(if (muted) R.drawable.ic_volume_slash else R.drawable.ic_volume_loud,
-            "音量",muted,expanded,active,p,open = { expanded = !expanded }) {
-            expanded = false
-            p?.toggleMute()
-        }
-        if (expanded && p != null) PlayerPopup {
-            PlayerSpatialPopup(
-                popupPositionProvider = LocalPlayerMenuPosition.current ?: rememberSpatialPopupPositionProvider(
-                    // The raised popup projects slightly outward from the toolbar's right side.
-                    horizontalPlacement = HorizontalPlacement.center(offset = if (toolbar) (-6).dp else 0.dp),
-                    verticalPlacement = VerticalPlacement.above(offset = (-18).dp)),
-                disableMaterialBackground = true,onDismissRequest = { expanded = false }) {
-                val level = if (muted) 0f else p.volume
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
-                    val maximum = AudioMode.MAX_VOLUME
-                    VerticalControl(level/maximum,"音量控制",180.dp) { p.adjustVolume(it*maximum) }
-                }
-            }
+private fun VolumePopup(p: Playback, dismiss: () -> Unit) {
+    PlayerSpatialPopup(playerPopupPosition(),dismiss,disableMaterialBackground = true) {
+        val level = if (p.muted) 0f else p.volume
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
+            val maximum = AudioMode.MAX_VOLUME
+            VerticalControl(level/maximum,"音量控制",180.dp) { p.adjustVolume(it*maximum) }
         }
     }
 }
@@ -861,43 +743,34 @@ internal fun qualityIcon(input: Stream?, live: Boolean = false): Int {
 }
 
 @Composable
-internal fun QualityMenu(input: Stream?, active: Boolean, live: Boolean, stackedInset: Dp?,
-                         preferredAudio: AudioQuality, changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit) {
-    var expanded by remember(input) { mutableStateOf(false) }
-    val quality = input?.quality ?: 0
-    Box {
-        val resolution = qualityButtonLabel(input,live)
-        val tip = if (live) "画质 · $resolution" else "画质与音质 · $resolution"
-        Tool(qualityIcon(input,live),tip,active,expanded) { expanded = true }
-        if (expanded && input != null) PlayerPopup {
-            PlayerMenu(positionProvider = LocalPlayerMenuPosition.current ?: aboveBar(stackedInset),
-                onDismissRequest = { expanded = false }) {
-                Row(Modifier.heightIn(max = 332.dp).height(IntrinsicSize.Min)) {
-                    QualityColumn("画质") {
-                        input.options.sortedDescending().forEach { q ->
-                            Choice(input.labels[q] ?: if (live) liveQualityLabel(q) else qualityLabel(q),q == quality,compact = true) {
-                                expanded = false
-                                if (q != quality) change(q)
+private fun QualityPopup(input: Stream, active: Boolean, live: Boolean, preferredAudio: AudioQuality,
+                         changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit, dismiss: () -> Unit) {
+    val quality = input.quality
+    PlayerMenu(positionProvider = playerPopupPosition(),onDismissRequest = dismiss) {
+        Row(Modifier.heightIn(max = 332.dp).height(IntrinsicSize.Min)) {
+            QualityColumn("画质") {
+                input.options.sortedDescending().forEach { q ->
+                    Choice(input.labels[q] ?: if (live) liveQualityLabel(q) else qualityLabel(q),q == quality,compact = true) {
+                        dismiss()
+                        if (q != quality) change(q)
+                    }
+                }
+            }
+            if (!live) {
+                Spacer(Modifier.padding(horizontal = 6.dp,vertical = 8.dp).width(1.dp)
+                    .fillMaxHeight().background(Color.White.copy(alpha = .16f)))
+                QualityColumn("音质") {
+                    if (input.audioTracks.isNotEmpty()) {
+                        val selected = input.audioSelection(preferredAudio)
+                        input.audioOptions.forEach { q ->
+                            Choice(q.label,q == selected,compact = true) {
+                                dismiss()
+                                if (q != preferredAudio || q != selected) changeAudio(q)
                             }
                         }
                     }
-                    if (!live) {
-                        Spacer(Modifier.padding(horizontal = 6.dp,vertical = 8.dp).width(1.dp)
-                            .fillMaxHeight().background(Color.White.copy(alpha = .16f)))
-                        QualityColumn("音质") {
-                            if (input.audioTracks.isNotEmpty()) {
-                                val selected = input.audioSelection(preferredAudio)
-                                input.audioOptions.forEach { q ->
-                                    Choice(q.label,q == selected,compact = true) {
-                                        expanded = false
-                                        if (q != preferredAudio || q != selected) changeAudio(q)
-                                    }
-                                }
-                            }
-                            Text(input.audioStatus(preferredAudio,active),Modifier.padding(10.dp,8.dp),
-                                color = secondary,fontSize = 13.sp)
-                        }
-                    }
+                    Text(input.audioStatus(preferredAudio,active),Modifier.padding(10.dp,8.dp),
+                        color = secondary,fontSize = 13.sp)
                 }
             }
         }
@@ -913,45 +786,9 @@ private fun QualityColumn(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun aboveBar(stackedInset: Dp?) = rememberMenuPositionProvider(
-    horizontalPlacement = if (stackedInset != null) HorizontalPlacement.alignStart(offset = stackedInset)
-        else HorizontalPlacement.alignEnd(),
-    verticalPlacement = VerticalPlacement.above(offset = (-12).dp)
-)
-
-@Composable
 internal fun DepthModeSelector(opts: PlaybackOptions) {
     OptionGrid(DepthMode.entries.map { it.label },opts.depthMode.ordinal,3,"深度模式") {
         opts.depthMode = DepthMode.entries[it]
-    }
-}
-
-@Composable
-internal fun StereoButton(active: Boolean, stereo: Boolean, opened: Boolean, open: () -> Unit, change: (Boolean) -> Unit) {
-    QuickToggleTool(R.drawable.ic_player_cube, "实时转 3D", stereo, opened, active, open = open, change = change)
-}
-
-@Composable
-private fun QuickToggleTool(icon: Int, label: String, checked: Boolean, highlightOpen: Boolean = false,
-                            active: Boolean = true, owner: Any? = null, open: () -> Unit, change: (Boolean) -> Unit) {
-    var pending by remember(owner,active,checked) { mutableStateOf(false) }
-    val currentOpen by rememberUpdatedState(open)
-    val timeout = LocalViewConfiguration.current.doubleTapTimeoutMillis
-    // Keep the PICO button's native click handling for both hand and controller input.
-    LaunchedEffect(owner,active,checked,pending) {
-        if (pending) {
-            delay(timeout)
-            if (pending) {
-                pending = false
-                currentOpen()
-            }
-        }
-    }
-    Tool(icon,label,active,checked || highlightOpen,description = "双击快速切换") {
-        if (pending) {
-            pending = false
-            change(!checked)
-        } else pending = true
     }
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.windows.BasicAlertDialog
 import ink.tooru.bicobico.R
@@ -55,8 +56,13 @@ internal fun GestureModeDialog(page: GestureGuidePage, choose: (GestureMode) -> 
                     Text("已选择传统模式",color = primary,fontSize = 26.sp,fontWeight = FontWeight.Bold)
                     Text("想换成轮盘模式？按以下三步切换",color = secondary,fontSize = 17.sp,
                         modifier = Modifier.padding(top = 6.dp,bottom = 12.dp))
-                    SettingsStep(1,"点底栏齿轮，打开播放设置",
-                        R.drawable.guide_toolbar,Rect(458f,13f,538f,91f))
+                    SettingsStep(1,"点底栏右侧的齿轮") {
+                        Row(Modifier.padding(start = 38.dp).heightIn(min = 40.dp),
+                            verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(painterResource(R.drawable.ic_player_gear),null,Modifier.size(20.dp),tint = primary)
+                            Text("播放与弹幕设置",color = primary,fontSize = 15.sp)
+                        }
+                    }
                     SettingsStep(2,"在顶部选「其他设置」",
                         R.drawable.guide_tabs,Rect(196f,4f,315f,62f))
                     SettingsStep(3,"在「手势操作模式」选轮盘",
@@ -127,11 +133,8 @@ internal fun GuideButton(label: String, highlighted: Boolean, modifier: Modifier
     }
 }
 
-// Coordinates refer to the original screenshot pixels. Draw the rings after scaling the image.
 @Composable
-private fun SettingsStep(number: Int, title: String, image: Int, focus: Rect) {
-    val shot = painterResource(image)
-    val source = shot.intrinsicSize
+private fun SettingsStep(number: Int, title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(primary.copy(alpha = .06f),RoundedCornerShape(16.dp))
         .padding(12.dp,9.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -140,6 +143,16 @@ private fun SettingsStep(number: Int, title: String, image: Int, focus: Rect) {
             }
             Text(title,color = primary,fontWeight = FontWeight.Bold,fontSize = 17.sp)
         }
+        content()
+    }
+}
+
+// Coordinates refer to the original screenshot pixels. Draw the rings after scaling the image.
+@Composable
+private fun SettingsStep(number: Int, title: String, image: Int, focus: Rect) {
+    SettingsStep(number,title) {
+        val shot = painterResource(image)
+        val source = shot.intrinsicSize
         Image(shot,title,Modifier.padding(start = 38.dp).width(304.dp).aspectRatio(source.width/source.height)
             .clip(RoundedCornerShape(10.dp)).drawWithContent {
                 drawContent()

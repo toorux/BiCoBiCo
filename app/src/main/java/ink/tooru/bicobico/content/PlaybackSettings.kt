@@ -635,6 +635,8 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 DropdownSetting("播放控制栏模式",opts.autoHideControls,listOf(false,true),
                     { if (it) "自动隐藏" else "常驻" },
                     "自动隐藏时，单击画面切换显隐，3 秒无操作后自动隐藏。",change = opts::changeAutoHideControls)
+                Separator()
+                SettingsLink(SettingsDetail.SHORTCUTS.title,"排列与增删") { openDetail(SettingsDetail.SHORTCUTS) }
                 if (!opts.autoHideControls) {
                     Separator()
                     DropdownSetting("侧栏高度",opts.matchPictureHeight,listOf(true,false),

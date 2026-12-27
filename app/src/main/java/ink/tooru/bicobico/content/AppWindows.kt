@@ -93,7 +93,7 @@ internal fun panelPopupLeft(center: Int, panelWidth: Int, menuWidth: Int, inset:
 
 @Composable
 internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: Int,
-                              transparent: Boolean = false, content: @Composable () -> Unit) {
+                              transparent: Boolean = false, topOffset: Int = 0, content: @Composable () -> Unit) {
     val angle by animateFloatAsState(tilt.toFloat(),tween(180),label = "侧面板倾斜")
     val leftSide = side == SubwindowPlacement.Left
     val popups = remember { mutableStateListOf<PlayerPopupAnchor>() }
@@ -101,9 +101,9 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
     val alignment = if (leftSide) AugmentContentAlignment.TopRight else AugmentContentAlignment.TopLeft
     val gap = if (leftSide) (-24).dp else 24.dp
     val rotation = panelRotation(side,angle)
-    val panelWidth = 360.dp
+    val panelWidth = ShortcutGrid.PANEL_WIDTH.dp
     Augment(
-        anchor = anchor, alignment = alignment, offset = DpOffset3D(gap,0.dp,0.dp),
+        anchor = anchor, alignment = alignment, offset = DpOffset3D(gap,topOffset.dp,0.dp),
         rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = !transparent
     ) {
         var bounds by remember { mutableStateOf<IntRange?>(null) }
@@ -125,9 +125,9 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
             // The same hinge, width and rotation keep the menu parallel to the
             // panel. Lift its entire surface, including the rounded background.
             Augment(anchor = anchor, alignment = alignment, rotation3D = rotation,
-                offset = DpOffset3D(gap,popup.top,12.dp),enableMaterialBackground = false) {
+                offset = DpOffset3D(gap,topOffset.dp + popup.top,12.dp),enableMaterialBackground = false) {
                 val density = LocalDensity.current
-                val above = popup.top + popup.height / 2 > sideHeight.dp / 2
+                val above = topOffset > 0 || popup.top + popup.height / 2 > sideHeight.dp / 2
                 val provider = remember(x,popup.height,above,density) {
                     val center = with(density) { (panelWidth / 2 + x).roundToPx() }
                     val inset = with(density) { 16.dp.roundToPx() }

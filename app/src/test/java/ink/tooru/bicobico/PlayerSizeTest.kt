@@ -292,22 +292,14 @@ class PlayerSizeTest {
         assertTrue(PlayerSize.fit(state.focusHeight!!,21f/9).width <= 2700)
     }
 
-    @Test fun stackedBarEnforcesMinimumWidthAndSidePanelsAvoidOverhang() {
-        assertEquals(580,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = false,hasNavigation = false))
-        assertEquals(600,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = true,hasNavigation = false))
-        assertEquals(672,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = false,hasNavigation = true))
-        assertEquals(684,ink.tooru.bicobico.content.stackedBarWidth(480,live = false,hasReturnHome = true,hasNavigation = true))
-        assertEquals(740,ink.tooru.bicobico.content.stackedBarWidth(1200,live = false,hasReturnHome = true,hasNavigation = false))
-        assertEquals(500,ink.tooru.bicobico.content.stackedBarWidth(400,live = true,hasReturnHome = true,hasNavigation = false))
-        assertEquals(560,ink.tooru.bicobico.content.stackedBarWidth(1200,live = true,hasReturnHome = true,hasNavigation = false))
-        assertEquals(520,ink.tooru.bicobico.content.stackedBarWidth(1200,live = true,hasReturnHome = false,hasNavigation = false))
-        val narrow = PlayerSize.fit(480,1f)
-        val barWidth = ink.tooru.bicobico.content.stackedBarWidth(narrow.windowWidth,live = false,hasReturnHome = true,hasNavigation = false)
-        assertTrue(narrow.barOverhangs(barWidth))
-        assertEquals(narrow.height,narrow.sideHeight(barWidth,96,belowPicture = true,matchPicture = false))
-        val wide = PlayerSize.fit(520,16f/9)
-        val wideBar = ink.tooru.bicobico.content.stackedBarWidth(wide.windowWidth,live = false,hasReturnHome = true,hasNavigation = false)
-        assertFalse(wide.barOverhangs(wideBar))
-        assertEquals(wide.barBottom(96,true),wide.sideHeight(wideBar,96,belowPicture = true,matchPicture = false))
+    @Test fun adaptiveBarFitsNarrowPicturesAndFullHeightSidePanels() {
+        val video = ink.tooru.bicobico.content.ShortcutMode(live = false,panorama = false)
+        for (picture in listOf(PlayerSize.fit(480,1f), PlayerSize.fit(520,16f/9))) {
+            val width = video.layout(picture.windowWidth,video.defaults,home = true,navigation = true,focused = false).width
+            assertFalse(picture.barOverhangs(width))
+            assertEquals(picture.barBottom(96,true),picture.sideHeight(width,96,belowPicture = true,matchPicture = false))
+            assertEquals(picture.height,picture.sideHeight(width,96,belowPicture = true,matchPicture = true))
+            assertEquals(picture.height,picture.sideHeight(picture.windowWidth + 1,96,true,matchPicture = false))
+        }
     }
 }

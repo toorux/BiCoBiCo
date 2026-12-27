@@ -724,20 +724,6 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 selectFormat(layouts.resolve(projection,suggestion))
             })
     }
-    val qualityMenu: @Composable () -> Unit = {
-        val inset = when {
-            immersive -> 0.dp
-            !panels.locked -> layout.stackedMenuInset(barWidth).dp
-            else -> null
-        }
-        QualityMenu(input,active && pendingQuality == null,source.live,inset,opts.audioQuality,::switchQuality) { q ->
-            if (immersive && !progressive) {
-                pendingQuality = q
-                qualityNotice = "正在切换画质…"
-                streamRequest++
-            } else retry(q)
-        }
-    }
     // A first switch from direct playback may still be creating the GL input.
     // Consume a user request once the current session can actually present it.
     LaunchedEffect(stage,stage.enterRequested,session,session?.panoramaReady,format) {
@@ -785,44 +771,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             }
         }
     }
-    val formatTool: @Composable () -> Unit = {
-        var formatOpen by remember(clip.key,panels.locked) { mutableStateOf(false) }
-        val compact = portrait || !LocalPlayerBar.current
-        Box {
-            Tool(R.drawable.ic_video_format,"视频类型",active,format.render || formatOpen) { formatOpen = true }
-            if (formatOpen) PlayerPopup {
-                formatMenu(compact) { formatOpen = false }
-            }
-        }
-    }
-    // The settings panel and the bar can both contain these shortcuts.
-    // Only the portrait bar needs to hoist its popup to the picture.
-    var portraitStereoOpen by remember(portrait,panels.locked,active,immersive) { mutableStateOf(false) }
     // The unlock button and the full-space panorama toolbar must remain reachable.
     val bar = if (detachedBar && !panels.locked && !immersive && active) {
         remember(clip.key) { PlayerBarVisibility() }
     } else null
     val barVisible = bar?.visible != false
-    if (!portraitStereoOpen && session?.previewMs == null) bar?.Timer()
-    val stereoTool: @Composable () -> Unit = {
-        val bar = LocalPlayerBar.current
-        val onPicture = portrait && bar
-        var localOpen by remember(panels.locked,active,portrait) { mutableStateOf(false) }
-        val stereoOpen = if (onPicture) portraitStereoOpen else localOpen
-        fun setOpen(value: Boolean) {
-            if (onPicture) portraitStereoOpen = value else localOpen = value
-        }
-        Box {
-            StereoButton(active,stereo,stereoOpen,{ setOpen(true) }) {
-                setOpen(false)
-                switchStereo(it)
-            }
-            if (localOpen) PlayerPopup {
-                StereoPopup(active,stereo,opts,!bar,{ localOpen = false }) { switchStereo(it) }
-            }
-        }
-    }
-    val danTool: @Composable () -> Unit = { DanmakuTool(opts,stereo) }
+    if (session?.previewMs == null) bar?.Timer()
     val settingsVisible = if (focused) panels.focusSettings else panels.settingsOpen
     var detailPage by remember(clip.key,panels.locked,focused,immersive) {
         mutableStateOf<SettingsDetail?>(null)
@@ -843,6 +797,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         } else qualityNotice = "请在视频加载完成后再试"
     }
     val subtitles = rememberSubtitles(detail?.clip,cachedSubtitles,settingsVisible && panels.settingsTab == 0,prefs)
+    val windowShortcuts = remember(prefs,source.live) { ShortcutPreferences(prefs,ShortcutMode(source.live,false)) }
+    val panoramaShortcuts = remember(prefs,source.live) { ShortcutPreferences(prefs,ShortcutMode(source.live,true)) }
+    val shortcuts = if (immersive) panoramaShortcuts else windowShortcuts
+    val controls = remember(shortcuts,shortcuts.order,layout.windowWidth,account.autoHideHome,navigationButtons != null,focused) {
+        shortcuts.mode.layout(layout.windowWidth,shortcuts.order,account.autoHideHome,navigationButtons != null,focused)
+    }
     val settingsContent: @Composable () -> Unit = {
         val playbackScroll = rememberScrollState()
         Column(Modifier.fillMaxSize().observeBarActivity(bar).padding(horizontal = 16.dp)) {
@@ -858,6 +818,14 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (page) {
+                        SettingsDetail.SHORTCUTS -> {
+                            var fullSpace by remember { mutableStateOf(false) }
+                            OptionGrid(listOf("窗口","全景"),if (fullSpace) 1 else 0,2) { fullSpace = it == 1 }
+                            val edit = if (fullSpace) panoramaShortcuts else windowShortcuts
+                            val preview = if (edit == shortcuts) controls else edit.mode.layout(
+                                layout.windowWidth,edit.order,account.autoHideHome,navigationButtons != null,focused)
+                            ShortcutEditor(edit.mode,edit.order,preview,edit::save)
+                        }
                         SettingsDetail.SOURCES -> CommunitySettings(opts)
                         SettingsDetail.TUNING -> key(opts.audioMode) { ManualTuning(opts.sound) }
                         SettingsDetail.SPEED -> key(input,ordinary) {
@@ -1163,42 +1131,35 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     }) else null
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(10f)) {
         key(maxWidth) {
-            if (immersive) {
-                ImmersivePlayerTools(session,active,source.live,layout,
-                    loading = (!active || session.recovering) && failure == null,
-                    quality = qualityMenu,videoSpeed = videoSpeed,subtitles = subtitles,reconnect = { retry() },
-                    packing = format.packing, automaticPacking = suggestion.packingFor(format.projection),
-                    manualPacking = layouts.isManual(format.projection), selectPacking = ::selectPacking,
-                    formatTool = {
-                        Box {
-                            var formatOpen by remember(session) { mutableStateOf(false) }
-                            Tool(R.drawable.ic_video_format,"全景设置",active,formatOpen) { formatOpen = true }
-                            if (formatOpen && session != null) PlayerPopup {
-                                formatMenu(portrait) { formatOpen = false }
-                            }
-                        }
-                    },exitImmersive = ::exitStage)
-            } else PlayerTools(session,active,source.live,layout,settings = settingsVisible,focused = focused,locked = panels.locked,
-                belowPicture = belowPicture, bar = bar, onBarSize = { barSize = it },
-                bottomTiltDegrees = opts.playerBarTiltDegrees,
-                returnHome = returnHome,
-                unlock = { panels.locked = false },
+            PlayerTools(session,active,layout,shortcuts.mode,controls,sideHeight,
+                belowPicture = immersive || belowPicture, bar = bar,
+                onBarSize = { if (!immersive) barSize = it },
+                returnHome = returnHome, settings = settingsVisible, focused = focused && !immersive,
+                locked = panels.locked && !immersive, unlock = { panels.locked = false },
                 toggleFocus = { panels.toggleFocus(pictureHeight,aspect) },
                 reconnect = { retry() },toggleSettings = { setSettings(!settingsVisible) },
-                settingsContent = settingsContent,subtitles = subtitles,navigation = navigationButtons,quality = qualityMenu,stereoTool = stereoTool,formatTool = formatTool,danTool = danTool,
-                speedTool = { PlaybackSpeedTool(session,videoSpeed,active) },
+                openShortcuts = {
+                    panels.settingsTab = 0
+                    setSettings(true,SettingsDetail.SHORTCUTS)
+                },
+                settingsContent = settingsContent,subtitles = subtitles,navigation = navigationButtons,opts = opts,
+                input = input,qualityReady = pendingQuality == null,changeAudio = ::switchQuality,
+                changeQuality = { q ->
+                    if (immersive && !progressive) {
+                        pendingQuality = q
+                        qualityNotice = "正在切换画质…"
+                        streamRequest++
+                    } else retry(q)
+                },
+                stereo = stereo,changeStereo = { switchStereo(it) },formatSelected = !immersive && format.render,
+                formatMenu = { dismiss -> formatMenu(portrait,dismiss) },videoSpeed = videoSpeed,
+                panorama = if (!immersive) null else PanoramaControls(format.packing,
+                    suggestion.packingFor(format.projection),layouts.isManual(format.projection),::selectPacking,::exitStage),
                 loading = (!active || session.recovering) && failure == null)
         }
-        // The portrait toolbar extends under both side windows. Anchor to the picture instead.
-        if (portrait && portraitStereoOpen) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxHeight * layout.toolbarFraction)) {
-                Box(Modifier.size(2.dp)) {
-                    StereoPopup(active,stereo,opts,true,{ portraitStereoOpen = false }) { switchStereo(it) }
-                }
-            }
-        }
     }
-    if (!focused && !immersive) CommentPanel(clip, detail?.info?.replies, commentState, panels,tilt = opts.panelTilt,sideHeight = sideHeight,
+    if (!focused && !immersive) CommentPanel(clip, detail?.info?.replies, commentState, panels,tilt = opts.panelTilt,
+        sideHeight = controls.commentHeight(sideHeight,panels.locked),
         live = source.live,player = session,feedSettings = if (feed == null) null else ({
             if (panels.locked) Notice("解锁播放控制后可调整设置")
             else FeedSettings(feed,exit = { open(source) })
@@ -1278,5 +1239,5 @@ private fun FollowSeason(account: Account, season: Long, cinema: Boolean) {
 }
 
 internal enum class SettingsDetail(val title: String) {
-    SOURCES("来源与类型"), SPEED("线路测速"), TUNING("手动调音")
+    SOURCES("来源与类型"), SPEED("线路测速"), TUNING("手动调音"), SHORTCUTS("自定义快捷按钮")
 }
