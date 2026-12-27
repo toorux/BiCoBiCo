@@ -286,7 +286,7 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
             when (target.shelf) {
             Shelf.SETTINGS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ThemeOptions()
+                AppearanceOptions(account.textHomeTabs, account::updateTextHomeTabs)
                 Text("播放与通知",color = secondary,fontSize = 16.sp)
                 Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp))
                     .padding(18.dp,10.dp)) {

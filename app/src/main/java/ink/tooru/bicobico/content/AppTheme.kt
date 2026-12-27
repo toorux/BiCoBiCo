@@ -195,10 +195,10 @@ private fun scheduledNight(settings: ThemeSettings): Boolean {
 }
 
 @Composable
-internal fun ThemeOptions() {
+internal fun AppearanceOptions(textHomeTabs: Boolean, onTextHomeTabsChange: (Boolean) -> Unit) {
     val prefs = themePrefs()
     val settings = LocalSettings.current
-    Text("主题",color = secondary,fontSize = 16.sp)
+    Text("主题与导航",color = secondary,fontSize = 16.sp)
     Column(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(22.dp))
         .padding(18.dp,12.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().background(primary.copy(.055f),RoundedCornerShape(18.dp)).padding(4.dp),
@@ -225,6 +225,9 @@ internal fun ThemeOptions() {
                 else -> "按设备当地时间切换，其余时段使用日间模式"
             })
         }
+        Setting("顶部导航使用文字", textHomeTabs,
+            hint = if (textHomeTabs) "始终显示频道名称" else "显示图标，注视时显示频道名称",
+            change = onTextHomeTabsChange)
     }
 }
 

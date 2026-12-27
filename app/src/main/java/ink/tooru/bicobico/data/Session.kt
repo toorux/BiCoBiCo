@@ -134,6 +134,12 @@ internal class Account(
     fun rememberLine(line: LiveLine) {
         preferences.edit().putString("livePreference",line.preference).apply()
     }
+    var textHomeTabs by mutableStateOf(preferences.getBoolean("textHomeTabs",false))
+        private set
+    fun updateTextHomeTabs(enabled: Boolean) {
+        textHomeTabs = enabled
+        preferences.edit().putBoolean("textHomeTabs",enabled).apply()
+    }
     var autoHideHome by mutableStateOf(preferences.getBoolean("autoHideHome",true))
         private set
     fun updateAutoHideHome(enabled: Boolean) {

@@ -117,7 +117,16 @@ private val homeTabs = listOf(
 )
 
 @Composable
-private fun HomeNavItem(label: String, icon: Int, active: Boolean, modifier: Modifier, navScale: Float, click: () -> Unit) {
+private fun HomeNavItem(channel: Channel?, icon: Int, active: Boolean, modifier: Modifier,
+                        navScale: Float, textTabs: Boolean, click: () -> Unit) {
+    val label = channel?.label ?: "搜索"
+    if (textTabs) {
+        Box(modifier.choiceTarget(active, CircleShape, click), contentAlignment = Alignment.Center) {
+            if (channel == null) Icon(painterResource(icon), label, Modifier.size(25.dp * navScale), tint = primary)
+            else Text(label, fontSize = 20.sp * navScale, color = primary, maxLines = 1)
+        }
+        return
+    }
     val group = remember { SpatialHoverEffectGroup.obtain() }
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
@@ -268,11 +277,12 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         if (themeGuide.visible) ThemeGuideDialog(themeGuide)
         else if (upgradeId != null) LoginUpgradeDialog(account,upgradeId) { relogin = true }
     }
+    val textTabs = account.textHomeTabs
     val navScale = homeScale.navigationFactor
     val tabGap = 4.dp * navScale
-    val inset = 6.dp * navScale
+    val inset = (if (textTabs) 8.dp else 6.dp) * navScale
     val barHeight = 64.dp * navScale
-    val tabWidth = 60.dp * navScale
+    val tabWidth = (if (textTabs) 72.dp else 64.dp) * navScale
     val barWidth = tabWidth * (homeTabs.size + 1) + tabGap * homeTabs.size + inset * 2
     val top = -barHeight - 24.dp * navScale
     if (showNavigation) Augment(anchor = NormalizedPoint3D.TopFront, alignment = AugmentContentAlignment.TopCenter,
@@ -280,13 +290,13 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         Row(Modifier.height(barHeight).clip(CircleShape).windowMaterial().padding(inset),
             horizontalArrangement = Arrangement.spacedBy(tabGap)) {
             val item = Modifier.width(tabWidth).fillMaxHeight()
-            HomeNavItem("搜索", R.drawable.ic_search, searching, item, navScale) {
+            HomeNavItem(null, R.drawable.ic_search, searching, item, navScale, textTabs) {
                 homeState.season = null
                 navigation.search = if (searching) null else SearchRequest()
             }
             homeTabs.forEach { (tab, icon) ->
                 val selected = !searching && channel == tab
-                HomeNavItem(tab.label, icon, selected, item, navScale) {
+                HomeNavItem(tab, icon, selected, item, navScale, textTabs) {
                     if (selected && homeState.season != null) homeState.season = null
                     else if (selected) control.reselect() else {
                         homeState.season = null

@@ -545,6 +545,19 @@ class AccountIntegrationTest {
         }
     }
 
+    @Test fun homeTabsDefaultToIconsAndRememberBothStyles() {
+        val initial = account()
+        assertFalse(initial.textHomeTabs)
+        initial.updateTextHomeTabs(true)
+        assertTrue(initial.textHomeTabs)
+
+        val restored = account()
+        assertTrue(restored.textHomeTabs)
+        restored.updateTextHomeTabs(false)
+        assertFalse(restored.textHomeTabs)
+        assertFalse(account().textHomeTabs)
+    }
+
     @Test fun switchingRefreshesCachedRecommendationsWithoutChangingStartupPreference() = runBlocking {
         val a = account()
         assertFalse(a.refreshCachedHome)
