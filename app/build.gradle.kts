@@ -29,8 +29,8 @@ android {
         applicationId = "ink.tooru.bicobico"
         minSdk = 35
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.3.2"
+        versionCode = 24
+        versionName = "1.4.0"
         // Optional trusted CDN host mirroring lain.bgm.tv at the same /pic/crt/ paths.
         val portraitHost = providers.gradleProperty("portraitMirrorHost").orNull.orEmpty()
         require(portraitHost.isEmpty() || portraitHost.matches(Regex("[a-zA-Z0-9.-]+")))
