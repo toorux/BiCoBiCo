@@ -64,7 +64,7 @@ internal class WheelGuide {
             WheelAction.SPEED -> "左右拖动，切换临时倍速"
         }
         GuideStep.RELEASE -> when (action) {
-            WheelAction.SEEK -> "左右拖动，松手跳到预览位置"
+            WheelAction.SEEK -> "左右拖动，停稳后松手跳转"
             WheelAction.SPEED -> "左右切换，松手恢复原来的倍速"
             else -> "上下拖动，松手完成调节"
         }

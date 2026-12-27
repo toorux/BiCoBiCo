@@ -2,6 +2,7 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.*
+import com.pico.spatial.ui.input.pointer.InteractionModality
 import com.pico.spatial.ui.platform.HandController
 import java.lang.reflect.Proxy
 import kotlin.coroutines.*
@@ -9,6 +10,63 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GestureWheelTest {
+    @Test fun handPinchesAndFingerFallbackGetTheGuardButControllersAndMouseDoNot() {
+        assertTrue(isHandPinch(InteractionModality.GazeHand,PointerType.Touch))
+        assertTrue(isHandPinch(InteractionModality.HeadHand,PointerType.Unknown))
+        assertTrue(isHandPinch(InteractionModality.Hand,PointerType.Touch))
+        assertTrue(isHandPinch(InteractionModality.Unknown,PointerType.Touch))
+        assertFalse(isHandPinch(InteractionModality.Controller,PointerType.Touch))
+        assertFalse(isHandPinch(InteractionModality.Unknown,PointerType.Mouse))
+        assertFalse(isHandPinch(InteractionModality.Pointer,PointerType.Mouse))
+    }
+
+    @Test fun ordinaryUpDuringMotionCannotCommitEvenAfterALongDrag() {
+        val seek = PinchSeek(5f)
+        assertFalse(seek.canCommit(500))
+        seek.moved(10f,500)
+        seek.moved(60f,1400)
+        seek.moved(110f,1800)
+        assertFalse(seek.canCommit(1857))
+        assertFalse(seek.canCommit(1999))
+        assertTrue(seek.canCommit(2000))
+        seek.moved(80f,2030)
+        assertFalse(seek.canCommit(2040))
+    }
+
+    @Test fun stationaryPinchToleratesJitterButSlowCumulativeMotionRestartsTheWait() {
+        val seek = PinchSeek(5f)
+        seek.moved(40f,400)
+        seek.moved(43f,510)
+        seek.moved(38f,580)
+        assertTrue(seek.canCommit(600))
+        seek.moved(44f,690)
+        seek.moved(46f,740)
+        assertFalse(seek.canCommit(800))
+        assertTrue(seek.canCommit(940))
+    }
+
+    @Test fun everyNewPinchMustSettleAgainEvenIfItOnlyConfirmsThePreview() {
+        val seek = PinchSeek(5f)
+        seek.moved(100f,400)
+        seek.resume(2000)
+        assertFalse(seek.canCommit(2100))
+        assertTrue(seek.canCommit(2200))
+        seek.resume(3000)
+        seek.moved(-70f,3140)
+        assertFalse(seek.canCommit(3250))
+        assertTrue(seek.canCommit(3340))
+    }
+
+    @Test fun cancelledPinchMustNotCommitTheSeekPreview() {
+        val point = Offset(380f,200f)
+        // Compose converts ACTION_CANCEL to an already-consumed up, also typed Release.
+        fun end(cancelled: Boolean) = PointerInputChange(PointerId(7),720L,point,false,700L,point,true,cancelled)
+        assertFalse(canvasReleased(PointerEventType.Release,end(true)))
+        assertFalse(canvasReleased(PointerEventType.Exit,end(false)))
+        assertFalse(canvasReleased(PointerEventType.Move,end(false)))
+        assertTrue(canvasReleased(PointerEventType.Release,end(false)))
+    }
+
     @Test fun practiceCapturesThePinchBeforeTheVideoSurfaceWhileNormalPlaybackWaitsForLinks() {
         for (practice in listOf(true,false)) {
             val point = Offset(437f,745f)
@@ -82,6 +140,88 @@ class GestureWheelTest {
         assertEquals(800-272,wheelOverlayStart(790f,800,200,272))
     }
 
+    @Test fun glassPanelsFitTheMinimumWindowEvenWithNarrowPortraitFootage() {
+        for (width in listOf(144,202,320,960)) {
+            val margin = (320-width).coerceAtLeast(0)/2
+            for (panel in listOf(levelMeterWidth.value.toInt(),200,272,296)) {
+                for (press in listOf(0f,width/2f,width.toFloat())) {
+                    val x = margin + wheelOverlayStart(press,width,200,panel)
+                    assertTrue(x >= 0 && x+panel <= width+2*margin)
+                    if (panel > width) assertEquals(160,x+panel/2)
+                }
+            }
+        }
+    }
+
+    @Test fun metersUseThePlayersFullRange() {
+        fun volume(value: Float) = GesturePanel.Level(WheelAction.VOLUME,value).fraction
+        fun brightness(value: Float) = GesturePanel.Level(WheelAction.BRIGHTNESS,value).fraction
+        assertEquals(0f,volume(0f),.001f)
+        assertEquals(.5f,volume(1f),.001f)
+        assertEquals(1f,volume(2f),.001f)
+        assertEquals(0f,brightness(.12f),.001f)
+        assertEquals(.5f,brightness(.56f),.001f)
+        assertEquals(1f,brightness(1f),.001f)
+    }
+
+    @Test fun wheelSeekCanPreviewTheWholeVideoFromAnOffCenterLock() {
+        val wheel = WheelPress(24f,144f,false,2f)
+        wheel.hold()
+        wheel.move(Offset(40f,150f))
+        val duration = 7_200_000L
+        val start = 2_700_000L
+        fun at(x: Int): Long {
+            wheel.move(Offset(x-360f,150f))
+            return wheel.seekPosition(start,duration,360f,1600)
+        }
+        assertEquals(start,at(400))
+        assertEquals(start,at(420))
+        assertTrue(at(430) in start+1..start+2000)
+        assertTrue(at(1000) > start+180_000L)
+        assertTrue(at(200) < start-180_000L)
+        assertEquals(0L,at(0))
+        val positions = (0..1600 step 10).map(::at)
+        assertTrue(positions.zipWithNext().all { (a,b) -> a <= b })
+        assertEquals(duration,positions.last())
+        assertTrue(duration - positions[159] in 1..5000L)
+        assertEquals(duration,at(1900))
+        assertEquals(positions[100],at(1000))
+        assertEquals(start,at(400))
+        assertEquals(0L,at(-100))
+    }
+
+    @Test fun wheelSeekKeepsFineControlForShortClipsAndDoesNotMoveDuringVerticalDrift() {
+        val wheel = press()
+        wheel.hold()
+        wheel.move(Offset(0f,60f))
+        fun at(x: Float,y: Float): Long {
+            wheel.move(Offset(x,y))
+            return wheel.seekPosition(30000L,60000L,400f,800)
+        }
+        assertEquals(30000L,at(9f,300f))
+        val fine = at(20f,80f)
+        assertTrue(fine in 30750L..30751L)
+        assertEquals(fine,at(20f,270f))
+        assertEquals(60000L,at(400f,270f))
+        assertEquals(30000L,at(0f,60f))
+        assertEquals(0L,at(-400f,270f))
+    }
+
+    @Test fun seekMeterUsesTheWheelTargetAndTheOriginalPressTime() {
+        val wheel = press()
+        wheel.hold()
+        wheel.move(Offset(0f,60f))
+        fun shift(start: Long, dx: Float): String {
+            wheel.move(Offset(dx,60f))
+            val target = wheel.seekPosition(start,600000L,500f,1000)
+            return GesturePanel.Seek(start,target,600000L).shiftLabel
+        }
+        assertEquals("进度",shift(10000,0f))
+        assertEquals("+08:00",shift(120000,500f))
+        assertEquals("−00:10",shift(10000,-500f))
+        assertEquals("+00:04",shift(596000,500f))
+    }
+
     @Test fun onlyPhysicalControllersUseHaptics() {
         assertFalse(usesWheelHaptics(HandController.Unknown))
         assertTrue(usesWheelHaptics(HandController.Left))
@@ -89,6 +229,24 @@ class GestureWheelTest {
     }
 
     private fun press(live: Boolean = false) = WheelPress(10f,54f,live)
+
+    @Test fun resumingAfterAnInterruptedSeekKeepsThePreviewAndDoesNotReopenTheWheel() {
+        val cues = mutableListOf<WheelCue>()
+        val wheel = WheelPress(10f,54f,false) { cues.add(it) }
+        wheel.hold()
+        wheel.move(Offset(23f,80f))
+        wheel.move(Offset(244f,90f))
+        val preview = wheel.seekPosition(100000,7200000,400f,1000)
+        assertTrue(preview > 100000)
+        wheel.resumeSeek()
+        assertEquals(preview,wheel.seekPosition(preview,7200000,690f,1000))
+        assertEquals(Offset.Zero,wheel.move(Offset(-8f,45f)))
+        wheel.move(Offset(-45f,45f))
+        assertTrue(wheel.seekPosition(preview,7200000,690f,1000) < preview)
+        wheel.move(Offset(310f,30f))
+        assertEquals(7200000L,wheel.seekPosition(preview,7200000,690f,1000))
+        assertEquals(listOf(WheelCue.OPEN,WheelCue.LOCK),cues)
+    }
 
     @Test fun earlySwipeCancelsEvenAfterReturningToCenter() {
         val p = press()

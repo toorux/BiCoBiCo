@@ -12,17 +12,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.semantics.*
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.input.pointer.interactionKindExtra
+import com.pico.spatial.ui.input.pointer.InteractionModality
+import com.pico.spatial.ui.input.pointer.toInteractionModality
 import com.pico.spatial.ui.platform.HandControllerHapticType
 import com.pico.spatial.ui.platform.HandController
 import com.pico.spatial.ui.platform.LocalHandControllerHaptic
@@ -299,6 +302,17 @@ internal fun canvasDown(changes: List<PointerInputChange>): PointerInputChange? 
 internal fun hoverOnly(changes: List<PointerInputChange>) =
     changes.none { it.pressed || it.previousPressed }
 
+// Android cancellation also arrives as a Release, with the up already consumed.
+internal fun canvasReleased(type: PointerEventType, change: PointerInputChange) =
+    type == PointerEventType.Release && change.changedToUp()
+
+internal fun isHandPinch(modality: InteractionModality, type: PointerType) = when (modality) {
+    InteractionModality.GazeHand, InteractionModality.HeadHand, InteractionModality.Hand -> true
+    // Some builds deliver gaze pinches as ordinary Android finger events.
+    InteractionModality.Unknown -> type == PointerType.Touch || type == PointerType.Unknown
+    else -> false
+}
+
 internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean): PointerInputChange {
     // In practice the only interactive controls are outside this subtree. Capture
     // the initial pinch before SpatialView can consume it. Normally let links go first.
@@ -397,9 +411,9 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
     var feedback by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Long?>(null) }
     var holding by remember { mutableStateOf(false) }
+    var picture by remember { mutableStateOf(Rect.Zero) }
     var wheelCenter by remember { mutableStateOf<Offset?>(null) }
-    var wheelDelta by remember { mutableStateOf(Offset.Zero) }
-    var selectedSpeed by remember { mutableStateOf<SpeedStop?>(null) }
+    var panel by remember { mutableStateOf<GesturePanel?>(null) }
     val haptics = LocalHandControllerHaptic.current
     val sounds = rememberWheelSound(wheelMode && !locked && !panorama)
     var adjusting by remember { mutableStateOf(false) }
@@ -424,22 +438,31 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
             } catch (e: Exception) { e.readable(); preview = null }
         }
     }
-    LaunchedEffect(feedback,holding,adjusting,target != null) {
-        if (feedback.isNotEmpty() && !holding && !adjusting && target == null) { delay(950); feedback = "" }
+    LaunchedEffect(feedback,holding,adjusting,if (adjusting) null else panel) {
+        if (!holding && !adjusting && (feedback.isNotEmpty() || panel != null)) {
+            delay(950)
+            feedback = ""
+            panel = null
+            wheelCenter = null
+        }
     }
     fun adjust(left: Boolean, value: Float) {
+        feedback = ""
         if (left) {
-            options.brightness = value.coerceIn(.12f,1f)
-            feedback = "亮度  ${(options.brightness*100).toInt()}%"
+            options.brightness = value.coerceIn(MIN_BRIGHTNESS,1f)
+            panel = GesturePanel.Level(WheelAction.BRIGHTNESS,options.brightness)
         } else {
             p.adjustVolume(value)
-            feedback = "音量  ${(p.volume*100).toInt()}%"
+            panel = GesturePanel.Level(WheelAction.VOLUME,if (p.muted) 0f else p.volume)
         }
     }
     val links = remember(p) { BulletLinks() }
     // Keep the recognizer above both hit targets. PICO can dispatch directly to SpatialView.
     val gestures = if (panorama) Modifier else Modifier
-        .onGloballyPositioned { links.canvas = it }
+        .onGloballyPositioned {
+            links.canvas = it
+            picture = it.boundsInRoot()
+        }
         .semantics {
             contentDescription = "视频画面"
             role = Role.Button
@@ -464,6 +487,9 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
             var lastPoint = androidx.compose.ui.geometry.Offset.Zero
             awaitEachGesture {
                 val down = awaitCanvasDown(guide != null)
+                panel = null
+                wheelCenter = null
+                feedback = ""
                 // Capture before the label scrolls away. A drag or hold still takes precedence.
                 val link = links.hit(down.position, 6.dp.toPx())
                 down.consume()
@@ -471,6 +497,10 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                 android.util.Log.d("BiCoBiCo","Video press input=${down.type}")
                 val old = p.speed
                 var initial = p.position
+                var activeDown = down
+                var seekBase = initial
+                val pinch = if (wheelMode && isHandPinch(down.interactionKindExtra.toInteractionModality(),down.type))
+                    PinchSeek(5.dp.toPx()) else null
                 val left = down.position.x < size.width/2
                 val base = if (left) options.brightness else p.volume
                 val wheel = if (wheelMode) {
@@ -496,8 +526,8 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                         wheel.hold()
                         if (wheel.open) {
                             lastTap = -1000L
-                            feedback = ""
-                            wheelDelta = Offset.Zero
+                            adjusting = true
+                            panel = GesturePanel.Wheel(Offset.Zero)
                             wheelCenter = down.position
                             guide?.opened(down.position.y >= size.height / 2f)
                         }
@@ -521,13 +551,34 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (hoverOnly(event.changes)) continue
-                        val step = event.changes.firstOrNull { it.id == down.id && (it.pressed || it.previousPressed) } ?: break
-                        if (event.changes.any { it.id != down.id && it.pressed }) {
+                        val step = event.changes.firstOrNull { it.id == activeDown.id && (it.pressed || it.previousPressed) } ?: break
+                        if (event.changes.any { it.id != activeDown.id && it.pressed }) {
                             android.util.Log.d("BiCoBiCo","Video gesture cancelled: multiple pointers")
                             break
                         }
-                        val delta = step.position - down.position
+                        val delta = step.position - activeDown.position
                         if (!step.pressed) {
+                            if (!canvasReleased(event.type,step)) {
+                                lastTap = -1000L
+                                break
+                            }
+                            if (wheel?.action == WheelAction.SEEK && pinch != null && target != null &&
+                                !pinch.canCommit(step.uptimeMillis)) {
+                                step.consume()
+                                seekBase = requireNotNull(target)
+                                panel = GesturePanel.Seek(initial,seekBase,p.duration,SeekHint(interrupted = true))
+                                android.util.Log.i("BiCoBiCo","Wheel seek interrupted during drag")
+                                // Keep ownership of the preview. The timeout only cancels.
+                                val next = withTimeoutOrNull(PinchSeek.RESUME_MS) { awaitCanvasDown(guide != null) } ?: break
+                                if (p.locked || p.duration <= 0 || !isHandPinch(next.interactionKindExtra.toInteractionModality(),next.type)) break
+                                next.consume()
+                                activeDown = next
+                                wheel.resumeSeek()
+                                pinch.resume(next.uptimeMillis)
+                                previousDrag = Offset.Zero
+                                panel = GesturePanel.Seek(initial,seekBase,p.duration,SeekHint(pinch.readyAt))
+                                continue
+                            }
                             released = true
                             if ((gesture == VideoGesture.SEEK || wheel?.action == WheelAction.SEEK) && target != null) {
                                 p.seek(requireNotNull(target),origin = initial,gestureMs = step.uptimeMillis - down.uptimeMillis)
@@ -567,14 +618,13 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                             if (!wheel.open) continue
                             val action = wheel.action
                             if (action == null) {
-                                wheelDelta = drag
+                                panel = GesturePanel.Wheel(drag)
                                 continue
                             }
                             if (prior == null) {
                                 guide?.locked(action)
-                                adjusting = true
-                                if (action != WheelAction.SPEED) wheelCenter = null
                                 initial = p.position
+                                seekBase = initial
                                 level = if (action == WheelAction.BRIGHTNESS) options.brightness
                                     else if (p.muted) 0f else p.volume
                             } else if (drag == previousDrag) continue
@@ -585,19 +635,24 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                                         adjust(action == WheelAction.BRIGHTNESS,level-drag.y/size.height*1.5f)
                                         val current = if (action == WheelAction.BRIGHTNESS) options.brightness else p.volume
                                         if (current != level) guide?.adjusted()
-                                    } else feedback = "${action.label}  ${(level*100).toInt()}%  ↕"
+                                    } else panel = GesturePanel.Level(action,level)
                                 }
                                 WheelAction.SEEK -> if (p.duration > 0) {
                                     if (drag.x != 0f || target != null) {
-                                        target = seekTarget(initial,drag.x/size.width,p.duration)
+                                        pinch?.moved(drag.x,step.uptimeMillis)
+                                        target = wheel.seekPosition(seekBase,p.duration,activeDown.position.x,size.width)
                                         p.previewMs = target
                                         if (target != initial) guide?.adjusted()
                                     }
-                                    feedback = timeLabel((target ?: initial)/1000)+" / "+timeLabel(p.duration/1000)
+                                    panel = GesturePanel.Seek(initial,target ?: initial,p.duration,
+                                        pinch?.let { SeekHint(it.readyAt) })
+                                } else {
+                                    panel = null
+                                    feedback = "暂时无法调节进度"
                                 }
                                 WheelAction.SPEED -> {
                                     val stop = wheel.selectSpeed(drag.x.toDp().value)
-                                    selectedSpeed = stop
+                                    panel = GesturePanel.Speed(stop)
                                     if (stop != SpeedStop.DOUBLE) guide?.adjusted()
                                     val next = stop.speed ?: old
                                     if (next != p.speed) {
@@ -616,17 +671,26 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                         }
                         if (gesture == VideoGesture.SEEK && p.live) feedback = "直播暂不支持拖动进度"
                         else if (gesture == VideoGesture.SEEK && p.duration > 0) {
-                            target = seekTarget(initial,delta.x/size.width,p.duration)
-                            p.previewMs = target
-                            feedback = timeLabel((target ?: 0)/1000)+" / "+timeLabel(p.duration/1000)
-                        } else if (gesture == VideoGesture.LEVEL) adjust(left,base-delta.y/size.height*1.5f)
+                            adjusting = true
+                            val position = seekTarget(initial,delta.x/size.width,p.duration)
+                            target = position
+                            p.previewMs = position
+                            panel = GesturePanel.Seek(initial,position,p.duration)
+                        } else if (gesture == VideoGesture.LEVEL) {
+                            adjusting = true
+                            adjust(left,base-delta.y/size.height*1.5f)
+                        }
                         step.consume()
                     }
                 } finally {
                     press.cancel()
                     if (wheel?.open == true) guide?.released(released)
-                    wheelCenter = null
-                    selectedSpeed = null
+                    if (!released || panel is GesturePanel.Wheel || panel is GesturePanel.Speed) {
+                        wheelCenter = null
+                        panel = null
+                    } else if (pinch != null) {
+                        (panel as? GesturePanel.Seek)?.let { panel = it.copy(pinch = null) }
+                    }
                     adjusting = false
                     if (holding) {
                         p.restoreHoldSpeed(old)
@@ -662,19 +726,14 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
         Box(Modifier.matchParentSize().zOffset { 18.dp.toPx() }
             .background(if (p.stereo) Color.Transparent else Color.Black.copy((1f-options.brightness).coerceAtLeast(0f))),
             contentAlignment = Alignment.Center) {
-            val previewTime = p.previewMs
-            val previewChapter = previewTime?.let { chapters.chapterAt(it) }
-            val center = wheelCenter
-            val stop = selectedSpeed
-            if (center != null && stop != null) SpeedStops(center,stop)
-            else if (center != null) GestureWheel(center,wheelDelta,settings.distance,p.live)
-            else if (feedback.isNotEmpty() || previewChapter != null) Column(Modifier.background(Color.Black.copy(.75f),RoundedCornerShape(17.dp))
-                .padding(14.dp,9.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                if (target != null) preview?.let { Image(it.asImageBitmap(),"进度预览",Modifier.size(170.dp,96.dp)) }
-                previewChapter?.let {
-                    Text(it.title,color = Color.White,fontSize = 16.sp,maxLines = 2)
-                }
-                Text(if (previewTime != null) timeLabel(previewTime/1000)+" / "+timeLabel(p.duration/1000) else feedback,
+            val timeline = p.previewMs?.takeIf { target == null && p.duration > 0 && chapters.chapterAt(it) != null }
+            val shown = timeline?.let { GesturePanel.Seek(p.position,it,p.duration) } ?: panel
+            if (shown != null && !picture.isEmpty) {
+                val chapter = (shown as? GesturePanel.Seek)?.let { chapters.chapterAt(it.position)?.title }
+                GestureGlass(picture,if (timeline == null) wheelCenter else null,shown,settings.distance,p.live,
+                    if (target != null) preview else null,chapter,rememberVideoFrost(p))
+            } else if (feedback.isNotEmpty()) {
+                Text(feedback,Modifier.background(Color.Black.copy(.75f),RoundedCornerShape(17.dp)).padding(14.dp,9.dp),
                     color = Color.White,fontSize = 17.sp)
             }
         }

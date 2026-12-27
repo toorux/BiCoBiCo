@@ -3,22 +3,19 @@ package ink.tooru.bicobico.content
 import android.content.SharedPreferences
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.Text
@@ -63,6 +60,34 @@ internal fun wheelDirection(delta: Offset) = when {
 
 internal enum class WheelCue { OPEN, LOCK, STEP }
 
+// Gaze-pinch tracking can report a normal UP in the middle of a stroke.
+// Count stillness from the last meaningful horizontal displacement, not
+// from the last packet: stationary pinches can keep sending noisy moves.
+internal class PinchSeek(private val tolerance: Float) {
+    companion object {
+        const val SETTLE_MS = 200L
+        const val RESUME_MS = 3500L
+    }
+
+    private var lastX = 0f
+    var readyAt: Long? = null
+        private set
+
+    fun moved(x: Float, now: Long) {
+        if (readyAt == null || abs(x-lastX) >= tolerance) {
+            lastX = x
+            readyAt = now + SETTLE_MS
+        }
+    }
+
+    fun canCommit(now: Long) = readyAt?.let { now >= it } ?: false
+
+    fun resume(now: Long) {
+        lastX = 0f
+        readyAt = now + SETTLE_MS
+    }
+}
+
 // One instance per press. A pre-hold drag remains cancelled even if it drifts back.
 internal class WheelPress(private val slop: Float, private val radius: Float, private val live: Boolean,
                           private val density: Float = 1f,
@@ -76,6 +101,7 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
     private var anchor = Offset.Zero
     private var stop = SpeedStop.DOUBLE
     private var filtered = 0f
+    private val dead = 10f*density
 
     fun hold() {
         if (cancelled || open) return
@@ -91,6 +117,35 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
             cue(WheelCue.STEP)
         }
         return stop
+    }
+
+    // A new pinch gets its own screen coordinates. Keep SEEK locked without
+    // replaying the wheel or applying the old downward stroke a second time.
+    fun resumeSeek() {
+        check(action == WheelAction.SEEK)
+        anchor = Offset.Zero
+        filtered = 0f
+    }
+
+    // The downward stroke can drift sideways. Measure from where SEEK locked,
+    // using the same dead zone as move(), so both edges reach their endpoint.
+    fun seekPosition(start: Long, duration: Long, pressX: Float, width: Int): Long {
+        if (duration <= 0L) return 0L
+        val origin = start.coerceIn(0L,duration)
+        if (action != WheelAction.SEEK || filtered == 0f || width <= 0) return origin
+        val right = filtered > 0f
+        val lockX = (pressX + anchor.x).coerceIn(0f,width.toFloat())
+        val reach = (if (right) width - lockX else lockX) - dead
+        val distance = abs(filtered)
+        if (distance >= reach - 2f*density) return if (right) duration else 0L
+
+        // Keep fine control near the lock point and ease out at the edge.
+        // Otherwise the last few pixels can skip minutes on a long film.
+        val fine = seekTarget(origin,filtered/width,duration)
+        val end = if (right) duration else 0L
+        val t = distance.toDouble()/reach
+        val blend = t*t*t*t * (5 - 4*t)
+        return fine + ((end - fine) * blend).toLong()
     }
 
     fun move(delta: Offset): Offset {
@@ -115,7 +170,6 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
         }
         // Remove the dead zone from the displacement so crossing it never jumps.
         val raw = if (vertical) drag.y else drag.x
-        val dead = 10f*density
         val value = raw - raw.coerceIn(-dead,dead)
         if (value == 0f || abs(value-filtered) >= 2f*density) filtered = value
         return if (vertical) Offset(0f,filtered) else Offset(filtered,0f)
@@ -137,11 +191,15 @@ internal fun speedStop(dxDp: Float, current: SpeedStop = SpeedStop.DOUBLE) = whe
 }
 
 @Composable
-private fun WheelIcon(action: WheelAction, tint: Color) {
+internal fun WheelIcon(action: WheelAction, tint: Color, muted: Boolean = false) {
     val modifier = Modifier.size(23.dp)
     when (action) {
         WheelAction.SPEED, WheelAction.VOLUME -> {
-            val icon = if (action == WheelAction.SPEED) R.drawable.ic_playback_speed else R.drawable.ic_volume_loud
+            val icon = when {
+                action == WheelAction.SPEED -> R.drawable.ic_playback_speed
+                muted -> R.drawable.ic_volume_slash
+                else -> R.drawable.ic_volume_loud
+            }
             Icon(painterResource(icon),null,modifier,tint = tint)
         }
         WheelAction.BRIGHTNESS -> Canvas(modifier) {
@@ -166,81 +224,66 @@ private fun WheelIcon(action: WheelAction, tint: Color) {
     }
 }
 
-private val wheelDiameter = 200.dp
+internal val wheelDiameter = 200.dp
 
 // First recover the wheel's on-screen center, including any shift at the edge.
 internal fun wheelOverlayStart(press: Float, extent: Int, diameter: Int, overlay: Int): Int {
+    // Portrait pictures may have transparent margins in the 320 dp minimum window.
+    if (overlay > extent) return (extent-overlay)/2
     val wheel = minOf(diameter,extent)
     val start = (press-wheel/2).roundToInt().coerceIn(0,extent-wheel)
     return (start + wheel/2 - overlay/2).coerceIn(0,extent-overlay)
 }
 
-private fun Modifier.atWheel(center: Offset) = layout { measurable, constraints ->
-    val child = measurable.measure(constraints)
-    val diameter = wheelDiameter.roundToPx()
-    layout(constraints.maxWidth,constraints.maxHeight) {
-        val x = wheelOverlayStart(center.x,constraints.maxWidth,diameter,child.width)
-        val y = wheelOverlayStart(center.y,constraints.maxHeight,diameter,child.height)
-        child.place(x,y)
-    }
-}
-
 @Composable
-internal fun GestureWheel(center: Offset, delta: Offset, distance: WheelDistance, live: Boolean) {
+internal fun GestureWheel(delta: Offset, distance: WheelDistance, live: Boolean) {
     val accent = pink
     val label = primary
     val highlight = if (delta != Offset.Zero)
         wheelDirection(delta).takeIf { it.available(live) } else null
-    Box(Modifier.fillMaxSize(),contentAlignment = Alignment.TopStart) {
-        // Keep labels in frame, but measure gestures from the actual press.
-        Box(Modifier.atWheel(center).size(wheelDiameter).clip(CircleShape).windowMaterial()
-            .border(1.dp,Brush.verticalGradient(listOf(Color.White.copy(alpha=.38f),
-                Color.White.copy(alpha=.06f),label.copy(alpha=.08f))),CircleShape),contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val limit = distance.dp.dp.toPx()
-                val origin = this.center
-                val ring = size.minDimension*.5f
-                val track = 18.dp.toPx()
-                drawCircle(label.copy(alpha=.07f),track)
-                if (highlight != null) {
-                    val length = delta.getDistance()
-                    val t = (length/limit).coerceIn(0f,1f)
-                    val r = ring-5.dp.toPx()
-                    drawArc(accent,highlight.angle-24f,48f,false,origin-Offset(r,r),
-                        Size(r*2,r*2),style=Stroke(2.5.dp.toPx(),cap=StrokeCap.Round))
-                    drawArc(accent,-90f,360f*t,false,origin-Offset(track,track),
-                        Size(track*2,track*2),style=Stroke(2.dp.toPx(),cap=StrokeCap.Round))
-                    drawCircle(accent,4.dp.toPx(),origin+delta*(11.dp.toPx()/maxOf(limit,length)))
-                } else drawCircle(label.copy(alpha=.48f),3.dp.toPx(),origin)
-            }
-            for (item in WheelAction.entries) {
-                val d = 60.dp
-                val x = when(item) { WheelAction.BRIGHTNESS -> -d; WheelAction.VOLUME -> d; else -> 0.dp }
-                val y = when(item) { WheelAction.SPEED -> -d; WheelAction.SEEK -> d; else -> 0.dp }
-                val tint = when {
-                    !item.available(live) -> label.copy(alpha=.32f)
-                    item == highlight -> accent
-                    else -> label
-                }
-                Column(Modifier.absoluteOffset(x,y).size(58.dp)
-                    .background(if (item == highlight) accent.copy(alpha=.12f) else Color.Transparent,CircleShape),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
-                    WheelIcon(item,tint)
-                    Text(item.label,color=tint,fontSize=13.sp)
-                }
+    Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val limit = distance.dp.dp.toPx()
+            val origin = this.center
+            val ring = size.minDimension*.5f
+            val track = 18.dp.toPx()
+            drawCircle(label.copy(alpha=.07f),track)
+            if (highlight != null) {
+                val length = delta.getDistance()
+                val t = (length/limit).coerceIn(0f,1f)
+                val r = ring-5.dp.toPx()
+                drawArc(accent,highlight.angle-24f,48f,false,origin-Offset(r,r),
+                    Size(r*2,r*2),style=Stroke(2.5.dp.toPx(),cap=StrokeCap.Round))
+                drawArc(accent,-90f,360f*t,false,origin-Offset(track,track),
+                    Size(track*2,track*2),style=Stroke(2.dp.toPx(),cap=StrokeCap.Round))
+                drawCircle(accent,4.dp.toPx(),origin+delta*(11.dp.toPx()/maxOf(limit,length)))
+            } else drawCircle(label.copy(alpha=.48f),3.dp.toPx(),origin)
+        }
+        for (item in WheelAction.entries) {
+            val d = 60.dp
+            val x = when(item) { WheelAction.BRIGHTNESS -> -d; WheelAction.VOLUME -> d; else -> 0.dp }
+            val y = when(item) { WheelAction.SPEED -> -d; WheelAction.SEEK -> d; else -> 0.dp }
+            val tint = if (item.available(live)) label else label.copy(alpha=.32f)
+            Column(Modifier.absoluteOffset(x,y).size(58.dp)
+                .background(if (item == highlight) accent.copy(alpha=.32f) else Color.Transparent,CircleShape),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
+                WheelIcon(item,tint)
+                Text(item.label,color=tint,fontSize=13.sp,
+                    fontWeight = if (item == highlight) FontWeight.Bold else FontWeight.Normal)
             }
         }
     }
 }
 
 @Composable
-internal fun SpeedStops(center: Offset, selected: SpeedStop) {
-    Row(Modifier.atWheel(center).clip(CircleShape).windowMaterial().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+internal fun SpeedStops(selected: SpeedStop) {
+    Row(Modifier.fillMaxSize().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         SpeedStop.entries.forEach { speed ->
-            Box(Modifier.size(62.dp,40.dp).background(if (speed == selected) pink.copy(alpha=.18f) else Color.Transparent,
+            Box(Modifier.weight(1f).fillMaxHeight().background(if (speed == selected) pink.copy(alpha=.36f) else Color.Transparent,
                 CircleShape),contentAlignment=Alignment.Center) {
-                Text(speed.label,color=if (speed == selected) pink else primary,fontSize=16.sp)
+                Text(speed.label,color = primary,fontSize = 16.sp,
+                    fontWeight = if (speed == selected) FontWeight.Bold else FontWeight.Normal)
             }
         }
     }

@@ -651,7 +651,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     }
                 }
                 Separator()
-                SliderSetting("亮度",opts.brightness,.12f..1f) { opts.brightness = it }
+                SliderSetting("亮度",opts.brightness,MIN_BRIGHTNESS..1f) { opts.brightness = it }
                 Separator()
                 Setting("评论和弹幕输入时自动暂停",opts.pauseOnInput) { opts.pauseOnInput = it }
                 if (!live && feed == null) {
@@ -762,7 +762,13 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             }
             val gestures = opts.gestures
             Group("手势操作") {
-                DropdownSetting("手势操作模式",gestures.mode,GestureMode.entries,{ it.label }) {
+                val gestureHint = when (gestures.mode) {
+                    GestureMode.WHEEL -> "长按唤出轮盘，向左选亮度，向右选音量，再上下调节。" +
+                        if (live) "直播仅支持这两项。" else "向下选进度后左右拖动。向上滑默认 2×，向左减至 0.5×，向右加至 3×，松手恢复。"
+                    GestureMode.TRADITIONAL -> "双击播放或暂停，左侧上下滑动调亮度，右侧调音量。" +
+                        if (live) "" else "横向拖动可预览进度。"
+                }
+                DropdownSetting("手势操作模式",gestures.mode,GestureMode.entries,{ it.label },gestureHint) {
                     opts.changeGestures(gestures.copy(mode = it))
                 }
                 if (gestures.mode == GestureMode.WHEEL) {
@@ -771,14 +777,11 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                         opts.changeGestures(gestures.copy(delay = it))
                     }
                     Separator()
-                    DropdownSetting("二阶段触发距离",gestures.distance,WheelDistance.entries,{ it.label }) {
-                        opts.changeGestures(gestures.copy(distance = it))
-                    }
-                    SettingHint(when (gestures.distance) {
+                    DropdownSetting("二阶段触发距离",gestures.distance,WheelDistance.entries,{ it.label },when (gestures.distance) {
                         WheelDistance.SHORT -> "拖到图标附近锁定功能"
                         WheelDistance.MEDIUM -> "拖到轮盘外沿锁定功能"
                         WheelDistance.LONG -> "拖出轮盘一段距离后锁定功能"
-                    },Modifier.padding(4.dp))
+                    }) { opts.changeGestures(gestures.copy(distance = it)) }
                     if (practiceWheel != null) {
                         Separator()
                         Row(Modifier.fillMaxWidth().height(49.dp).target(practiceWheel).padding(horizontal = 4.dp),
@@ -794,13 +797,6 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 val options = listOf(1.5f,2f,3f)
                 OptionGrid(listOf("1.5×","2×","3×"),options.indexOf(opts.holdSpeed),3) { opts.holdSpeed = options[it] }
             }
-            SettingHint(if (gestures.mode == GestureMode.WHEEL)
-                "长按唤出轮盘，保持按住。向左选亮度，向右选音量，再上下调节。" +
-                    if (live) "直播仅支持这两项。"
-                    else "向下选进度，再左右拖动。向上滑默认 2×，左滑回到原速，继续左滑至 0.5×，右滑至 3×。松手恢复原速。"
-                else if (live) "双击播放或暂停。左侧调亮度，右侧调音量。"
-                else "双击播放或暂停，横向拖动预览进度。左侧上下滑动或滚动调节亮度，右侧调节音量。",
-                Modifier.padding(horizontal = 4.dp))
         }
         3 -> {
             Group("") {

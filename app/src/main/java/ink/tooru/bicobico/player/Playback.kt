@@ -378,6 +378,18 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         }
     }
     private var output: Output? = null
+    private var viewport = VideoRect()
+
+    suspend fun videoFrost(): VideoFrost? {
+        if (closed || !foreground || immersive) return null
+        val current = output ?: return null
+        // Cypress manages its own surface. Leave the native material intact there.
+        val surface = current.surface ?: return null
+        val colors = sampleVideoColors(surface,current.dimension,handler) ?: return null
+        if (closed || current !== output) return null
+        return VideoFrost(colors,viewport)
+    }
+
     private var pending by mutableStateOf<Output?>(null)
     @Volatile private var renderer: StereoRenderer? = null
     var depthReady by mutableStateOf(false)
@@ -807,10 +819,12 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         val obj = entity ?: return
         screenAspect = w/h
         (pending ?: output)?.redraw()
-        val next = try { videoMesh(w,h,if (format.vr) screenAspect else displayAspect,fit) } catch (e: Exception) {
+        val sourceAspect = if (format.vr) screenAspect else displayAspect
+        val next = try { videoMesh(w,h,sourceAspect,fit) } catch (e: Exception) {
             Log.w("BiCoBiCo","Video mesh unavailable: ${e.javaClass.simpleName}")
             return
         }
+        viewport = videoRect(sourceAspect,screenAspect,fit)
         if (stereo) {
             val rect = videoRect(aspect,w/h,fit)
             stereoPrefs = stereoPrefs.copy(scale = projectionScale(w,rect),visible = rect)
