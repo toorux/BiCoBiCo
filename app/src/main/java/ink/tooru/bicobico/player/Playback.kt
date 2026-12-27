@@ -350,6 +350,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         var dimension = windowDimension(kind)
             private set
         var texture: SurfaceRenderTexture? = null
+        var stereoSize: PanoramaSize? = null
         var panorama: PanoramaBuffer? = null
         var surface: Surface? = null
         var renderer: StereoRenderer? = null
@@ -506,6 +507,12 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         }
     }
 
+    private fun stereoSize(stream: Stream): PanoramaSize {
+        val source = decodedSize
+        val fps = exo?.videoFormat?.frameRate?.takeIf { it > 0f } ?: stream.fps
+        return stereoOutputSize(source?.width ?: stream.width,source?.height ?: stream.height,fps,displayAspect)
+    }
+
     private fun prepareOutput(stream: Stream, start: Long, kind: VideoOutput) {
         val enabled = kind == VideoOutput.DEPTH
         val next = Output(kind,videoMaterial(kind))
@@ -553,10 +560,14 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         val texture = if (format.vr) {
             val size = vrPreviewSize(format,stream.height)
             SurfaceRenderTexture(size.width,size.height)
+        } else if (enabled) {
+            val size = stereoSize(stream)
+            next.stereoSize = size
+            SurfaceRenderTexture(size.width,size.height)
         } else if (kind != VideoOutput.DIRECT) {
             val ratio = displayAspect.coerceIn(.3f,3f)
             val height = minOf(1280, (1440 / ratio).toInt())
-            SurfaceRenderTexture((if (enabled || format.split) 2 else 1) * (height * ratio).toInt(),height)
+            SurfaceRenderTexture((if (format.split) 2 else 1) * (height * ratio).toInt(),height)
         } else if (stream.width > 0 && stream.height > 0)
             SurfaceRenderTexture(stream.width,stream.height) else SurfaceRenderTexture()
         next.texture = texture
@@ -749,6 +760,18 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
                     updatePanorama()
                     aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
                     Log.i("BiCoBiCo","Decoded video ${videoSize.width}x${videoSize.height}")
+                    // Live and progressive streams may have no dimensions at attach.
+                    // Rebinding a surface can itself repeat this callback.
+                    val size = output?.stereoSize
+                    if (!closed && pending == null && size != null && size != stereoSize(stream)) {
+                        try {
+                            prepareOutput(stream,position,VideoOutput.DEPTH)
+                        } catch (e: Exception) {
+                            pending?.close()
+                            pending = null
+                            Log.w("BiCoBiCo","Keeping previous stereo surface $size",e)
+                        }
+                    }
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {

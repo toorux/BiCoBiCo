@@ -16,7 +16,7 @@ class StereoGapTest {
     private val stereo = shader("FRAGMENT").replace("samplerExternalOES","sampler2D")
         .replace("#extension GL_OES_EGL_image_external : require","")
 
-    private fun render(height: Int, fragment: String, run: (Int)->Unit) {
+    private fun render(height: Int, fragment: String, width: Int = 2048, run: (Int)->Unit) {
         val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
         check(eglInitialize(display,null,0,null,0))
         val configs = arrayOfNulls<EGLConfig>(1)
@@ -24,7 +24,7 @@ class StereoGapTest {
             EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE)
         check(eglChooseConfig(display,attrs,0,configs,0,1,IntArray(1),0))
         val ctx = eglCreateContext(display,configs[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
-        val surface = eglCreatePbufferSurface(display,configs[0],intArrayOf(EGL_WIDTH,2048,EGL_HEIGHT,height,EGL_NONE),0)
+        val surface = eglCreatePbufferSurface(display,configs[0],intArrayOf(EGL_WIDTH,width,EGL_HEIGHT,height,EGL_NONE),0)
         try {
             check(eglMakeCurrent(display,surface,surface,ctx))
             val program = glCreateProgram()
@@ -57,7 +57,7 @@ class StereoGapTest {
             glUniform1i(loc("depthMap"),1)
             glUniform1i(loc("incoming"),2)
             glUniformMatrix4fv(loc("matrix"),1,false,FloatArray(16){if(it%5==0) 1f else 0f},0)
-            glUniform2f(loc("eyeSize"),1024f,height.toFloat())
+            glUniform2f(loc("eyeSize"),width*.5f,height.toFloat())
             glUniform2f(loc("visibleUV"),1f,1f)
             glUniform2f(loc("shape"),1f,0f)
             glUniform1f(loc("brightness"),1f)
@@ -68,6 +68,42 @@ class StereoGapTest {
             eglDestroySurface(display,surface)
             eglDestroyContext(display,ctx)
             eglTerminate(display)
+        }
+    }
+
+    @Test fun aSinglePixelGratingSurvivesDirectAndDetailRenderingInBothEyes() {
+        val width = stereoOutputSize(1920,1080,30f,16f/9f).width
+        render(32,stereo,width) { program ->
+            val ids = IntArray(2)
+            glGenTextures(2,ids,0)
+            val image = direct(1920*4)
+            repeat(1920) { image.putInt(if (it%2==0) -1 else 0) }
+            upload(0,ids[0],1920,1,image)
+            upload(1,ids[1],1,1,direct(4).putInt(0))
+            val fbo = IntArray(1)
+            glGenFramebuffers(1,fbo,0)
+            fun loc(name: String) = glGetUniformLocation(program,name)
+            glUniform3f(loc("projection"),0f,1f,256f)
+            glUniform1f(loc("strength"),.02f)
+            fun checkEyes() {
+                glViewport(0,0,width,32)
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+                val row = direct(width*4)
+                glReadPixels(0,16,width,1,GL_RGBA,GL_UNSIGNED_BYTE,row)
+                check(glGetError()==GL_NO_ERROR)
+                repeat(3840) { x ->
+                    val red = row[4*x].toInt() and 255
+                    check(if (x%2==0) red>245 else red<10) { "Lost detail at x=$x, red=$red" }
+                }
+            }
+            checkEyes()
+            DetailFrames(width/2,32,shader("VERTEX"),glGetAttribLocation(program,"position"),program,fbo[0]).use {
+                val frame = requireNotNull(it.capture(0,loc("preview")))
+                glActiveTexture(GL_TEXTURE2)
+                glBindTexture(GL_TEXTURE_2D,frame.color)
+                glUniform1i(loc("replay"),1)
+                checkEyes()
+            }
         }
     }
 
@@ -202,6 +238,113 @@ class StereoGapTest {
         }
     }
 
+    @Test fun onlyDisocclusionsRecoverHistoryAndEyeDisparityStaysFull() = render(64,stereo) { program ->
+        val ids = IntArray(3)
+        glGenTextures(3,ids,0)
+        val fbo = IntArray(1)
+        glGenFramebuffers(1,fbo,0)
+        fun loc(name: String) = glGetUniformLocation(program,name)
+        val mask = stereoProgram(shader("VERTEX"),OCCLUSION_MASK,glGetAttribLocation(program,"position"))
+        upload(13,ids[2],256,1,direct(256*4).apply { position(capacity()) })
+        glUniform1i(loc("occlusionMask"),13)
+        glUniform3f(loc("projection"),.5f,2f,256f)
+        BackgroundHistory(1024,64,shader("VERTEX"),program,fbo[0]).use { history ->
+            // A bright stripe at x=504 disappears under a foreground moving from
+            // x=480 to x=512. The right eye should see it at x=511 on the far plane.
+            fun frame(time: Long, exposed: Boolean, shift: Float = .02f, pan: Int = 0,
+                      wrongDepth: Boolean = false, cut: Boolean = false, replay: Boolean = false) {
+                val edge = if (exposed) 480 else 512
+                val color = direct(1024*4)
+                repeat(1024) { x ->
+                    val u = x-pan
+                    val c = when {
+                        cut && x !in 490..540 -> 0
+                        x in 336..343 -> 240
+                        x in 719..726 -> 48
+                        x<edge -> 48
+                        u in 503..505 -> 248
+                        u in 516..530 -> if (u%4<2) 100 else 215
+                        else -> 178
+                    }.toByte()
+                    color.put(c).put(c).put(c).put(-1)
+                }
+                glUniform1i(loc("replay"),if (replay) 1 else 0)
+                upload(if (replay) 2 else 0,ids[0],1024,1,color)
+                val depth = direct(256*4)
+                repeat(256) { i ->
+                    val z = if (i*4<edge || (wrongDepth && i in 124..127)) (-1).toByte() else 0.toByte()
+                    depth.put(z).put(0).put(z).put(0)
+                }
+                upload(1,ids[1],256,1,depth)
+                glUniform1f(loc("strength"),shift)
+                glUseProgram(mask)
+                glUniform1i(glGetUniformLocation(mask,"depthMap"),1)
+                glUniform2f(glGetUniformLocation(mask,"stepRadius"),1f/256,occlusionRadius(256,shift).toFloat())
+                glBindFramebuffer(GL_FRAMEBUFFER,fbo[0])
+                glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ids[2],0)
+                glViewport(0,0,256,1)
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+                glUseProgram(program)
+                history.prepare(time)
+            }
+            fun row(): IntArray {
+                glViewport(0,0,2048,64)
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+                val out = direct(2048*4)
+                glReadPixels(0,32,2048,1,GL_RGBA,GL_UNSIGNED_BYTE,out)
+                check(glGetError()==GL_NO_ERROR)
+                return IntArray(2048) { out[4*it].toInt() and 255 }
+            }
+            for (shift in listOf(.02f,-.02f)) for (replay in listOf(false,true)) {
+                history.reset()
+                frame(0,false,shift,replay=replay)
+                val baseline = row()
+                history.reset()
+                frame(0,true,shift,replay=replay)
+                frame(33_333,false,shift,replay=replay)
+                val filled = row()
+                val start = if (shift>0) 1024 else 0
+                check(filled[start+511]>235 && baseline[start+511]<220) { "Hidden stripe missing" }
+                check(filled.indices.all { it-start in 501..519 || abs(filled[it]-baseline[it])<=1 })
+                fun centroid(eye: Int,center: Int,base: Int): Double {
+                    var weight = 0
+                    var sum = 0
+                    for (x in center-24..center+24) {
+                        val contrast = abs(filled[eye+x]-base)
+                        weight += contrast
+                        sum += x*contrast
+                    }
+                    return sum.toDouble()/weight
+                }
+                val near = centroid(0,340,48)-centroid(1024,340,48)
+                val far = centroid(0,723,178)-centroid(1024,723,178)
+                check(abs(near-shift*1024)<.15 && abs(far+.65*shift*1024)<.15) { "near=$near far=$far" }
+            }
+            history.reset()
+            // The stripe is visible for exactly one frame in a full ring. Don't
+            // skip the middle slot and make it disappear then reappear.
+            frame(-33_333,false)
+            frame(0,true,pan=2)
+            frame(33_333,false)
+            check(row()[1024+510]>235) { "Background motion was not tracked" }
+            frame(66_666,false)
+            check(row()[1024+510]>235) { "Skipped the only visible background" }
+            repeat(5) { frame(66_666,false) }
+            check(row()[1024+510]>235) { "Repainting displaced the older background" }
+            frame(99_999,false)
+            check(row()[1024+510]>235)
+            frame(133_332,false)
+            check(row()[1024+510]<220) { "A filled pixel leaked back into history" }
+            for (reason in listOf("seek","rewind","expired","layer","cut")) {
+                history.reset()
+                frame(100_000,true,wrongDepth=reason=="layer",cut=reason=="cut")
+                if (reason=="seek") history.reset()
+                frame(when(reason) { "rewind" -> 0L; "expired" -> 350_000L; else -> 133_333L },false)
+                check(row()[1024+511]<220) { "Old stripe survived $reason" }
+            }
+        }
+    }
+
     @Test fun unreliableMotionKeepsSameShotDepthAndRejectsCuts() = render(1,MERGE) { program ->
         glViewport(0,0,1,1)
         fun loc(key: String) = glGetUniformLocation(program,key)
@@ -273,8 +416,10 @@ class StereoGapTest {
             val pair = direct(48*24*2)
             repeat(pair.capacity()) { pair.put(204.toByte()) }
             val stale = requireNotNull(frames.capture(pts(0),preview))
+            val colors = mutableSetOf<Int>()
             repeat(40) { i ->
                 val frame = if (i==0) stale else requireNotNull(frames.capture(pts(i),preview))
+                colors.add(frame.color)
                 val size = size(i)
                 if (i%2==0 && i !in 16..18) {
                     pair.rewind()
@@ -294,6 +439,10 @@ class StereoGapTest {
                 check(glGetError()==GL_NO_ERROR)
                 check(abs((pixel[0].toInt() and 255)-204)<=1)
             }
+            check(colors.size==2) { "Only the displayed and incoming pictures need full colour" }
+            val queued = (40..43).map { requireNotNull(frames.capture(pts(it),preview)) }
+            check(queued.map { it.color }.distinct().size==4)
+            check(queued.none { it.color==frames.select(pts(39),true,false)?.color })
             frames.reset()
             val first = requireNotNull(frames.capture(0,preview))
             pair.rewind()

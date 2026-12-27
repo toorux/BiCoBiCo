@@ -111,6 +111,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
     val videoFps get() = sourceFps
     private val stamps = DetailStamps()
     private var detailFrames: DetailFrames? = null
+    private var backgrounds: BackgroundHistory? = null
     private var sampledFrame: DetailFrames.Frame? = null
     val drainingDetail get() = detailEnabled && dueUs != Long.MAX_VALUE && !closed &&
         positionUs != Long.MIN_VALUE && dueUs-positionUs <= 300_000
@@ -205,7 +206,9 @@ internal class StereoRenderer(private val context: Context, private val output: 
     private var panoramaResult: ((Boolean) -> Unit)? = null
     private var decoder: Surface? = null
     private var source: SurfaceTexture? = null
-    private val textures = IntArray(5)
+    private val textures = IntArray(6)
+    private var maskProgram = 0
+    private var maskStep = -1
     private val transform = FloatArray(16)
     private val quad = direct(32).asFloatBuffer().apply { put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f)); rewind() }
     private var program = 0
@@ -262,6 +265,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
         check(eglQuerySurface(display,window,EGL_WIDTH,surfaceSize,0)); width = surfaceSize[0]
         check(eglQuerySurface(display,window,EGL_HEIGHT,surfaceSize,0)); height = surfaceSize[0]
         check(width >= SIDE && height >= SIDE)
+        if (stats != null && !format.render)
+            Log.i("BiCoBiCo","Stereo output ${width}x$height eye=${width/2}x$height")
         program = glCreateProgram()
         val status = IntArray(1)
         for ((type, code) in listOf(GL_VERTEX_SHADER to VERTEX, GL_FRAGMENT_SHADER to (if (format.render) FORMAT_FRAGMENT else FRAGMENT))) {
@@ -307,7 +312,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
             return
         }
-        // 0 decoder, 1/2 displayed depth ping-pong, 3 latest estimate, 4 isolated preview.
+        // 0 decoder, 1/2 displayed depth ping-pong, 3 latest estimate, 4 preview, 5 occlusion mask.
         glGenFramebuffers(1,framebuffer,0)
         glGenTextures(textures.size,textures,0)
         for (i in textures.indices) {
@@ -321,11 +326,20 @@ internal class StereoRenderer(private val context: Context, private val output: 
             if (i == 3) glTexImage2D(target,0,GL_RG8,size.width,size.height,0,GL_RG,GL_UNSIGNED_BYTE,null)
             else if (i != 0) glTexImage2D(target,0,GL_RGBA8,size.width,size.height,0,GL_RGBA,GL_UNSIGNED_BYTE,null)
         }
+        maskProgram = stereoProgram(VERTEX,OCCLUSION_MASK,position)
+        glUseProgram(maskProgram)
+        glUniform1i(glGetUniformLocation(maskProgram,"depthMap"),1)
+        maskStep = glGetUniformLocation(maskProgram,"stepRadius")
+        glUseProgram(program)
+        glUniform1i(glGetUniformLocation(program,"occlusionMask"),13)
+        glActiveTexture(GL_TEXTURE13)
+        glBindTexture(GL_TEXTURE_2D,textures[5])
         glActiveTexture(GL_TEXTURE2)
         glBindTexture(GL_TEXTURE_2D,textures[3])
         glActiveTexture(GL_TEXTURE1)
         glBindTexture(GL_TEXTURE_2D,textures[history])
         neutralDepth()
+        backgrounds = BackgroundHistory(width/2,height,VERTEX,program,framebuffer[0])
         check(glGetError() == GL_NO_ERROR)
     }
 
@@ -367,6 +381,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             val dataSpace = texture.dataSpace
             val transfer = stereoTransfer(dataSpace,sourceTransfer)
             if (transfer != appliedTransfer) {
+                backgrounds?.reset()
                 glUniform1i(transferLoc,transfer)
                 appliedTransfer = transfer
                 Log.i("BiCoBiCo","Stereo color dataspace=$dataSpace source=$sourceTransfer mapping=$transfer")
@@ -383,6 +398,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             if (renderEpoch != frameEpoch) {
                 if (renderEpoch >= 0) neutralDepth()
                 detailFrames?.reset()
+                backgrounds?.reset()
                 dueUs = Long.MAX_VALUE
                 renderEpoch = frameEpoch
                 clock.reset()
@@ -408,7 +424,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             if (!busy) sample()
             clock.advance(texture.timestamp,now)
             if (uploadedEpoch == frameEpoch) advanceDepth(clock.mix,clock.maxStep)
-            draw()
+            draw(frameUs=texture.timestamp/1000L)
             stats?.frame(now,clock.gain)
         } catch (e: Throwable) { failed(e) }
     }
@@ -424,7 +440,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
         if (paused && valid) clock.settle() else clock.advance(frame.pts*1000,now)
         val gain = minOf(clock.gain,frames.gain)
         replay(frame)
-        draw(gain,frames.plane)
+        draw(gain,frames.plane,frame.pts)
         replay(null)
         stats?.frame(now,gain)
     }
@@ -503,6 +519,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
     }
 
     private fun resize(next: DepthProfile) {
+        backgrounds?.reset()
         // Detail anchors own their textures and use normalized UVs. Keep valid
         // anchors across a resolution change until their replacements arrive.
         readback.release()
@@ -512,7 +529,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
         depth = direct(size.pixels)
         pair = direct(size.pixels*2)
         glActiveTexture(GL_TEXTURE1)
-        for (i in 1..4) {
+        for (i in 1..textures.lastIndex) {
             glBindTexture(GL_TEXTURE_2D,textures[i])
             glTexImage2D(GL_TEXTURE_2D,0,if (i==3) GL_RG8 else GL_RGBA8,size.width,size.height,
                 0,if (i==3) GL_RG else GL_RGBA,GL_UNSIGNED_BYTE,null)
@@ -739,7 +756,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
         }
     }
 
-    private fun draw(gain: Float? = null, zero: Float = plane.value) {
+    private fun draw(gain: Float? = null, zero: Float = plane.value, frameUs: Long? = null) {
         if (format.render) {
             val rad = Math.PI.toFloat()/180f
             val format = displayFormat
@@ -761,16 +778,29 @@ internal class StereoRenderer(private val context: Context, private val output: 
         val confidence = gain ?: if (uploadedEpoch == epoch) clock.gain else 0f
         val tuning = options.tuning
         glUniform2f(shapeLoc,tuning.depth,tuning.pop)
-        // The middle component stays enabled during playback. The device test also
-        // renders a reference pass without occlusion filling for the same frame.
-        glUniform3f(projectionLoc,zero,1f,size.width.toFloat())
-        glUniform1f(strengthLoc,tuning.disparity * (if (options.reverse) -1f else 1f) * confidence * options.scale)
+        val separation = tuning.disparity * (if (options.reverse) -1f else 1f) * confidence * options.scale
+        // Classify once per depth texel for both eyes. Recompute on a paused
+        // strength change too, as a wider shift can expose more background.
+        if (!format.render && separation != 0f) {
+            offscreen(5)
+            glUseProgram(maskProgram)
+            glUniform2f(maskStep,1f/size.width,occlusionRadius(size.width,separation).toFloat())
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+            glBindFramebuffer(GL_FRAMEBUFFER,0)
+            glUseProgram(program)
+        }
+        glUniform3f(projectionLoc,zero,2f,size.width.toFloat())
+        glUniform1f(strengthLoc,separation)
         glUniform2f(softLoc,options.edgeBlur,options.edgeFeather)
         glUniform2f(visibleLoc,options.visible.u,options.visible.v)
         glUniform1f(brightnessLoc,options.brightness.coerceIn(.12f,1f))
+        glUniform1i(previewMode,0)
+        if (frameUs != null) {
+            if (separation == 0f || budget.suspended) backgrounds?.reset()
+            else backgrounds?.prepare(frameUs)
+        }
         val target = panoramaSize
         glViewport(0,0,target?.width ?: width,target?.height ?: height)
-        glUniform1i(previewMode,0)
         glDrawArrays(GL_TRIANGLE_STRIP,0,4)
         check(glGetError() == GL_NO_ERROR && eglSwapBuffers(display,if (target != null) panoramaWindow else window))
     }
@@ -782,6 +812,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
             decoder?.release()
             source?.release()
             if (display != EGL_NO_DISPLAY) {
+                backgrounds?.close()
+                if (maskProgram != 0) glDeleteProgram(maskProgram)
                 detailFrames?.close()
                 readback.release()
                 eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
@@ -810,6 +842,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             precision highp float;
             uniform highp samplerExternalOES video;
             uniform highp sampler2D depthMap;
+            uniform highp sampler2D occlusionMask;
             uniform mat4 matrix;
             uniform bool preview;
             uniform vec2 softEdge; // blur intensity, feather width
@@ -817,7 +850,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
             uniform bool testMode;
             uniform float strength;
             uniform vec2 shape;
-            uniform vec3 projection; // shared zero, forward projection, depth width
+            uniform vec3 projection; // shared zero, projection (off/full/masked), depth width
             uniform vec2 visibleUV;
             uniform bool filterPass;
             uniform highp sampler2D incoming;
@@ -832,32 +865,6 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 float gain=shape.x/(1.+max(0.,shape.x-1.)*2.*abs(z));
                 z*=abs(z)/(abs(z)+.045)*1.09*(z<0. ? .65 : 1.);
                 return clamp(z*gain+shape.y*.25,-.5,.5);
-            }
-            // A large depth jump can fold the inverse warp back over the silhouette.
-            // Filter depth across the disparity span, never the full-resolution colour.
-            // Both eyes use exactly the same support, including fractional end cells.
-            float contourDepth(vec2 t,float z,float span) {
-                float w=projection.z;
-                float radius=span*w;
-                if (radius<=1. || span*eyeSize.x<=2.) return z;
-                vec2 dx=vec2(span,0.);
-                float jump=abs(depthAt(t-dx)-depthAt(t+dx));
-                float amount=smoothstep(.42,.78,jump)*smoothstep(1.,2.,radius);
-                if (amount<=0.) return z;
-                float start=t.x*w-radius;
-                float end=t.x*w+radius;
-                float x=ceil(start);
-                float sum=(x-start)*depthAt(vec2((x-.5)/w,t.y));
-                // One bilinear lookup covers two whole cells. At most 896 * .02 pairs.
-                for (int i=0;i<18;i++) {
-                    if (x+2.>end) break;
-                    sum+=2.*depthAt(vec2((x+1.)/w,t.y));
-                    x+=2.;
-                }
-                float rest=end-x;
-                sum+=min(1.,rest)*depthAt(vec2((x+.5)/w,t.y));
-                sum+=max(0.,rest-1.)*depthAt(vec2((x+1.5)/w,t.y));
-                return mix(z,sum/(2.*radius),amount);
             }
             float sharpDepth(float x,float y) {
                 vec2 v=texture2D(depthMap,vec2(x,y)).ba;
@@ -916,6 +923,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 if (replay) return texture2D(incoming,vec2(q.x,1.-q.y)).rgb;
                 return texture2D(video,(matrix*vec4(clamp(q,0.,1.),0.,1.)).xy).rgb;
             }
+            $BACKGROUND_GLSL
             // Only uncovered pixels enter here. Follow the background into the image,
             // rejecting other layers. One dark contour texel must not paint the entire gap.
             vec3 fillBackground(vec2 p,vec4 hole,vec3 edgeColor) {
@@ -960,6 +968,10 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 return sampleVideo(q+a)+sampleVideo(q-a)+sampleVideo(q+b)+sampleVideo(q-b);
             }
             void main() {
+                if (captureHistory) {
+                    gl_FragColor=vec4(sharpDepth(uv.x,uv.y),sampleVideo(vec2(uv.x,1.-uv.y)));
+                    return;
+                }
                 if (filterPass) {
                     // Store fractional precision in green, so slow convergence cannot stall at an 8-bit step.
                     vec4 prev=texture2D(depthMap,uv);
@@ -991,7 +1003,6 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 float eye=uv.x<.5 ? -1. : 1.;
                 float shift=eye*strength*smoothstep(.01,.09,edge);
                 float plane=testMode ? .5 : projection.x;
-                if (!testMode) nearZ=contourDepth(t,nearZ,abs(shift));
                 vec2 q=p+vec2(offsetAt(nearZ,plane)*shift,0.);
                 // Screen-space coverage is independent of depth, eye order and decoder crop.
                 float alpha=1.;
@@ -1011,7 +1022,9 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 // Keep the continuously filtered warp as the reference for this eye.
                 // A stale silhouette can put even a "covered" projected pixel on the
                 // wrong side of a moving edge, before the gap filler ever runs.
-                if (projection.y>.5 && abs(shift)>.000001) {
+                float cover=projection.y>1.5 ? texture2D(occlusionMask,t).r : projection.y;
+                if (cover>.01 && abs(shift)>.000001) {
+                    vec3 base=rgb;
                     vec4 hit=projectRow(t,shift,plane,q.x);
                     vec3 candidate=sampleVideo(vec2(hit.x,p.y));
                     if (hit.y!=0.) candidate=fillBackground(p,hit,candidate);
@@ -1026,6 +1039,26 @@ internal class StereoRenderer(private val context: Context, private val output: 
                         trust*=smoothstep(0.,1.5,edgePx);
                     }
                     rgb=mix(rgb,candidate,trust);
+                    // A hard silhouette can span several partially covered depth
+                    // cells. If the far projection still lands on the foreground,
+                    // follow its full near-side displacement across the fold.
+                    vec2 sideStep=vec2(.72*shift,0.);
+                    float nearSide=depthAt(t-sideStep);
+                    float farSide=depthAt(t+sideStep);
+                    if (nearSide-farSide>.42) {
+                        float farX=p.x+offsetAt(farSide,plane)*shift;
+                        float nearX=p.x+offsetAt(nearSide,plane)*shift;
+                        float fold=smoothstep(.015,.15,depthAt(vec2(farX,t.y))-farSide);
+                        float hard=smoothstep(.42,.8,nearSide-farSide);
+                        rgb=mix(rgb,sampleVideo(vec2(nearX,p.y)),hard*fold);
+                    }
+                    if (hit.y!=0. && historyCount>0) {
+                        vec2 back=vec2(p.x+offsetAt(hit.z,plane)*shift,t.y);
+                        vec4 recovered=temporalBackground(back,hit);
+                        float seam=min(hit.w,abs(hit.y)-hit.w)*eyeSize.x;
+                        rgb=mix(rgb,recovered.rgb,recovered.a*smoothstep(0.,1.,seam));
+                    }
+                    rgb=mix(base,rgb,smoothstep(.01,.08,cover));
                 }
                 // Independent of alpha: soften detail before the transparent transition.
                 float blur=softEdge.x*(1.-smoothstep(.012,.095,min(inset.x,inset.y)/side));

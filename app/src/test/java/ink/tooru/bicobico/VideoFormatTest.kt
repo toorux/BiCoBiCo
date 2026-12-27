@@ -12,6 +12,31 @@ import org.junit.Test
 class VideoFormatTest {
     private val halfLr = VideoFormat(Projection.HALF,Packing.LR)
 
+    @Test fun conversionPreservesSourcePixelsInBothEyesWithinTheFrameBudget() {
+        fun size(w: Int, h: Int, fps: Float) = stereoOutputSize(w,h,fps,16f/9)
+        assertEquals(PanoramaSize(3840,1080),size(1920,1080,60f))
+        assertEquals(PanoramaSize(2560,720),size(1280,720,30f))
+        assertEquals(PanoramaSize(2160,1920),size(1080,1920,30f))
+        assertEquals(PanoramaSize(7680,2160),size(3840,2160,24f))
+        assertEquals(PanoramaSize(6400,1800),size(3840,2160,29.97f))
+        assertEquals(PanoramaSize(5120,1440),size(3840,2160,40f))
+        assertEquals(PanoramaSize(3840,1080),size(3840,2160,59.94f))
+        assertEquals(PanoramaSize(3600,3200),size(2160,3840,30f))
+        assertEquals(PanoramaSize(3840,1080),size(0,0,-1f))
+        assertEquals(PanoramaSize(6400,1600),size(8192,4096,-1f))
+        assertEquals(PanoramaSize(4800,2400),size(4096,4096,30f))
+    }
+
+    @Test fun occlusionMaskIncludesTheWholeProjectionAndFoldInEitherEye() {
+        for (w in listOf(256,320,448,576,672,896)) for (step in -200..200) {
+            val shift = step/10000f
+            val radius = occlusionRadius(w,shift)
+            assertTrue(radius >= ceil(.5f*abs(shift)*w)+1)
+            assertTrue(radius >= ceil(.72f*abs(shift)*w)+1)
+            assertTrue(2*radius+1 <= 29)
+        }
+    }
+
     @Test fun sphereRotationKeepsTheSameRayAtEveryPosture() {
         val ray = Vector3(.36f,.48f,-.8f)
         for (posture in ViewingPosture.entries) for (heading in listOf(-135f,0f,30f,90f)) {

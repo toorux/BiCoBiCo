@@ -18,7 +18,8 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
     val gain get() = depthWindow.gain
     private val ids = IntArray(frames.size*3+3)
     // Texture storage outlives frame identities, including a seek.
-    private val allocated = BooleanArray(frames.size)
+    private val allocatedGuides = BooleanArray(frames.size)
+    private var allocatedColors = 0
     private val depthSizes = arrayOfNulls<DepthProfile>(frames.size)
     private val guideWidth = if (w >= h) 224 else 128
     private val guideHeight = if (w >= h) 128 else 224
@@ -31,10 +32,10 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
     val nextUs get() = pending.firstOrNull()?.pts ?: Long.MAX_VALUE
     var plane = .5f
         private set
-    private val guide = compile(vertex,GUIDE,position)
-    private val flow = compile(vertex,FLOW,position)
-    private val merge = compile(vertex,MERGE,position)
-    private val cuts = compile(vertex,CUTS,position)
+    private val guide = stereoProgram(vertex,GUIDE,position)
+    private val flow = stereoProgram(vertex,FLOW,position)
+    private val merge = stereoProgram(vertex,MERGE,position)
+    private val cuts = stereoProgram(vertex,CUTS,position)
     private val left get() = ids[ids.size-3]
     private val right get() = ids[ids.size-2]
     private val gates get() = ids.last()
@@ -80,11 +81,20 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         val slot = (serial % frames.size).toInt()
         val old = frames[slot]
         if (old != null && (old === current || old in pending)) return null
-        val f = Frame(slot,pts,serial++,ids[slot*3],ids[slot*3+1])
-        if (!allocated[slot]) {
+        // Old anchors need only the guide and depth. Reuse full-resolution colour
+        // as soon as a frame leaves the display queue, even if inference is pending.
+        val colorSlot = frames.indices.first { i ->
+            val id = ids[i*3]
+            current?.color != id && pending.none { it.color == id }
+        }
+        val f = Frame(slot,pts,serial++,ids[colorSlot*3],ids[slot*3+1])
+        if (colorSlot == allocatedColors) {
             allocate(f.color,w,h)
+            allocatedColors++
+        }
+        if (!allocatedGuides[slot]) {
             allocate(f.guide,guideWidth,guideHeight)
-            allocated[slot] = true
+            allocatedGuides[slot] = true
         }
         times[slot] = Long.MIN_VALUE
         frames[slot] = f
@@ -195,27 +205,27 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         glUniform1i(glGetUniformLocation(program,name),unit)
     }
 
-    private fun compile(vertex: String, fragment: String, position: Int): Int {
-        val program = glCreateProgram()
-        val ok = IntArray(1)
-        for ((type,code) in listOf(GL_VERTEX_SHADER to vertex, GL_FRAGMENT_SHADER to fragment)) {
-            val shader = glCreateShader(type)
-            glShaderSource(shader,code)
-            glCompileShader(shader)
-            glGetShaderiv(shader,GL_COMPILE_STATUS,ok,0)
-            check(ok[0] != 0) { glGetShaderInfoLog(shader) }
-            glAttachShader(program,shader)
-            glDeleteShader(shader)
-        }
-        glBindAttribLocation(program,position,"position")
-        glLinkProgram(program)
-        glGetProgramiv(program,GL_LINK_STATUS,ok,0)
-        check(ok[0] != 0) { glGetProgramInfoLog(program) }
-        return program
-    }
-
     override fun close() {
         glDeleteTextures(ids.size,ids,0)
         for (id in intArrayOf(guide,flow,merge,cuts)) glDeleteProgram(id)
     }
+}
+
+internal fun stereoProgram(vertex: String, fragment: String, position: Int): Int {
+    val program = glCreateProgram()
+    val ok = IntArray(1)
+    for ((type,code) in listOf(GL_VERTEX_SHADER to vertex, GL_FRAGMENT_SHADER to fragment)) {
+        val shader = glCreateShader(type)
+        glShaderSource(shader,code)
+        glCompileShader(shader)
+        glGetShaderiv(shader,GL_COMPILE_STATUS,ok,0)
+        check(ok[0] != 0) { glGetShaderInfoLog(shader) }
+        glAttachShader(program,shader)
+        glDeleteShader(shader)
+    }
+    glBindAttribLocation(program,position,"position")
+    glLinkProgram(program)
+    glGetProgramiv(program,GL_LINK_STATUS,ok,0)
+    check(ok[0] != 0) { glGetProgramInfoLog(program) }
+    return program
 }

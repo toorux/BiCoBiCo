@@ -18,14 +18,20 @@ internal const val GUIDE = """
 internal const val CUTS = """
     precision highp float;
     uniform sampler2D picture, past, future;
+    #ifdef THREE_FRAMES
+    uniform sampler2D oldest;
+    #endif
     void main() {
-        vec2 error = vec2(0.);
+        vec3 error = vec3(0.);
         for (int y=0;y<6;y++) for (int x=0;x<10;x++) {
             vec2 p = (vec2(float(x),float(y))+.5)/vec2(10.,6.);
             vec3 c = texture2D(picture,p).gba;
-            error += vec2(length(c-texture2D(past,p).gba),length(c-texture2D(future,p).gba));
+            error.xy += vec2(length(c-texture2D(past,p).gba),length(c-texture2D(future,p).gba));
+            #ifdef THREE_FRAMES
+            error.z += length(c-texture2D(oldest,p).gba);
+            #endif
         }
-        gl_FragColor = vec4(1.-smoothstep(vec2(.18),vec2(.38),error/60.),0.,1.);
+        gl_FragColor = vec4(1.-smoothstep(vec3(.18),vec3(.38),error/60.),1.);
     }
 """
 
