@@ -578,6 +578,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         if (output == null) requireNotNull(entity).components.set(VideoComponent(requireNotNull(mesh),next.material))
         if (kind != VideoOutput.DIRECT) {
             next.renderer = StereoRenderer(context,surface,format = format,sessionStart = metrics.start,
+                hdrStream = enabled && stream.quality in listOf(125,126,129),
                 ready = { input -> handler.post {
                     try { bind(input) } catch (e: Exception) {
                         Log.w("BiCoBiCo","Video output bind failed: ${e.javaClass.simpleName}")
@@ -743,7 +744,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         p.setVideoFrameMetadataListener { pts, releaseNs, format, _ ->
             renderer?.let { stereoRenderer ->
                 stereoRenderer.frameTiming(pts,format.frameRate,format.width,format.height,releaseNs)
-                stereoRenderer.sourceTransfer = format.colorInfo?.colorTransfer
+                stereoRenderer.sourceColor = format.colorInfo
             }
         }
         p.setVideoSurface(input)
@@ -1123,15 +1124,14 @@ internal fun VideoPanel(session: Playback, stream: Stream, start: Long, fit: Pic
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val converter = LocalPhysicalLengthConverter.current
-        // Only inset the centered video mesh. Keep window dimensions and touch targets unchanged.
-        val scale = if (session.stereo) .94f else 1f
-        val w = converter.dpToLength(maxWidth, LengthUnit.Meters) * scale
-        val h = converter.dpToLength(maxHeight, LengthUnit.Meters) * scale
+        val w = converter.dpToLength(maxWidth, LengthUnit.Meters)
+        val h = converter.dpToLength(maxHeight, LengthUnit.Meters)
         SpatialView(modifier = Modifier.fillMaxSize().depth(8.dp), initial = { content, _ ->
             try {
                 content.addEntity(session.attach(stream, start, w, h))
             } catch (e: Exception) { session.fail("视频初始化失败 · ${e.javaClass.simpleName}",cause = e) }
         })
-        LaunchedEffect(w,h,session.displayAspect,session.format.vr,fit) { session.resize(w,h,fit) }
+        // A stereo switch keeps the panel size but the new renderer still needs the current crop.
+        LaunchedEffect(w,h,session.displayAspect,session.format.vr,session.stereo,fit) { session.resize(w,h,fit) }
     }
 }

@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
  * Frame identities survive slot reuse, so a late inference cannot attach to a new picture.
  */
 internal class DetailFrames(private val w: Int, private val h: Int, vertex: String,
-    position: Int, private val renderer: Int, private val fbo: Int) : AutoCloseable {
+    position: Int, private val renderer: Int, private val fbo: Int,
+    private val hdr: Boolean = false) : AutoCloseable {
     class Frame(val index: Int, val pts: Long, val sequence: Long, val color: Int, val guide: Int) {
         var plane = .5f
     }
@@ -33,6 +34,7 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
     var plane = .5f
         private set
     private val guide = stereoProgram(vertex,GUIDE,position)
+    private val cacheHdr = glGetUniformLocation(renderer,"cacheHdr")
     private val flow = stereoProgram(vertex,FLOW,position)
     private val merge = stereoProgram(vertex,MERGE,position)
     private val cuts = stereoProgram(vertex,CUTS,position)
@@ -48,14 +50,17 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         glUseProgram(renderer)
     }
 
-    private fun allocate(id: Int, width: Int, height: Int) {
+    private fun allocate(id: Int, width: Int, height: Int, tenBit: Boolean = false) {
         glActiveTexture(GL_TEXTURE3)
         glBindTexture(GL_TEXTURE_2D,id)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,null)
+        // These frames are opaque. RGB10_A2 keeps decoder precision in the
+        // same four bytes as RGBA8. The final feather is applied separately.
+        glTexImage2D(GL_TEXTURE_2D,0,if (tenBit) GL_RGB10_A2 else GL_RGBA8,width,height,0,GL_RGBA,
+            if (tenBit) GL_UNSIGNED_INT_2_10_10_10_REV else GL_UNSIGNED_BYTE,null)
     }
 
     private fun target(id: Int, width: Int, height: Int) {
@@ -89,7 +94,7 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         }
         val f = Frame(slot,pts,serial++,ids[colorSlot*3],ids[slot*3+1])
         if (colorSlot == allocatedColors) {
-            allocate(f.color,w,h)
+            allocate(f.color,w,h,hdr)
             allocatedColors++
         }
         if (!allocatedGuides[slot]) {
@@ -102,7 +107,9 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         pending.addLast(f)
         target(f.color,w,h)
         glUniform1i(previewLoc,1)
+        if (hdr) glUniform1i(cacheHdr,1)
         glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+        if (hdr) glUniform1i(cacheHdr,0)
         glUniform1i(previewLoc,0)
         target(f.guide,guideWidth,guideHeight)
         glUseProgram(guide)

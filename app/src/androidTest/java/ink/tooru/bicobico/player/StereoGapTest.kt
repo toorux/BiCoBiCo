@@ -107,6 +107,50 @@ class StereoGapTest {
         }
     }
 
+    @Test fun hdrPresentationKeepsSourceCodesWhileTheModelSeesSdr() = render(64,stereo) { program ->
+        fun loc(name: String) = glGetUniformLocation(program,name)
+        val ids = IntArray(2)
+        glGenTextures(2,ids,0)
+        val fbo = IntArray(1)
+        glGenFramebuffers(1,fbo,0)
+        upload(1,ids[1],1,1,direct(4).putInt(0))
+        val pixel = direct(4)
+        fun read(x: Int = 512): Int {
+            glViewport(0,0,2048,64)
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+            glReadPixels(x,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel)
+            check(glGetError()==GL_NO_ERROR)
+            return pixel[0].toInt() and 255
+        }
+        for (mode in 1..2) {
+            val code = if (mode==1) 148 else 191
+            val image = direct(4)
+            repeat(3) { image.put(code.toByte()) }
+            upload(0,ids[0],1,1,image.put(-1))
+            glUniform1i(loc("hdrTransfer"),mode)
+            glUniform1i(loc("convert2020"),1)
+            glUniform1i(loc("hdrOutput"),1)
+            glUniform1i(loc("replay"),0)
+            glUniform1f(loc("brightness"),1f)
+            check(abs(read()-code)<=1 && abs(read(1536)-code)<=1)
+            DetailFrames(1024,64,shader("VERTEX"),glGetAttribLocation(program,"position"),program,fbo[0],true).use {
+                val frame = requireNotNull(it.capture(0,loc("preview")))
+                glActiveTexture(GL_TEXTURE2)
+                glBindTexture(GL_TEXTURE_2D,frame.color)
+                glUniform1i(loc("replay"),1)
+                check(abs(read()-code)<=1 && abs(read(1536)-code)<=1)
+                glUniform1f(loc("brightness"),.5f)
+                check(read() in 1 until code)
+                glUniform1i(loc("preview"),1)
+                check(read() in 197..203)
+                glUniform1i(loc("preview"),0)
+                glUniform1f(loc("brightness"),1f)
+                glUniform1i(loc("hdrOutput"),0)
+                check(read() in 197..203)
+            }
+        }
+    }
+
     @Test fun narrowDarkOutlineIsNotCopiedOverTheGap() {
         render(16,stereo) { program ->
             fun loc(key: String) = glGetUniformLocation(program,key)

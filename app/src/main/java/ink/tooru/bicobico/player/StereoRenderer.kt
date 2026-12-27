@@ -58,7 +58,7 @@ internal data class StereoOptions(val tuning: StereoTuning = StereoTuning(), val
 internal class StereoRenderer(private val context: Context, private val output: Surface,
     private val ready: (Surface) -> Unit, private val firstDepth: () -> Unit,
     private val error: () -> Unit, private val sessionStart: Long = System.currentTimeMillis(),
-    private val format: VideoFormat = VideoFormat()) {
+    private val format: VideoFormat = VideoFormat(), private val hdrStream: Boolean = false) {
     private val stats = if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) StereoStats() else null
     private val clock = StereoClock()
     private val thread = HandlerThread("StereoGL").apply { start() }
@@ -191,8 +191,13 @@ internal class StereoRenderer(private val context: Context, private val output: 
     private var visibleLoc = -1
     private var brightnessLoc = -1
     private var transferLoc = -1
+    private var gamutLoc = -1
+    private var hdrOutputLoc = -1
+    private var stereoWindow: StereoWindow? = null
+    private var outputSpace = 0
     private var appliedTransfer = -1
-    @Volatile var sourceTransfer: Int? = null
+    private var applied2020 = false
+    @Volatile var sourceColor: androidx.media3.common.ColorInfo? = null
     private var testLoc = -1
     private var checked = false
     @Volatile var paused = false
@@ -257,10 +262,11 @@ internal class StereoRenderer(private val context: Context, private val output: 
         val attributes = intArrayOf(EGL_RENDERABLE_TYPE,android.opengl.EGLExt.EGL_OPENGL_ES3_BIT_KHR,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
             EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE)
         check(eglChooseConfig(display,attributes,0,configs,0,1,IntArray(1),0) && configs[0] != null)
-        eglContext = eglCreateContext(display,configs[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
-        config = requireNotNull(configs[0])
-        window = eglCreateWindowSurface(display,config,output,intArrayOf(EGL_NONE),0)
-        check(eglMakeCurrent(display,window,window,eglContext)) { "EGL ${eglGetError()}" }
+        if (!format.render) stereoWindow = StereoWindow(context,display)
+        val highPrecision = if (hdrStream) stereoWindow?.floatConfig() else null
+        if (highPrecision == null || !openWindow(highPrecision)) {
+            check(openWindow(requireNotNull(configs[0]))) { "EGL ${eglGetError()}" }
+        }
         val surfaceSize = IntArray(1)
         check(eglQuerySurface(display,window,EGL_WIDTH,surfaceSize,0)); width = surfaceSize[0]
         check(eglQuerySurface(display,window,EGL_HEIGHT,surfaceSize,0)); height = surfaceSize[0]
@@ -300,6 +306,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
         visibleLoc = glGetUniformLocation(program,"visibleUV")
         brightnessLoc = glGetUniformLocation(program,"brightness")
         transferLoc = glGetUniformLocation(program,"hdrTransfer")
+        gamutLoc = glGetUniformLocation(program,"convert2020")
+        hdrOutputLoc = glGetUniformLocation(program,"hdrOutput")
         testLoc = glGetUniformLocation(program,"testMode")
         projectionLoc = glGetUniformLocation(program,"projection")
         if (format.render) {
@@ -343,6 +351,47 @@ internal class StereoRenderer(private val context: Context, private val output: 
         check(glGetError() == GL_NO_ERROR)
     }
 
+    private fun openWindow(selected: EGLConfig): Boolean {
+        config = selected
+        eglContext = eglCreateContext(display,config,EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
+        if (eglContext == EGL_NO_CONTEXT) return false
+        if (bindWindow(0)) return true
+        eglDestroyContext(display,eglContext)
+        eglContext = EGL_NO_CONTEXT
+        return false
+    }
+
+    private fun bindWindow(space: Int): Boolean {
+        val attributes = if (space == 0) intArrayOf(EGL_NONE) else intArrayOf(EGL_COLORSPACE,space,EGL_NONE)
+        val next = eglCreateWindowSurface(display,config,output,attributes,0)
+        if (next == EGL_NO_SURFACE) return false
+        val actual = IntArray(1)
+        if ((space == 0 || eglQuerySurface(display,next,EGL_COLORSPACE,actual,0) && actual[0] == space) &&
+            eglMakeCurrent(display,next,next,eglContext)) {
+            window = next
+            outputSpace = space
+            return true
+        }
+        eglDestroySurface(display,next)
+        return false
+    }
+
+    // The actual decoder frame, not the Bilibili quality label, determines
+    // the output transfer. Change only the EGL producer, keeping Media3 and
+    // the current OES frame attached to the same GL context.
+    private fun updateOutputSpace(transfer: Int, wide: Boolean) {
+        val space = stereoWindow?.colorSpace(transfer,wide) ?: return
+        if (outputSpace == space) return
+        check(eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT))
+        check(eglDestroySurface(display,window))
+        window = EGL_NO_SURFACE
+        if (!bindWindow(space)) {
+            Log.w("BiCoBiCo","Stereo EGL colorspace $space unavailable, using SDR")
+            check(space != 0 && bindWindow(0)) { "EGL restore ${eglGetError()}" }
+        }
+        glUniform1i(hdrOutputLoc,if (outputSpace != 0) 1 else 0)
+    }
+
     private fun offscreen(index: Int) {
         glBindFramebuffer(GL_FRAMEBUFFER,framebuffer[0])
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,textures[index],0)
@@ -379,12 +428,21 @@ internal class StereoRenderer(private val context: Context, private val output: 
             glActiveTexture(GL_TEXTURE0)
             texture.updateTexImage()
             val dataSpace = texture.dataSpace
-            val transfer = stereoTransfer(dataSpace,sourceTransfer)
-            if (transfer != appliedTransfer) {
+            val color = sourceColor
+            val transfer = stereoTransfer(dataSpace,color?.colorTransfer)
+            val wide = if (format.render) transfer != 0 else stereoUses2020(dataSpace,color?.colorSpace,transfer)
+            if (transfer != appliedTransfer || wide != applied2020) {
+                updateOutputSpace(transfer,wide)
+                // A queued frame must never be presented in a different colour space.
+                detailFrames?.close()
+                detailFrames = null
+                dueUs = Long.MAX_VALUE
                 backgrounds?.reset()
                 glUniform1i(transferLoc,transfer)
+                glUniform1i(gamutLoc,if (wide) 1 else 0)
                 appliedTransfer = transfer
-                Log.i("BiCoBiCo","Stereo color dataspace=$dataSpace source=$sourceTransfer mapping=$transfer")
+                applied2020 = wide
+                Log.i("BiCoBiCo","Stereo color dataspace=$dataSpace source=${color?.colorTransfer}/${color?.colorSpace} mapping=$transfer bt2020=$wide outputSpace=$outputSpace")
             }
             texture.getTransformMatrix(transform)
             glUniformMatrix4fv(matrix,1,false,transform,0)
@@ -415,7 +473,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 val stamp = stamps.take(texture.timestamp) ?: return
                 if (stamp.epoch != frameEpoch) return
                 val frames = detailFrames ?: DetailFrames(width/2,height,VERTEX,
-                    glGetAttribLocation(program,"position"),program,framebuffer[0]).also { detailFrames = it }
+                    glGetAttribLocation(program,"position"),program,framebuffer[0],outputSpace != 0).also { detailFrames = it }
                 if (frames.capture(stamp.pts,previewMode) == null) return
                 if (!busy) sample()
                 presentDetail()
@@ -445,12 +503,15 @@ internal class StereoRenderer(private val context: Context, private val output: 
         stats?.frame(now,gain)
     }
 
-    // Cached previews are already SDR. The incoming sampler is idle outside the filter pass.
+    // Only SDR caches have already been tone-mapped. HDR caches still need
+    // the decoder transfer when producing the depth estimator's preview.
     private fun replay(frame: DetailFrames.Frame?) {
         glActiveTexture(GL_TEXTURE2)
         glBindTexture(GL_TEXTURE_2D,frame?.color ?: textures[3])
         glUniform1i(replayLoc,if (frame == null) 0 else 1)
-        glUniform1i(transferLoc,if (frame == null) appliedTransfer else 0)
+        val original = frame == null || outputSpace != 0
+        glUniform1i(transferLoc,if (original) appliedTransfer else 0)
+        glUniform1i(gamutLoc,if (original && applied2020) 1 else 0)
     }
 
     // Keep rendering with the current session while QNN compiles the next static graph.
@@ -623,8 +684,9 @@ internal class StereoRenderer(private val context: Context, private val output: 
     }
 
     // Synthetic near/far planes pass through the exact same projection as decoded frames.
-    // Read before swap, so the calibration pattern is never presented or captured.
+    // Use the RGBA8 model target. An FP16 HDR window need not support byte reads.
     private fun checkEyeMapping() {
+        offscreen(4)
         glViewport(0,0,256,64)
         glUniform1i(previewMode,0)
         glUniform1i(testLoc,1)
@@ -686,6 +748,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
         check(value(0,0,3) == 255 && value(1,0,3) == 255)
         glUniform2f(eyeSizeLoc,width*.5f,height.toFloat())
         glUniform1i(testLoc,0)
+        glBindFramebuffer(GL_FRAMEBUFFER,0)
         Log.i("BiCoBiCo","SBS projection verified: left first, near crossed, far uncrossed, vertical aligned, midpoint stable")
     }
 
@@ -845,6 +908,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
             uniform highp sampler2D occlusionMask;
             uniform mat4 matrix;
             uniform bool preview;
+            uniform bool cacheHdr;
+            uniform bool hdrOutput;
             uniform vec2 softEdge; // blur intensity, feather width
             uniform vec2 eyeSize;
             uniform bool testMode;
@@ -986,7 +1051,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 }
                 // glReadPixels starts at the bottom. Flip only the model pass and depth lookup.
                 if (preview) {
-                    gl_FragColor=vec4(toStereoSdr(sampleVideo(vec2(uv.x,1.-uv.y))),1.);
+                    vec3 signal=sampleVideo(vec2(uv.x,1.-uv.y));
+                    gl_FragColor=vec4(cacheHdr ? signal : toStereoSdr(signal),1.);
                     return;
                 }
                 vec2 p=vec2(fract(uv.x*2.),uv.y);
@@ -1071,7 +1137,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
                     rgb=mix(rgb,filtered,smoothstep(0.,.5,blur));
                 }
                 // Dim the video only. The space behind transparent pixels retains its own brightness.
-                gl_FragColor=vec4(toStereoSdr(rgb)*brightness,alpha);
+                gl_FragColor=vec4(hdrOutput ? dimStereoHdr(rgb,brightness) : toStereoSdr(rgb)*brightness,alpha);
             }
         """
     }

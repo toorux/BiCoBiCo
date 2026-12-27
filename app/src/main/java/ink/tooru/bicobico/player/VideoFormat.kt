@@ -94,6 +94,7 @@ internal const val FORMAT_FRAGMENT = """
         vec2 coord = (face+clamp(tile,.001,.999))/vec2(3.,2.);
         return vec2(coord.x,1.-coord.y);
     }
+    #define PANORAMA_OUTPUT
     $STEREO_COLOR_GLSL
     void main() {
         // The sphere retains the decoder's packing. The window always outputs SBS.

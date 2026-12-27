@@ -19,6 +19,12 @@ class StereoColorTest {
         assertEquals(2,stereoTransfer(DataSpace.TRANSFER_UNSPECIFIED,C.COLOR_TRANSFER_HLG))
         assertEquals(1,stereoTransfer(DataSpace.DATASPACE_BT2020_PQ,null))
         assertEquals(2,stereoTransfer(DataSpace.DATASPACE_BT2020_HLG,null))
+        assertFalse(stereoUses2020(DataSpace.DATASPACE_SRGB,C.COLOR_SPACE_BT2020,0))
+        assertFalse(stereoUses2020(0x104,C.COLOR_SPACE_BT2020,0))
+        assertTrue(stereoUses2020(DataSpace.DATASPACE_BT2020,C.COLOR_SPACE_BT709,0))
+        assertTrue(stereoUses2020(DataSpace.DATASPACE_UNKNOWN,C.COLOR_SPACE_BT2020,1))
+        assertFalse(stereoUses2020(DataSpace.STANDARD_BT709 or DataSpace.TRANSFER_ST2084,C.COLOR_SPACE_BT2020,1))
+        assertTrue(stereoUses2020(DataSpace.TRANSFER_HLG,null,2))
     }
 
     @Test fun renderReferenceColors() {
@@ -52,8 +58,9 @@ class StereoColorTest {
             glUseProgram(program)
             glDisable(GL_DITHER)
             val pixel = ByteBuffer.allocateDirect(4)
-            fun read(mode: Int, r: Float, g: Float = r, b: Float = r): List<Int> {
+            fun read(mode: Int, r: Float, g: Float = r, b: Float = r, wide: Boolean = mode!=0): List<Int> {
                 glUniform1i(glGetUniformLocation(program,"hdrTransfer"),mode)
+                glUniform1i(glGetUniformLocation(program,"convert2020"),if (wide) 1 else 0)
                 glUniform3f(glGetUniformLocation(program,"inputRgb"),r,g,b)
                 glDrawArrays(GL_POINTS,0,1)
                 glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel)
@@ -61,15 +68,27 @@ class StereoColorTest {
                 return List(3) { pixel.get(it).toInt() and 255 }
             }
             assertEquals(listOf(51,102,204),read(0,.2f,.4f,.8f))
+            assertTrue(read(0,.5f,wide=true).all { it in 127..128 })
+            assertTrue(read(0,.6f,.4f,.2f,wide=true).let { it[0]>153 && it[1]<102 && it[2]<51 })
+            assertNotEquals(read(1,.5f,.4f,.35f),read(1,.5f,.4f,.35f,wide=false))
             for (mode in 1..2) {
                 assertEquals(listOf(0,0,0),read(mode,0f))
                 // PQ 203 nits and HLG reference white should agree.
                 val white = if (mode == 1) .58069f else .75f
-                assertTrue(read(mode,white).all { it in 221..228 })
-                assertTrue(read(mode,1f).all { it > 245 })
-                assertTrue(read(mode,white,0f,0f).let { it[0] > 225 && it[1] == 0 && it[2] == 0 })
+                assertTrue(read(mode,white).all { it in 198..203 })
+                assertTrue(read(mode,1f).all { it >= 238 })
+                assertTrue(read(mode,white,0f,0f).let { it[0] > 195 && it[1] == 0 && it[2] == 0 })
             }
-            assertTrue(read(1,.50808f).all { it in 182..190 }) // PQ 100 nits
+            // PQ samples in nits: 0, .5, 1, 5, 10, 50, 100, 203, 400, 600, 1000, 4000.
+            val gray = listOf(0f,.11746f,.149946f,.247848f,.299699f,.440282f,.508078f,
+                .580689f,.652579f,.696294f,.751827f,.902572f).map { v ->
+                val rgb = read(1,v)
+                assertTrue(rgb.max()-rgb.min()<=1)
+                rgb.first()
+            }
+            assertTrue(gray.toString(),gray.zipWithNext().all { (a,b) -> b>a })
+            assertTrue(gray[2] in 18..21 && gray[6] in 168..172)
+            assertTrue(gray[10]-gray[8]>=16 && gray[11]<255)
             glDeleteProgram(program)
         } finally {
             eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
