@@ -74,6 +74,7 @@ import com.pico.spatial.ui.foundation.window.Augment
 import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.data.timeLabel
+import ink.tooru.bicobico.player.AudioMode
 import ink.tooru.bicobico.player.Playback
 import ink.tooru.bicobico.player.Packing
 import ink.tooru.bicobico.player.panoramaPackings
@@ -633,7 +634,7 @@ internal fun VolumeTool(p: Playback?, active: Boolean) {
                 val level = if (muted) 0f else p.volume
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
-                    val maximum = p.audioMode.maxVolume
+                    val maximum = AudioMode.MAX_VOLUME
                     VerticalControl(level/maximum,"音量控制",180.dp) { p.adjustVolume(it*maximum) }
                 }
             }

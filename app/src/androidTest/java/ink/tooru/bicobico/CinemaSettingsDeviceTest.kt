@@ -8,6 +8,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import com.pico.spatial.ui.design.PicoTheme
+import ink.tooru.bicobico.content.PlaybackOptions
+import ink.tooru.bicobico.content.ManualTuning
 import ink.tooru.bicobico.platform.LaunchActivity
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -139,6 +142,43 @@ class CinemaSettingsDeviceTest {
             SystemClock.sleep(350)
             assertEquals(rest,thumbHeight())
             assertEquals(0,edits)
+        }
+    }
+
+    @Test fun manualTuningOpensWithAllToneAndEqControlsVisible() {
+        val ready = CountDownLatch(1)
+        lateinit var panel: ComposeView
+        ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val opts = PlaybackOptions(activity.getSharedPreferences("manual-layout-test",0))
+                panel = ComposeView(activity).apply {
+                    alpha = 0f
+                    setContent {
+                        PicoTheme {
+                            Column(Modifier.height(240.dp).verticalScroll(rememberScrollState())
+                                .onGloballyPositioned { ready.countDown() }) {
+                                ManualTuning(opts.sound)
+                            }
+                        }
+                    }
+                }
+                val width = (360 * activity.resources.displayMetrics.density).roundToInt()
+                activity.addContentView(panel,ViewGroup.LayoutParams(width,ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            assertTrue("Manual tuning did not lay out",ready.await(8,TimeUnit.SECONDS))
+            scenario.onActivity {
+                val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
+                val names = mutableListOf<String>()
+                fun collect(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null) {
+                        names.add(node.config[SemanticsProperties.ContentDescription].single())
+                    }
+                    node.children.forEach(::collect)
+                }
+                collect(root)
+                assertEquals(listOf("低音","厚度","人声清晰度","高频明亮度","立体声宽度","左右平衡","虚拟低音",
+                    "超低音","低音","鼓点力度","中低音","人声厚度","中音","人声清晰","中高音","高音","空气感"),names)
+            }
         }
     }
 }

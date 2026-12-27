@@ -1,13 +1,17 @@
 package ink.tooru.bicobico.player
 
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import ink.tooru.bicobico.data.*
@@ -19,7 +23,36 @@ class AudioQualityDeviceTest {
     // 320 ms of silent 48 kHz 5.1 PCM encoded with FFmpeg's eac3 encoder.
     @Test fun softwareDecodesDolbyIntoSixChannelPcm() = playDolby(AudioMode.OFF)
 
-    @Test fun nativeDecodesDolbyWithoutApplicationDsp() = playDolby(AudioMode.NATIVE)
+    @Test fun nativeKeepsSixDolbyChannelsForVolumeAndBalance() = playDolby(AudioMode.NATIVE)
+
+    @Test fun nonCinemaGainAndBalanceCanBeBypassedDuringPlayback() {
+        val processor = PlayerAudioProcessor(-22f)
+        val format = AudioProcessor.AudioFormat(48000,2,C.ENCODING_PCM_16BIT)
+        assertEquals(format,processor.configure(format))
+        processor.flush()
+        fun process(samples: ShortArray, boost: Float, balance: AudioBalance): ShortArray {
+            processor.volume = boost
+            processor.balance = balance
+            val input = ByteBuffer.allocateDirect(samples.size*2).order(ByteOrder.nativeOrder())
+            input.asShortBuffer().put(samples)
+            processor.queueInput(input)
+            val output = processor.output
+            assertEquals(samples.size*2,output.remaining())
+            return ShortArray(samples.size) { output.short }
+        }
+        val original = shortArrayOf(-32768,32767,1234,-4321,0,-1)
+        val quiet = ShortArray(96000) { 1000 }
+        assertArrayEquals(original,process(original,1f,AudioBalance.OFF))
+        assertEquals(2000,process(quiet,2f,AudioBalance.OFF).last().toInt())
+        assertTrue(process(quiet,1f,AudioBalance.DYNAMIC).last() > 1200)
+        assertEquals(1995.0,process(quiet,1f,AudioBalance.NORMALIZE).last().toDouble(),1.0)
+        processor.tuning = SoundTuning(pan = 100)
+        val right = process(quiet,1f,AudioBalance.OFF)
+        assertEquals(0,right[right.size-2].toInt())
+        assertEquals(1000,right.last().toInt())
+        processor.tuning = SoundTuning.flat
+        assertArrayEquals(original,process(original,1f,AudioBalance.OFF))
+    }
 
     private fun playDolby(mode: AudioMode) {
         val inst = InstrumentationRegistry.getInstrumentation()
@@ -59,8 +92,7 @@ class AudioQualityDeviceTest {
             error?.let { throw it }
             Log.i("AudioQualityTest","decoder=$decoder pcmChannels=${processor.decodedChannels}")
             assertTrue(decoder,decoder.contains("ffmpeg",ignoreCase = true))
-            if (mode == AudioMode.NATIVE) assertEquals(-1,processor.decodedChannels)
-            else assertEquals(6,processor.decodedChannels)
+            assertEquals(6,processor.decodedChannels)
         } finally {
             inst.runOnMainSync { player?.release(); factory.close() }
             file.delete()

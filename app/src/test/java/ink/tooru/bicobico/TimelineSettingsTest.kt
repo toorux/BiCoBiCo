@@ -152,6 +152,105 @@ class TimelineSettingsTest {
         assertEquals(AudioMode.AMBIENT,reopened.audioMode)
     }
 
+    @Test fun nativeModeKeepsBoostAndBalanceAcrossReopens() {
+        val prefs = preferences()
+        prefs.edit().putString("audioMode",AudioMode.NATIVE.name).putFloat("volume",2.5f).apply()
+        val options = PlaybackOptions(prefs)
+        assertEquals(AudioMode.NATIVE,options.audioMode)
+        assertEquals(2f,options.volume.floatValue,0f)
+        assertEquals(AudioBalance.DYNAMIC,options.balance)
+        options.volume.floatValue = 1.6f
+        options.balance = AudioBalance.NORMALIZE
+        options.save()
+        val restored = PlaybackOptions(prefs)
+        assertEquals(1.6f,restored.volume.floatValue,0f)
+        assertEquals(AudioBalance.NORMALIZE,restored.balance)
+    }
+
+    @Test fun warmIsTheDefaultForEveryModeAndExplicitOriginalSurvivesReopen() {
+        val prefs = preferences()
+        val opts = PlaybackOptions(prefs)
+        for (mode in AudioMode.entries) {
+            opts.audioMode = mode
+            assertEquals(SoundPreset.WARM,opts.sound.preset)
+            assertEquals(SoundPreset.WARM.tuning,opts.sound.tuning)
+            opts.sound.select(SoundPreset.ORIGINAL)
+        }
+        opts.save()
+        val restored = PlaybackOptions(prefs)
+        for (mode in AudioMode.entries) {
+            restored.audioMode = mode
+            assertEquals(SoundPreset.ORIGINAL,restored.sound.preset)
+        }
+        restored.resetSounds()
+        for (mode in AudioMode.entries) {
+            restored.audioMode = mode
+            assertEquals(SoundPreset.WARM,restored.sound.preset)
+        }
+    }
+
+    @Test fun retiredNightPresetFallsBackWithoutLosingCustomEq() {
+        val prefs = preferences()
+        prefs.edit().putString("sound.OBJECT.preset","NIGHT").putBoolean("sound.OBJECT.night",true)
+            .putBoolean("sound.OBJECT.custom",true).putInt("sound.OBJECT.eq.125",4).apply()
+        val opts = PlaybackOptions(prefs)
+        opts.audioMode = AudioMode.OBJECT
+        assertEquals(SoundPreset.WARM,opts.sound.preset)
+        opts.sound.select(SoundPreset.CUSTOM)
+        assertEquals(4,opts.sound.tuning.eq[2])
+        opts.save()
+        assertFalse(prefs.getBoolean("sound.OBJECT.night",false))
+    }
+
+    @Test fun presetsAndSuccessiveManualEditsSurviveModeSwitchAndReopen() {
+        val prefs = preferences()
+        val opts = PlaybackOptions(prefs)
+        opts.audioMode = AudioMode.NATIVE
+        opts.balance = AudioBalance.OFF
+        opts.sound.select(SoundPreset.ORIGINAL)
+        assertFalse(opts.sound.needsProcessing)
+        opts.sound.select(SoundPreset.WARM)
+        assertTrue(opts.sound.needsProcessing)
+        val native = opts.sound
+        val first = { v: Int -> native.edit { it.copy(bass = v) } }
+        val second = { v: Int -> native.edit { it.copy(brightness = v) } }
+        first(67)
+        second(-9)
+        first(68)
+        native.edit { it.copy(eq = List(10) { i -> i-4 },width = 143,pan = -23) }
+        val custom = SoundPreset.WARM.tuning.copy(bass = 68,brightness = -9,
+            eq = List(10) { it-4 },width = 143,pan = -23)
+        assertEquals(SoundPreset.CUSTOM,native.preset)
+        assertEquals(custom,native.tuning)
+        native.select(SoundPreset.CLEAR)
+        opts.audioMode = AudioMode.OFF
+        assertEquals(SoundPreset.WARM.tuning,opts.sound.tuning)
+        opts.sound.select(SoundPreset.CINEMA)
+        opts.audioMode = AudioMode.AMBIENT
+        opts.sound.select(SoundPreset.MUSIC)
+        opts.audioMode = AudioMode.OBJECT
+        opts.sound.select(SoundPreset.ANIME)
+        opts.save()
+        val reopened = PlaybackOptions(prefs)
+        for ((mode,preset) in mapOf(AudioMode.NATIVE to SoundPreset.CLEAR,AudioMode.OFF to SoundPreset.CINEMA,
+                AudioMode.AMBIENT to SoundPreset.MUSIC,AudioMode.OBJECT to SoundPreset.ANIME)) {
+            reopened.audioMode = mode
+            assertEquals(preset,reopened.sound.preset)
+            assertEquals(if (mode == AudioMode.NATIVE) AudioBalance.OFF else AudioBalance.DYNAMIC,reopened.balance)
+        }
+        reopened.audioMode = AudioMode.NATIVE
+        reopened.sound.select(SoundPreset.CUSTOM)
+        assertEquals(custom,reopened.sound.tuning)
+        reopened.sound.resetTone()
+        assertFalse(reopened.sound.needsProcessing)
+        reopened.save()
+        val reset = PlaybackOptions(prefs)
+        reset.sound.select(SoundPreset.CUSTOM)
+        assertEquals(SoundTuning.flat,reset.sound.tuning)
+        reset.audioMode = AudioMode.OBJECT
+        assertEquals(SoundPreset.ANIME,reset.sound.preset)
+    }
+
     @Test fun dynamicBalanceIsTheDefaultAndSavedChoicesTakePriority() {
         val prefs = preferences()
         assertEquals(AudioBalance.DYNAMIC,PlaybackOptions(prefs).balance)

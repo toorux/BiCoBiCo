@@ -3,7 +3,7 @@ package ink.tooru.bicobico.player
 import kotlin.math.*
 
 /** One shared set of coefficients, independent histories per channel. */
-private class Biquad(n: Int, b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) {
+internal class Biquad(n: Int, b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) {
     private val b0 = (b0/a0).toFloat()
     private val b1 = (b1/a0).toFloat()
     private val b2 = (b2/a0).toFloat()
@@ -26,15 +26,24 @@ private class Biquad(n: Int, b0: Double, b1: Double, b2: Double, a0: Double, a1:
             return Biquad(n,a,0.0,-a,1+a,-2*cos(w),1-a)
         }
 
-        fun shelf(rate: Int): Biquad {
-            // +7 dB low shelf, S=1. All AmbiX components use the same phase response.
-            val a = 10.0.pow(7.0/40)
-            val w = 2*PI*205/rate
+        fun peak(n: Int, rate: Int, hz: Int, db: Double, q: Double): Biquad {
+            val a = 10.0.pow(db/40)
+            val w = 2*PI*hz/rate
+            val alpha = sin(w)/(2*q)
+            val c = -2*cos(w)
+            return Biquad(n,1+alpha*a,c,1-alpha*a,1+alpha/a,c,1-alpha/a)
+        }
+
+        fun shelf(rate: Int, n: Int = 4, hz: Int = 205, db: Double = 7.0, high: Boolean = false): Biquad {
+            val a = 10.0.pow(db/40)
+            val w = 2*PI*hz/rate
             val c = cos(w)
             val k = sqrt(2*a)*sin(w)
             val p = a+1
             val m = a-1
-            return Biquad(4,a*(p-m*c+k),2*a*(m-p*c),a*(p-m*c-k),
+            if (high) return Biquad(n,a*(p+m*c+k),-2*a*(m+p*c),a*(p+m*c-k),
+                p-m*c+k,2*(m-p*c),p-m*c-k)
+            return Biquad(n,a*(p-m*c+k),2*a*(m-p*c),a*(p-m*c-k),
                 p+m*c+k,-2*(m+p*c),p+m*c-k)
         }
     }

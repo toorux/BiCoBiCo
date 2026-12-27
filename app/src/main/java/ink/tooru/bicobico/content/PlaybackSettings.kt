@@ -51,7 +51,7 @@ import ink.tooru.bicobico.data.audioOptions
 import ink.tooru.bicobico.data.audioSelection
 import ink.tooru.bicobico.data.audioStatus
 import ink.tooru.bicobico.player.AudioBalance
-import ink.tooru.bicobico.player.Cinema
+import ink.tooru.bicobico.player.SoundPreset
 import ink.tooru.bicobico.player.PictureRatio
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.SkipPolicy
@@ -661,58 +661,63 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             }
             Group("音量与音效") {
                 if (p != null) {
-                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..p.audioMode.maxVolume) { p.adjustVolume(it) }
+                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..AudioMode.MAX_VOLUME) { p.adjustVolume(it) }
                     Separator()
                 }
-                if (opts.audioMode != AudioMode.NATIVE) {
-                    DropdownSetting("音量均衡",opts.balance,AudioBalance.entries,{ it.label }) { opts.balance = it }
-                    SettingHint(when (opts.balance) {
-                        AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
-                        AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
-                        AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
-                            else "片源未提供响度，按播放时的平均音量缓慢调整"
-                    },Modifier.padding(4.dp))
-                    Separator()
-                }
+                val modeSound = opts.sound
+                DropdownSetting("音量均衡",modeSound.balance,AudioBalance.entries,{ it.label },hint = when (opts.balance) {
+                    AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
+                    AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
+                    AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
+                        else "片源未提供响度，按播放时的平均音量缓慢调整"
+                }) { modeSound.balance = it }
+                Separator()
                 if (!live) {
-                    if (stream != null && stream.audioTracks.isNotEmpty()) {
-                        DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),
-                            stream.audioOptions,{ it.label },change = changeQuality)
-                    }
-                    SettingHint(when {
+                    val qualityHint = when {
                         stream == null -> "正在获取音轨"
                         p?.error != null -> "音轨加载中断，等待恢复播放"
                         else -> stream.audioStatus(opts.audioQuality,active)
-                    },Modifier.padding(4.dp))
+                    }
+                    if (stream != null && stream.audioTracks.isNotEmpty()) {
+                        DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),
+                            stream.audioOptions,{ it.label },qualityHint,change = changeQuality)
+                    } else {
+                        SettingLabel("音频质量",qualityHint,Modifier.fillMaxWidth().padding(start = 4.dp))
+                    }
                     Separator()
                 }
-                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },change = changeAudio)
-                if (opts.audioMode == AudioMode.NATIVE) {
-                    SettingHint("解码后交给系统播放，跳过应用均衡和影院混音。音量上限为 100%，空间化由系统决定。",Modifier.padding(4.dp))
-                } else if (opts.audioMode.spatial) {
-                    SettingHint(when {
-                        p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试"
-                        opts.cinema.enabled && p?.theater == false -> "当前设备未启用影院，已恢复原有音频模式"
-                        opts.cinema.enabled && opts.audioMode == AudioMode.AMBIENT -> "以头部为中心，窗口为前方。拉远窗口可扩大声场"
-                        opts.cinema.enabled -> "以空间定位中心为圆心，窗口为前方。拉远窗口可扩大声场"
-                        opts.audioMode == AudioMode.AMBIENT -> "转头时，声场保持在原来的方向"
-                        else -> "声音跟随播放窗口的位置"
-                    },Modifier.padding(start = 4.dp,end = 4.dp,bottom = 8.dp))
-                    Separator()
-                    val mix = opts.cinema
-                    Setting("虚拟家庭影院",mix.enabled) {
-                        preserveAudioPosition()
-                        opts.cinema = mix.copy(enabled = it)
-                    }
-                    if (mix.enabled) {
-                        CinemaTestPanel(p?.takeIf { it.theater && active && !it.ended },mix) { opts.cinema = it }
-                        Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱") {
-                            opts.cinema = mix.copy(contrast = it)
+                val modeHint = when {
+                    opts.audioMode == AudioMode.NATIVE -> "空间化由系统决定。使用原声、关闭均衡且音量不超过 100% 时，保留解码后的原始音频。"
+                    !opts.audioMode.spatial -> null
+                    p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试。"
+                    modeSound.cinema.enabled && p?.theater == false -> "当前设备未启用影院，已恢复原有音频模式。"
+                    modeSound.cinema.enabled && opts.audioMode == AudioMode.AMBIENT -> "以头部为中心，窗口为前方。拉远窗口可扩大声场。"
+                    modeSound.cinema.enabled -> "以空间定位中心为圆心，窗口为前方。拉远窗口可扩大声场。"
+                    opts.audioMode == AudioMode.AMBIENT -> "转头时，声场保持在原来的方向。"
+                    else -> "声音跟随播放窗口的位置。"
+                }
+                DropdownSetting("音频模式",opts.audioMode,AudioMode.entries,{ it.label },modeHint,change = changeAudio)
+                key(opts.audioMode) {
+                    DropdownSetting("音效预设",modeSound.preset,SoundPreset.entries,{ it.label },
+                        modeSound.preset.hint,change = modeSound::select)
+                    SettingsLink(SettingsDetail.TUNING.title,"音色与均衡器") { openDetail(SettingsDetail.TUNING) }
+                    if (opts.audioMode.spatial) {
+                        Separator()
+                        val mix = modeSound.cinema
+                        Setting("虚拟家庭影院",mix.enabled) {
+                            preserveAudioPosition()
+                            modeSound.cinema = modeSound.cinema.copy(enabled = it)
                         }
-                        Setting("低频增强",mix.bass,hint = "同时增强主声道、环绕声和独立低音声道") {
-                            opts.cinema = mix.copy(bass = it)
+                        if (mix.enabled) {
+                            CinemaTestPanel(p?.takeIf { it.theater && active && !it.ended },mix) { modeSound.cinema = it }
+                            Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱。") {
+                                modeSound.cinema = modeSound.cinema.copy(contrast = it)
+                            }
+                            Setting("影院低频增强",mix.bass,hint = "在调音基础上增强整个声场的低频。") {
+                                modeSound.cinema = modeSound.cinema.copy(bass = it)
+                            }
+                            Setting("音量补偿",mix.compensate) { modeSound.cinema = modeSound.cinema.copy(compensate = it) }
                         }
-                        Setting("音量补偿",mix.compensate) { opts.cinema = mix.copy(compensate = it) }
                     }
                 }
             }
@@ -823,8 +828,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 opts.autoNext = false; opts.pauseOnInput = true; videoSpeed.reset(); p?.adjustVolume(1f)
                 if (!opts.cinema.enabled) preserveAudioPosition()
                 changeAudio(AudioMode.OBJECT)
-                opts.cinema = Cinema()
-                opts.balance = AudioBalance.DYNAMIC
+                opts.resetSounds()
                 if (!live) {
                     p?.changeSpeed(1f)
                     selectLine(CDN_AUTO)

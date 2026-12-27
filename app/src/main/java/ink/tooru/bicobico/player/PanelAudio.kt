@@ -50,10 +50,8 @@ internal class PanelAudio(
     override fun buildAudioSink(context: Context, floatOutput: Boolean, playbackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(false)
-            .apply {
-                // Native uses Media3's standard output with no application DSP.
-                if (mode != AudioMode.NATIVE) setAudioProcessors(arrayOf(processor))
-            }
+            // Flat tuning with balance off and no boost preserves the decoded PCM.
+            .setAudioProcessors(arrayOf(processor))
             .setEnableAudioTrackPlaybackParams(playbackParams)
             .setAudioTrackProvider { config, attributes, sessionId ->
                 if (spatialMode == null) return@setAudioTrackProvider DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, sessionId)

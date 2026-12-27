@@ -430,6 +430,11 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             field = value
             processor?.cinema = value
         }
+    var tuning = SoundTuning.flat
+        set(value) {
+            field = value
+            processor?.tuning = value
+        }
     var balance = AudioBalance.OFF
         set(value) {
             field = value
@@ -674,7 +679,8 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             .setBufferDurationsMs(50000,50000,900,2500).build())
         val audioProcessor = PlayerAudioProcessor(stream.measuredI,theater).also {
             it.cinema = cinema
-            it.boost = volume.coerceAtLeast(1f)
+            it.volume = volume
+            it.tuning = tuning
             it.balance = balance
             processor = it
         }
@@ -1013,7 +1019,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
     }
     fun adjustVolume(next: Float) {
         if (locked) return
-        volume = next.coerceIn(0f,audioMode.maxVolume)
+        volume = next.coerceIn(0f,AudioMode.MAX_VOLUME)
         muted = volume == 0f
         applyVolume()
     }
@@ -1024,7 +1030,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
         applyVolume()
     }
     private fun applyVolume() {
-        processor?.boost = volume.coerceAtLeast(1f)
+        processor?.volume = volume
         val gain = if (muted) 0f else volume.coerceAtMost(1f)
         native?.setVolume(gain)
         exo?.volume = gain

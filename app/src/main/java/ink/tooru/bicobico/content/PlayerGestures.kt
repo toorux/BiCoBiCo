@@ -149,20 +149,16 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     val lines = mutableIntStateOf(prefs.getInt("rows",DanmakuDefaults.LINES))
     var audioQuality by mutableStateOf(AudioQuality.entries.firstOrNull {
         it.name == prefs.getString("audioQuality",null) } ?: AudioQuality.AUTO)
-    var cinema by mutableStateOf(Cinema().run { copy(
-        enabled = prefs.getBoolean("cinemaEnabled",enabled),
-        width = prefs.getFloat("cinemaWidth",width),
-        surround = prefs.getFloat("cinemaSurround",surround),
-        dialogue = prefs.getFloat("cinemaDialogue",dialogue),
-        room = prefs.getFloat("cinemaRoom",room),
-        rear = prefs.getFloat("cinemaRear",rear),
-        height = prefs.getFloat("cinemaHeight",height),
-        bass = prefs.getBoolean("cinemaBass",bass),
-        contrast = prefs.getBoolean("cinemaContrast",contrast),
-        compensate = prefs.getBoolean("cinemaCompensate",compensate)) })
-    var balance by mutableStateOf(AudioBalance.entries.firstOrNull {
-        it.name == prefs.getString("audioBalance",null) } ?: AudioBalance.DYNAMIC)
-    val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,2f))
+    private val sounds = AudioMode.entries.associateWith { ModeSound(it,prefs) }
+    val sound get() = sounds.getValue(audioMode)
+    var cinema: Cinema
+        get() = sound.cinema
+        set(value) { sound.cinema = value }
+    var balance: AudioBalance
+        get() = sound.balance
+        set(value) { sound.balance = value }
+    fun resetSounds() = sounds.values.forEach { it.reset() }
+    val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,AudioMode.MAX_VOLUME))
     val muted = mutableStateOf(prefs.getBoolean("muted",false))
     var brightness by mutableFloatStateOf(prefs.getFloat("brightness",1f))
     var holdSpeed by mutableFloatStateOf(prefs.getFloat("holdSpeed",2f))
@@ -255,13 +251,8 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
             .apply {
                 TimelineOptions().categories.forEach { putBoolean("skipCategory."+it.category,it in timeline.categories) }
             }
-            .putString("audioQuality",audioQuality.name).putString("audioBalance",balance.name)
-            .putBoolean("cinemaEnabled",cinema.enabled).putFloat("cinemaWidth",cinema.width)
-            .putFloat("cinemaSurround",cinema.surround).putFloat("cinemaDialogue",cinema.dialogue)
-            .putFloat("cinemaRoom",cinema.room).putBoolean("cinemaBass",cinema.bass)
-            .putFloat("cinemaRear",cinema.rear).putFloat("cinemaHeight",cinema.height)
-            .putBoolean("cinemaContrast",cinema.contrast)
-            .putBoolean("cinemaCompensate",cinema.compensate)
+            .putString("audioQuality",audioQuality.name)
+            .apply { sounds.values.forEach { it.save(this) } }
             .putString("audioMode",audioMode.name).remove("spatialAudio")
             .putFloat("quickSpeed",quickSpeed).remove("normalSpeed").putBoolean("dan",dan.value).putFloat("alpha",alpha.floatValue)
             .putFloat("size",font.floatValue).putInt("rows",lines.intValue)

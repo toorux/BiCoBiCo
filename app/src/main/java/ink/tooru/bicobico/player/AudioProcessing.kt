@@ -11,11 +11,16 @@ internal enum class AudioBalance(val label: String) {
 }
 
 // The playback thread owns all envelope state. Link channels to preserve the stereo image.
-internal class PcmGain(rate: Int, private val channels: Int, measuredI: Float?) {
+internal class PcmGain(private val rate: Int, private val channels: Int, measuredI: Float?) {
     private val block = (rate / 50).coerceAtLeast(1)
     private val release = 1.0 - exp(-1.0 / (rate * .12))
     private val slew = 1.0 - exp(-1.0 / (rate * .012))
     private val fixed = measuredI?.let { 10.0.pow((-16.0-it)/20).coerceIn(.25,4.0) }
+    private val sound = SoundProcessor(rate,channels)
+    private val frame = FloatArray(channels)
+    private var detector: Biquad? = null
+    // Same decoded channel order as CinemaEncoder. Always include LFE in peak protection.
+    private val lfe = if (channels >= 6) 3 else -1
     private var mode = AudioBalance.OFF
     private var frames = 0
     private var energy = 0.0
@@ -23,45 +28,62 @@ internal class PcmGain(rate: Int, private val channels: Int, measuredI: Float?) 
     private var gain = 1.0
     private var limit = 1.0
 
-    fun process(input: ByteBuffer, output: ByteBuffer, boost: Float, balance: AudioBalance) {
+    fun process(input: ByteBuffer, output: ByteBuffer, volume: Float, balance: AudioBalance,
+                tuning: SoundTuning = SoundTuning.flat) {
+        // Media3 applies attenuation up to unity. Only excess gain belongs in PCM.
+        val boost = volume.coerceAtLeast(1f)
+        sound.configure(tuning)
         if (mode != balance) {
             mode = balance
+            detector = if (mode == AudioBalance.DYNAMIC)
+                Biquad.shelf(rate,channels,hz = 130,db = -12.0) else null
             frames = 0
             energy = 0.0
             target = if (mode == AudioBalance.NORMALIZE) fixed ?: 1.0 else 1.0
         }
-        if (balance == AudioBalance.OFF && boost == 1f) {
+        if (balance == AudioBalance.OFF && boost == 1f && tuning == SoundTuning.flat) {
             gain = 1.0
             limit = 1.0
             output.put(input)
             return
         }
-        val adaptive = balance == AudioBalance.DYNAMIC || (balance == AudioBalance.NORMALIZE && fixed == null)
+        val sidechain = detector
+        val slowRms = mode == AudioBalance.NORMALIZE && fixed == null
+        val measuredChannels = if (sidechain != null) min(2,channels) else channels
         val ceiling = if (balance == AudioBalance.OFF) 32766.0 else 27570.0
         while (input.remaining() >= channels * 2) {
-            val pos = input.position()
-            var peak = 0
-            for (ch in 0 until channels) {
-                val sample = input.getShort(pos + 2*ch).toInt()
-                peak = max(peak,abs(sample))
-                if (adaptive) energy += sample.toDouble()*sample
+            for (ch in frame.indices) {
+                val sample = input.short.toFloat()
+                frame[ch] = sample
+                // Measure before EQ so bass and warmth boosts don't turn down the whole mix.
+                if (sidechain != null && ch != lfe) {
+                    val weighted = sidechain.filter(ch,sample).toDouble()
+                    energy += weighted*weighted
+                }
             }
-            if (adaptive && ++frames == block) {
-                val rms = sqrt(energy / (frames * channels)) / 32768
+            sound.process(frame,volume)
+            var peak = 0f
+            for (sample in frame) {
+                peak = max(peak,abs(sample))
+                if (slowRms) energy += sample.toDouble()*sample
+            }
+            if ((sidechain != null || slowRms) && ++frames == block) {
+                val rms = sqrt(energy / (frames * measuredChannels)) / 32768
                 frames = 0
                 energy = 0.0
                 // Gate silence. Without integrated metadata use slow RMS tracking.
                 if (rms > .003) {
-                    val desired = (.112 / rms).coerceIn(.25,4.0)
-                    val weight = if (mode == AudioBalance.NORMALIZE) .008
-                        else if (desired < target) .25 else .035
+                    // Correct 30% of the level error in dB, bounded to about -3 / +6 dB.
+                    val desired = if (slowRms) (.112 / rms).coerceIn(.25,4.0)
+                        else (.112 / rms).pow(.30).coerceIn(.708,2.0)
+                    val weight = if (slowRms) .008 else if (desired < target) .22 else .05
                     target += (desired-target)*weight
                 }
             }
             gain += (boost*target-gain)*slew
             limit += (1-limit)*release
             if (peak*gain*limit > ceiling) limit = ceiling/(peak*gain)
-            for (ch in 0 until channels) output.putShort((input.short*gain*limit).roundToInt().toShort())
+            for (sample in frame) output.putShort((sample*gain*limit).roundToInt().toShort())
         }
     }
 }
@@ -71,7 +93,8 @@ internal class PlayerAudioProcessor(private val measuredI: Float?, val theater: 
     @Volatile var direction = CinemaDirection()
     private var encoder: CinemaEncoder? = null
     private var scratch = ByteBuffer.allocateDirect(0)
-    @Volatile var boost = 1f
+    @Volatile var volume = 1f
+    @Volatile var tuning = SoundTuning.flat
     @Volatile var balance = AudioBalance.OFF
     internal val decodedChannels get() = inputAudioFormat.channelCount
     private lateinit var dsp: PcmGain
@@ -98,13 +121,13 @@ internal class PlayerAudioProcessor(private val measuredI: Float?, val theater: 
         val field = encoder
         if (field == null) {
             val output = replaceOutputBuffer(size)
-            dsp.process(inputBuffer,output,boost,balance)
+            dsp.process(inputBuffer,output,volume,balance,tuning)
             output.flip()
             return
         }
         if (scratch.capacity() < size) scratch = ByteBuffer.allocateDirect(size).order(java.nio.ByteOrder.nativeOrder())
         scratch.clear()
-        dsp.process(inputBuffer,scratch,boost,balance)
+        dsp.process(inputBuffer,scratch,volume,balance,tuning)
         scratch.flip()
         val output = replaceOutputBuffer(size / inputAudioFormat.bytesPerFrame * 8)
         field.encode(scratch,output,cinema,direction)

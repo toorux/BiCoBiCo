@@ -48,7 +48,6 @@ import ink.tooru.bicobico.player.effectiveLine
 import ink.tooru.bicobico.player.mediaLine
 import ink.tooru.bicobico.player.saveLine
 import ink.tooru.bicobico.player.AudioMode
-import ink.tooru.bicobico.player.AudioBalance
 import ink.tooru.bicobico.player.PictureFit
 import ink.tooru.bicobico.player.videoRect
 import ink.tooru.bicobico.player.PlayerSize
@@ -239,18 +238,20 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val theater = audioMode.spatial && opts.cinema.enabled && !cinemaFailed
     val session = remember(input, fallback, attempt, outputRevision, audioMode, stage, routes,theater) {
         input?.let { Playback(context.applicationContext, source.live,
-            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || volume > 1f || opts.balance != AudioBalance.OFF || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
+            fallback || stereo || format.render || it.audio != null || audioMode != AudioMode.OFF || volume > 1f || opts.sound.needsProcessing || effectiveLine > 0 || Mirror.find(effectiveLine) != null,
             stereo, autoplay, audioMode, format, viewState, routes,effectiveLine,theater).also { next ->
             next.cinema = opts.cinema
             next.aspect = if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else previousAspect
-            next.volume = volume.coerceAtMost(audioMode.maxVolume)
+            next.volume = volume
             next.balance = opts.balance
+            next.tuning = opts.sound.tuning
             next.muted = muted
             next.speed = if (source.live) 1f else videoSpeed.current
         } }
     }
     SideEffect {
         session?.balance = opts.balance
+        session?.tuning = opts.sound.tuning
         session?.cinema = opts.cinema
         session?.pauseOnInput = opts.pauseOnInput
         session?.locked = panels.locked
@@ -264,7 +265,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             muted = session.muted
         }
     }
-    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.cinema,opts.quickSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
+    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.sound.preset,opts.sound.tuning,opts.cinema,opts.quickSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
         opts.stereoDanmaku,opts.danDuration,opts.spatialDan,opts.danStyle,opts.autoNext,opts.tiltEnabled,opts.tiltDegrees,opts.playerBarTiltDegrees,
         opts.brightness,volume,muted,dan,alpha,size,rows,opts.timeline) {
         delay(140)
@@ -318,9 +319,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     // A native progressive/live source needs Media3 only once PCM processing is requested.
-    LaunchedEffect(session,session?.volume,opts.balance) {
+    LaunchedEffect(session,session?.volume,opts.sound.needsProcessing) {
         if (session != null && !session.fallback &&
-            (session.volume > 1f || opts.balance != AudioBalance.OFF)) {
+            (session.volume > 1f || opts.sound.needsProcessing)) {
             preservePlayback()
             fallback = true
         }
@@ -858,6 +859,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (page) {
                         SettingsDetail.SOURCES -> CommunitySettings(opts)
+                        SettingsDetail.TUNING -> key(opts.audioMode) { ManualTuning(opts.sound) }
                         SettingsDetail.SPEED -> key(input,ordinary) {
                             CdnSettings(session,input,ordinary,selectedLine,::selectLine)
                         }
@@ -1276,5 +1278,5 @@ private fun FollowSeason(account: Account, season: Long, cinema: Boolean) {
 }
 
 internal enum class SettingsDetail(val title: String) {
-    SOURCES("来源与类型"), SPEED("线路测速")
+    SOURCES("来源与类型"), SPEED("线路测速"), TUNING("手动调音")
 }

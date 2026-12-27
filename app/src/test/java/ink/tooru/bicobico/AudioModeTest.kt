@@ -12,11 +12,9 @@ class AudioModeTest {
         assertEquals(C.SPATIALIZATION_BEHAVIOR_AUTO, AudioMode.OBJECT.audioAttributes.spatializationBehavior)
     }
 
-    @Test fun nativeLeavesSpatializationToSystemAndNeverEnablesCinemaOrBoost() {
+    @Test fun nativeLeavesSpatializationToSystemWithoutCinema() {
         assertEquals(C.SPATIALIZATION_BEHAVIOR_AUTO, AudioMode.NATIVE.audioAttributes.spatializationBehavior)
         assertEquals(listOf(AudioMode.AMBIENT,AudioMode.OBJECT),AudioMode.entries.filter { it.spatial })
-        assertEquals(1f,AudioMode.NATIVE.maxVolume)
-        assertEquals(2f,AudioMode.OFF.maxVolume)
     }
 
     @Test fun migrateLegacySwitch() {
