@@ -3,7 +3,11 @@ package ink.tooru.bicobico
 import ink.tooru.bicobico.data.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class HomeRecommendationsTest {
     @Test fun refreshResetsBothFeedProtocolsButPaginationKeepsCachedCursor() {
@@ -25,29 +29,66 @@ class HomeRecommendationsTest {
         assertEquals(0,twoScreenCount(0,0,0,0,12))
     }
 
-    @Test fun shortRefreshFillsThreeRowsBeforeRepeatsAndAdvancesCursor() = runBlocking {
-        val requests = mutableListOf<Int>()
-        val first = HomeRecommendations((1..6).map(::card),1,true)
-        val result = fillHomeRefresh(first,listOf(card(1)),6,setOf(card(2).key),emptySet()) {
-            requests.add(it)
-            HomeRecommendations((if (it == 1) 6..19 else 19..20).map(::card),it + 1,true)
+    @Test fun manualRefreshLoadsExactlyTwoPagesTogetherAndMergesInPageOrder() = runBlocking {
+        val requests = mutableListOf<Pair<Int,Boolean>>()
+        val secondReady = CompletableDeferred<Unit>()
+        val result = withTimeout(3000L) {
+            fillHomeRefresh(listOf(card(1)),setOf(card(2).key),setOf(card(5).key)) { index,more ->
+                requests.add(index to more)
+                when (index) {
+                    0 -> {
+                        secondReady.await()
+                        HomeRecommendations((1..4).map(::card),1,true)
+                    }
+                    1 -> {
+                        secondReady.complete(Unit)
+                        HomeRecommendations(listOf(card(4).copy(cid = 0),card(5),card(6)),2)
+                    }
+                    else -> error("Unexpected third page")
+                }
+            }
         }
-        assertEquals(listOf(1,2),requests)
-        assertEquals((3..20).map(::card),result.cards.take(18))
-        assertEquals(20,result.cards.size)
-        assertEquals(3,result.nextIndex)
+        assertEquals(listOf(0 to false,1 to true),requests.sortedBy { it.first })
+        assertEquals(listOf(3,4,6,1,2,5).map(::card),result.cards)
+        assertEquals(2,homeRequestIndex(2,result.nextIndex))
         assertTrue(result.fromWeb)
     }
 
-    @Test fun refreshStopsWhenFullAndKeepsPartialResultsOnFailure() = runBlocking {
-        val first = HomeRecommendations((1..6).map(::card),1)
-        assertEquals(first,fillHomeRefresh(first,emptyList(),2,emptySet(),emptySet()) { error("full") })
-        val result = fillHomeRefresh(first,emptyList(),6,emptySet(),emptySet()) {
-            if (it == 2) throw ServiceError("busy",429)
-            HomeRecommendations(listOf(card(7)),2)
+    @Test fun unusableSecondPageKeepsFirstAndItsPaginationIndex() = runBlocking {
+        val first = HomeRecommendations(listOf(card(1)),1)
+        for (failure in listOf("network","service","empty","stale")) {
+            val result = fillHomeRefresh(emptyList(),emptySet(),emptySet()) { index,_ ->
+                if (index == 0) first else when (failure) {
+                    "network" -> throw IOException()
+                    "service" -> throw ServiceError("busy",429)
+                    "empty" -> HomeRecommendations(emptyList(),2)
+                    else -> HomeRecommendations(listOf(card(2)),1)
+                }
+            }
+            assertEquals(failure,first,result)
         }
-        assertEquals((1..7).map(::card),result.cards)
-        assertEquals(2,result.nextIndex)
+    }
+
+    @Test fun firstPageFailureCancelsPendingSecondPage() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val failure = ServiceError("busy",429)
+        try {
+            withTimeout(3000L) {
+                fillHomeRefresh(emptyList(),emptySet(),emptySet()) { index,_ ->
+                    if (index == 0) {
+                        started.await()
+                        throw failure
+                    }
+                    started.complete(Unit)
+                    try { awaitCancellation() } finally { stopped.complete(Unit) }
+                }
+            }
+            fail("Expected the refresh failure")
+        } catch (e: ServiceError) {
+            assertSame(failure,e)
+        }
+        assertTrue(stopped.isCompleted)
     }
 
     @Test fun restartPreservesCardsAndContinuesWithoutRepeats() {

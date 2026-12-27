@@ -509,17 +509,12 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
             val items = when {
                 zone != null -> account.ranking(zone)
                 channel == Channel.HOME -> {
-                    val index = homeRequestIndex(feed.page,feed.recommendationIndex)
                     val manualRefresh = feed.page == 1 && feed.refresh > 0 && feed.cards.isNotEmpty()
-                    val first = account.homeCards(index,feed.page > 1)
                     val result = if (manualRefresh) {
-                        val columns = feed.state.layoutInfo.visibleItemsInfo
-                            .filter { it.contentType == Channel.HOME && it.column >= 0 }
-                            .maxOfOrNull { it.column + 1 } ?: 6
-                        fillHomeRefresh(first,feed.cards,columns,account.hidden,account.feedback) {
-                            account.homeCards(it,true)
-                        }
-                    } else first
+                        fillHomeRefresh(feed.cards,account.hidden,account.feedback,account::homeCards)
+                    } else {
+                        account.homeCards(homeRequestIndex(feed.page,feed.recommendationIndex),feed.page > 1)
+                    }
                     feed.recommendationIndex = result.nextIndex
                     if (feed.page == 1) feed.firstPageFromWeb = result.fromWeb
                     result.cards

@@ -3,45 +3,35 @@ package ink.tooru.bicobico.data
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
-// A refresh can return a short batch or repeat videos from the previous grid.
+// Both mobile and web use consecutive indices starting at zero for a fresh list.
 internal suspend fun fillHomeRefresh(
-    first: HomeRecommendations, previous: List<Clip>, columns: Int,
-    hidden: Set<String>, feedback: Set<String>, loadMore: suspend (Int) -> HomeRecommendations
-): HomeRecommendations {
-    val target = columns.coerceIn(1, 10) * 3
+    previous: List<Clip>, hidden: Set<String>, feedback: Set<String>,
+    load: suspend (index: Int, more: Boolean) -> HomeRecommendations
+): HomeRecommendations = coroutineScope {
+    val firstPage = async { load(0, false) }
+    val extraPage = async {
+        // A slow or failed second page must not discard the first or skip a page.
+        try {
+            withTimeoutOrNull(2000L) { load(1, true) }
+        } catch (_: IOException) {
+            null
+        } catch (_: ServiceError) {
+            null
+        }
+    }
+    val first = firstPage.await()
+    val extra = extraPage.await()?.takeIf { it.cards.isNotEmpty() && it.nextIndex > first.nextIndex }
     val old = previous.mapTo(hashSetOf()) { it.bvid }
-    val seen = hashSetOf<String>()
-    val fresh = mutableListOf<Clip>()
-    val repeated = mutableListOf<Clip>()
-    fun add(batch: HomeRecommendations) {
-        for (card in batch.cards) {
-            if (!seen.add(card.bvid)) continue
-            if (card.bvid in old || card.hiddenFromFeed(hidden, feedback)) repeated.add(card)
-            else fresh.add(card)
-        }
+    val cards = (first.cards + extra?.cards.orEmpty()).distinctBy { it.bvid }
+    val (fresh, repeated) = cards.partition {
+        it.bvid !in old && !it.hiddenFromFeed(hidden, feedback)
     }
-    add(first)
-    var cursor = first.nextIndex
-    // Keep successful batches if optional pagination stalls or fails.
-    if (fresh.size < target) withTimeoutOrNull(2000L) {
-        for (attempt in 1..2) {
-            val next = try {
-                loadMore(cursor)
-            } catch (_: IOException) {
-                break
-            } catch (_: ServiceError) {
-                break
-            }
-            if (next.cards.isEmpty() || next.nextIndex <= cursor) break
-            cursor = next.nextIndex
-            add(next)
-            if (fresh.size >= target) break
-        }
-    }
-    return first.copy(cards = fresh + repeated, nextIndex = cursor)
+    first.copy(cards = fresh + repeated, nextIndex = extra?.nextIndex ?: first.nextIndex)
 }
 
 internal fun twoScreenCount(width: Int, height: Int, cardWidth: Int, cardHeight: Int, gap: Int): Int {
