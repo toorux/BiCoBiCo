@@ -108,12 +108,18 @@ class HomeReturnTest {
         assertTrue(home.restore())
     }
 
+    @Test fun playerBackDoesNotReopenHomeWhenAutoHideIsOff() = runBlocking {
+        val navigation = HomeNavigation()
+        navigation.returnHome = { error("Home should be left alone") }
+        assertTrue(navigation.returnBeforeClose(autoHideHome = false))
+    }
+
     @Test fun returnButtonClosesOnlyAfterHomeIsVisible() = runBlocking {
         val navigation = HomeNavigation()
         navigation.returnHome = { false }
-        assertFalse(navigation.returnBeforeClose())
+        assertFalse(navigation.returnBeforeClose(autoHideHome = true))
         navigation.returnHome = { true }
-        val result = async(start = CoroutineStart.UNDISPATCHED) { navigation.returnBeforeClose() }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { navigation.returnBeforeClose(autoHideHome = true) }
         assertFalse(result.isCompleted)
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { navigation.homeResumed = true }
         assertTrue(result.await())

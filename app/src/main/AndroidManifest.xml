@@ -31,10 +31,14 @@
         <activity android:name=".platform.VerifyActivity" android:exported="false"
             android:label="@string/verify_window" />
         <activity android:name=".platform.PlayerActivity" android:exported="false"
+            android:enableOnBackInvokedCallback="true"
             android:label="@string/player_window"
             android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation|keyboard|keyboardHidden">
             <meta-data android:name="pico.spatial.windowcontainer.id" android:value="Player" />
         </activity>
+        <!-- Full-space panorama is hosted by the SDK's separate Stage activity. -->
+        <activity android:name="com.pico.spatial.ui.platform.stub.SpatialStubActivity"
+            android:enableOnBackInvokedCallback="true" />
         <activity android:name=".platform.GalleryActivity" android:exported="false"
             android:label="图片查看器"
             android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation|keyboard|keyboardHidden">

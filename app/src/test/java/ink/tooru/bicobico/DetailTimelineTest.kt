@@ -78,6 +78,19 @@ class DetailTimelineTest {
         assertNull(stamps.take(0))
     }
 
+    @Test fun duplicateTextureCallbackDoesNotStealTheNextPresentationTime() {
+        val stamps = DetailStamps()
+        stamps.add(1_000_000_000,0,1)
+        stamps.add(1_033_000_000,33_000,1)
+        stamps.add(1_066_000_000,66_000,1)
+        assertEquals(33_000L,stamps.take(1_033_000_000)?.pts)
+        assertNull(stamps.take(1_033_000_000))
+        assertEquals(66_000L,stamps.take(1_066_000_000)?.pts)
+        // Seeking back to the same PTS is a new frame with an exact match.
+        stamps.add(2_000_000_000,1_066_000,2)
+        assertEquals(2,stamps.take(1_066_000_000)?.epoch)
+    }
+
     @Test fun matchesActualPtsAcrossRingWrapAndSkipsExpiredResults() {
         val times = longArrayOf(200_000,Long.MIN_VALUE,0,66_000)
         assertEquals(DepthBracket(3,3,0f),depthBracket(66_000,times,100_000))
@@ -86,5 +99,55 @@ class DetailTimelineTest {
         assertEquals(DepthBracket(3,3,0f),depthBracket(99_500,times,90_000))
         assertNull(depthBracket(400_000,times,100_000))
         assertNull(depthBracket(40_000,LongArray(12){ Long.MIN_VALUE },100_000))
+    }
+
+    @Test fun aLateAnchorFadesOutAndRecoversWithoutAFlatFrameFlash() {
+        val window = DetailDepthWindow()
+        val times = longArrayOf(0L,Long.MIN_VALUE)
+        fun at(pts: Long) = window.select(pts,times,100_000,false)
+        for (t in 0L..100_000 step 20_000) at(t)
+        assertEquals(1f,window.gain,0f)
+        assertNotNull(at(100_001))
+        assertTrue(window.gain > .99f)
+        assertNotNull(at(150_000))
+        assertEquals(.5f,window.gain,.001f)
+        assertNull(at(210_000))
+        assertEquals(0f,window.gain,0f)
+        times[1] = 250_000
+        at(230_000)
+        assertEquals(.2f,window.gain,.001f)
+        at(230_000) // repaint without advancement
+        assertEquals(.2f,window.gain,.001f)
+        window.reset()
+        assertEquals(0f,window.gain,0f)
+        window.select(250_000,times,100_000,true)
+        assertEquals(1f,window.gain,0f)
+    }
+
+    @Test fun gracePeriodDoesNotPullAnOlderAnchorIntoAValidBracket() {
+        val window = DetailDepthWindow()
+        val times = longArrayOf(0L,170_000)
+        assertEquals(DepthBracket(1,1,0f),window.select(130_000,times,100_000,false))
+    }
+
+    @Test fun intermittentLateResultsDoNotToggleStereoAtVideoCadence() {
+        for (fps in listOf(29.97f,59.94f,60f)) {
+            val maxAge = detailMaxAgeUs(fps)
+            val window = DetailDepthWindow()
+            val times = LongArray(12) { Long.MIN_VALUE }
+            fun pts(frame: Int) = (frame*1_000_000.0/fps).toLong()
+            var previous = 0f
+            repeat(900) { frame ->
+                // A burst of late results leaves just a four-frame-old anchor.
+                val anchor = if (frame%90 in 40..43) frame-frame%90+39 else frame-frame%2
+                times[anchor%times.size] = pts(anchor)
+                window.select(pts(frame),times,maxAge,false)
+                if (frame>10) {
+                    assertTrue(window.gain>.99f)
+                    assertTrue(kotlin.math.abs(previous-window.gain)<.01f)
+                }
+                previous = window.gain
+            }
+        }
     }
 }

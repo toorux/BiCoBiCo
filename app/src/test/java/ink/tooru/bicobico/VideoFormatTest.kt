@@ -91,6 +91,23 @@ class VideoFormatTest {
         }
     }
 
+    @Test fun panoramaBackReachesOnlyTheCurrentPlayerEvenWhileLoading() {
+        val stage = PanoramaStage(halfLr)
+        var closed = 0
+        try {
+            stage.select(halfLr,enter = true)
+            assertTrue(stage.open { closed++ })
+            stage.show()
+            stage.requestPlayerClose()
+            assertEquals(1,closed)
+            stage.clear()
+            stage.requestPlayerClose()
+            assertEquals(1,closed)
+        } finally {
+            stage.clear()
+        }
+    }
+
     @Test fun explicitProjectionTapIsConsumedOnceAndCanReopenTheSameFormat() {
         val auto = VideoFormat.default(true)
         val stage = PanoramaStage(auto)

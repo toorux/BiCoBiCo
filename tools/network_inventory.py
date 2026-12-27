@@ -119,7 +119,7 @@ changes = {
 }
 post = set("""/pgc/web/follow/add /pgc/web/follow/del /x/v2/view/like /x/v2/view/coin/add /x/dynamic/feed/draw/upload_bfs /x/web-interface/archive/like /x/web-interface/coin/add
 /x/v3/fav/resource/batch-deal /x/relation/modify /x/click-interface/web/heartbeat /x/v2/dm/post
-/x/v2/history/toview/add /x/v2/history/toview/v2/dels /x/v2/reply/add /x/v2/reply/action
+/x/v2/history/delete /x/v2/history/toview/add /x/v2/history/toview/v2/dels /x/v2/reply/add /x/v2/reply/action
 /x/web-interface/feedback/dislike /msg/send /login/exit/v2 /x/passport-login/login/sms
 /x/passport-login/oauth2/refresh_token /x/passport-login/sms/send /x/passport-tv-login/qrcode/auth_code
 /x/passport-tv-login/qrcode/poll /x/safecenter/captcha/pre /session_svr/v1/session_svr/remove_session
@@ -163,6 +163,7 @@ findings = {
     "/x/space/top/arc":"携带 vmid 展示指定用户置顶，参考调用未传 vmid，响应形态需核验",
     "/x/v2/dm/post":"普通弹幕表单按分 P 发送，微秒时间戳，未实发",
     "/x/v2/dm/web/seg.so":"本地 Web 分段备用，参考活动实现是 gRPC。模拟器弹幕列表可越过进度",
+    "/x/v2/history/delete":"business 与顶层 kid 组成删除标识，jsonp、csrf 和当前账号请求头，单次写入，拦截测试",
     "/x/v2/history/toview/add":"aid 与 csrf 的表单，单次写入，未实发",
     "/x/v2/history/toview/v2/dels":"resources 与 csrf 的表单，单次写入，未实发",
     "/x/v2/history/toview/web":"WBI 含 viewed、asc、need_split、web_location，页大小 20",

@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.platform
 
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -39,6 +40,16 @@ class LaunchActivity : SpatialLaunchActivity() {
 
 class PlayerActivity : SpatialStubActivity() {
     internal var beforeFinish: (() -> Unit)? = null
+
+    // External gamepads can send a raw button instead of PICO's system Back.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        handleControllerKey(event) || super.dispatchKeyEvent(event)
+
+    internal fun handleControllerKey(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_B && event.keyCode != KeyEvent.KEYCODE_BUTTON_Y) return false
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
+        return true
+    }
 
     override fun finish() {
         beforeFinish?.invoke()

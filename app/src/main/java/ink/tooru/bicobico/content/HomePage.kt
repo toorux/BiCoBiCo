@@ -791,7 +791,8 @@ private fun videoCounts(c: Clip) = buildString {
 private val coverShadow = Brush.verticalGradient(0.48f to Color.Transparent, 1f to Color.Black.copy(0.72f))
 
 @Composable
-internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, click: () -> Unit) = VideoCardWithMenu(c,remove) { menuSlot ->
+internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, deleteHistory: (() -> Unit)? = null,
+                       click: () -> Unit) = VideoCardWithMenu(c,remove,deleteHistory) { menuSlot ->
     val preview = rememberPreviewFocus(c.key)
     val cardShape = RoundedCornerShape(15.dp)
     Column(Modifier.fillMaxWidth().videoCardScale(preview).background(primary.copy(.045f),cardShape)) {
@@ -836,11 +837,6 @@ private fun CoverArtwork(c: Clip, preview: PreviewFocus) {
         if (loading) {
             Text("加载中…",color = Color.White,fontSize = 15.sp,modifier = Modifier.align(Alignment.Center)
                 .background(Color.Black.copy(alpha = .65f),RoundedCornerShape(12.dp)).padding(12.dp,6.dp))
-        }
-        if (c.localHistory) {
-            Text("本机",color = Color.White,fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
-                    .background(Color.Black.copy(.56f),RoundedCornerShape(9.dp)).padding(8.dp,3.dp))
         }
         val progress = c.historyMs
         if (progress != null && c.duration > 0 && !c.live && progress != 0L) {

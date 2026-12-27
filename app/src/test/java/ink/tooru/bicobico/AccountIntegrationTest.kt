@@ -106,7 +106,7 @@ class AccountIntegrationTest {
                 ok("""[{"id":9,"cursor":31,"title":"first"},{"id":8,"cursor":27,"title":"last"}]""")
                 else ok("""[{"id":7,"cursor":19,"title":"older"}]""")
             "/x/web-interface/history/cursor" -> if (req.url.queryParameter("max") == "0")
-                ok("""{"list":[{"history":{"oid":123,"business":"archive"},"view_at":456}]}""")
+                ok("""{"list":[{"kid":987,"history":{"oid":123,"business":"archive","cid":456,"bvid":"BVtest"},"view_at":456}]}""")
                 else ok("""{"list":[]}""")
             "/x/msgfeed/unread" -> ok("""{"reply":1,"at":2,"like":3,"sys_msg":4}""")
             "/session_svr/v1/session_svr/single_unread" -> ok("""{"follow_unread":1,"unfollow_unread":2,
@@ -245,6 +245,191 @@ class AccountIntegrationTest {
         assertEquals("333.1330",detail.url.queryParameter("web_location"))
         assertTrue("opusBigCover" in detail.url.queryParameter("features")!!)
         assertEquals(csrf(detail.header("Cookie")!!),detail.url.queryParameter("csrf"))
+    }
+
+    @Test fun deletingHistoryUsesOneAuthenticatedPostEvenWithProgressSyncOff() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.enableProgress(false)
+        val viewing = viewingTestPreferences()
+        val row = a.library(Destination(Shelf.HISTORY),null).entries.single()
+        val clip = row.clip!!.copy(historyMs=38000,viewedAt=500)
+        viewing.recordViewing(clip)
+        val merged = mergeViewingHistory(listOf(row),viewing.localViewingHistory()).single()
+        val version = a.historyVersion
+        a.progress.deleteHistory(merged,viewing,a.revision)
+        val req = requests.single { it.url.encodedPath == "/x/v2/history/delete" }
+        assertEquals("POST",req.method)
+        assertEquals("api.bilibili.com",req.url.host)
+        assertNull(req.url.query)
+        assertEquals("https://www.bilibili.com",req.header("Referer"))
+        assertEquals("Dart/3.6 (dart:io)",req.header("User-Agent"))
+        assertEquals("br,gzip",req.header("Accept-Encoding"))
+        assertEquals("prod",req.header("env"))
+        assertEquals(BASE_CLIENT,req.header("app-key"))
+        assertEquals("sh001",req.header("x-bili-aurora-zone"))
+        assertEquals("11",req.header("x-bili-mid"))
+        assertEquals("UFU",req.header("x-bili-aurora-eid"))
+        assertEquals(a.historyWeb.auth,req.header("Cookie"))
+        assertNull(req.header("Authorization"))
+        assertNull(req.header("buvid"))
+        assertEquals("application/x-www-form-urlencoded",req.body!!.contentType().toString())
+        assertTrue(req.body!!.isOneShot())
+        val body = Buffer().also { req.body!!.writeTo(it) }.readUtf8().split('&')
+        assertEquals(listOf("kid=archive_987","jsonp=jsonp","csrf=" + csrf(req.header("Cookie")!!)),body)
+        val queued = startedCalls.single { it.request().url.encodedPath == "/x/v2/history/delete" }.request()
+        assertNull(queued.header("Cookie"))
+        assertNull(queued.header("x-bili-mid"))
+        assertNull(queued.header("x-bili-aurora-eid"))
+        assertTrue(viewing.localViewingHistory().isEmpty())
+        assertEquals(version+1,a.historyVersion)
+    }
+
+    @Test fun deviceShelfLooksUpServerKidAndDeletesAllPartsEvenWithProgressSyncOff() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.enableProgress(false)
+        val viewing = viewingTestPreferences()
+        val clip = Clip("视频","","","BVtest",aid=123,cid=789,historyMs=23000)
+        viewing.recordViewing(clip.copy(cid=456))
+        viewing.recordViewing(clip)
+        val local = viewing.localViewingHistory().first()
+        val row = Entry(local.title,"","",local)
+        val version = a.historyVersion
+        beforeRequest = { request ->
+            if (request.url.encodedPath == HISTORY_DELETE) {
+                assertEquals(2,viewing.localViewingHistory().size)
+                assertEquals(version,a.historyVersion)
+            }
+        }
+        a.progress.deleteHistory(row,viewing,a.revision)
+        val lookup = requests.single { it.url.encodedPath == "/x/web-interface/history/cursor" }
+        val post = requests.single { it.url.encodedPath == HISTORY_DELETE }
+        assertEquals(a.historyWeb.auth,lookup.header("Cookie"))
+        assertEquals(lookup.header("Cookie"),post.header("Cookie"))
+        assertEquals("POST",post.method)
+        assertEquals("kid=archive_987&jsonp=jsonp&csrf=" + csrf(post.header("Cookie")!!),
+            Buffer().also { post.body!!.writeTo(it) }.readUtf8())
+        assertTrue(viewing.localViewingHistory().isEmpty())
+        assertEquals(version+1,a.historyVersion)
+        assertTrue(requests.none { it.url.encodedPath.endsWith("/heartbeat") })
+    }
+
+    @Test fun deviceHistoryFindsOtherEpisodeOnNextCloudPageAndKeepsLocalDataOnRejection() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val viewing = viewingTestPreferences()
+        val clip = Clip("剧集","","",aid=12,cid=34,season=56,episode=78,historyMs=21000)
+        viewing.recordViewing(clip.copy(episode=79,cid=35))
+        viewing.recordViewing(clip)
+        val row = mergeViewingHistory(emptyList(),viewing.localViewingHistory()).first()
+        var reject = true
+        decorate = { path ->
+            if (path == "/x/web-interface/history/cursor" && requests.last().url.queryParameter("max") == "123")
+                body(ok("""{"list":[{"kid":56,"history":{"business":"pgc","epid":80,"oid":888,"cid":99}}]}""").toResponseBody())
+            if (path == HISTORY_DELETE && reject) body("""{"code":-111}""".toResponseBody())
+        }
+        val failure = runCatching { a.progress.deleteHistory(row,viewing,a.revision) }.exceptionOrNull()
+        assertEquals(-111,(failure as ServiceError).status)
+        assertEquals(2,viewing.localViewingHistory().size)
+        assertEquals(21000L,viewing.getLong(clip.key,0))
+        val post = requests.single { it.url.encodedPath == HISTORY_DELETE }
+        assertTrue("kid=pgc_56" in Buffer().also { post.body!!.writeTo(it) }.readUtf8().split('&'))
+        reject = false
+        a.progress.deleteHistory(row,viewing,a.revision)
+        assertEquals(2,requests.count { it.url.encodedPath == HISTORY_DELETE })
+        assertTrue(viewing.localViewingHistory().isEmpty())
+    }
+
+    @Test fun switchingAccountsDuringHistoryLookupCannotDeleteCloudOrDeviceData() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val viewing = viewingTestPreferences()
+        viewing.recordViewing(Clip("视频","","","BVtest",aid=123,cid=456,historyMs=23000))
+        val local = viewing.localViewingHistory().single()
+        val row = Entry(local.title,"","",local)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        beforeRequest = {
+            if (it.url.encodedPath == "/x/web-interface/history/cursor") {
+                started.countDown()
+                release.await(5,TimeUnit.SECONDS)
+            }
+        }
+        val revision = a.revision
+        val deletion = async(Dispatchers.IO) { runCatching { a.progress.deleteHistory(row,viewing,revision) } }
+        assertTrue(started.await(5,TimeUnit.SECONDS))
+        try { a.switchTo(0) } finally { release.countDown() }
+        assertTrue(deletion.await().exceptionOrNull() is CancellationException)
+        assertEquals(local,viewing.localViewingHistory().single())
+        assertTrue(requests.none { it.url.encodedPath == HISTORY_DELETE })
+    }
+
+    @Test fun onlyGuestHistoryCanBeDeletedWithoutBilibili() = runBlocking {
+        val a = account()
+        val viewing = viewingTestPreferences()
+        val clip = Clip("视频","","","BVtest",aid=123,cid=789,historyMs=23000)
+        viewing.recordViewing(clip.copy(cid=456))
+        viewing.recordViewing(clip)
+        val row = Entry(clip.title,"","",viewing.localViewingHistory().first())
+        assertTrue(runCatching { a.progress.deleteHistory(row.copy(historyKid="archive_987"),viewing,a.revision) }
+            .exceptionOrNull() is SignedOut)
+        a.progress.deleteHistory(row,viewing,a.revision)
+        assertEquals(456L,viewing.localViewingHistory().single().cid)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun rejectedStaleOrUnmatchedHistoryDeleteLeavesProgressIntact() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val viewing = viewingTestPreferences()
+        val clip = Clip("剧集","","",aid=12,cid=34,season=56,episode=78,historyMs=21000)
+        val row = Entry(clip.title,"","",clip,historyKid="pgc_56")
+        viewing.recordViewing(clip)
+        val version = a.historyVersion
+        decorate = { path ->
+            if (path == "/x/v2/history/delete") body("""{"code":-111}""".toResponseBody())
+        }
+        val failed = runCatching { a.progress.deleteHistory(row,viewing,a.revision) }.exceptionOrNull()
+        assertEquals(-111,(failed as ServiceError).status)
+        val local = row.copy(clip=viewing.localViewingHistory().single(),historyKid=null)
+        val missing = runCatching { a.progress.deleteHistory(local,viewing,a.revision) }
+        assertTrue(missing.exceptionOrNull() is ServiceError)
+        assertEquals(2,requests.count { it.url.encodedPath == "/x/web-interface/history/cursor" })
+        val stale = runCatching { a.progress.deleteHistory(row,viewing,a.revision-1) }.exceptionOrNull()
+        assertTrue(stale is CancellationException)
+        assertEquals(21000L,viewing.localViewingHistory().single().historyMs)
+        assertEquals(version,a.historyVersion)
+        val req = requests.single { it.url.encodedPath == "/x/v2/history/delete" }
+        assertTrue("kid=pgc_56" in Buffer().also { req.body!!.writeTo(it) }.readUtf8().split('&'))
+    }
+
+    @Test fun historyDeletionRequiresNumericSuccessAndDecodesPiliPlusEncodings() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val viewing = viewingTestPreferences()
+        val row = archive(JSONObject("""{"kid":7,"history":{"business":"live","oid":7}}"""))!!
+        viewing.recordViewing(row.clip!!)
+        for (response in listOf("""{"code":"0"}""","""{"code":0.1}""","{}")) {
+            decorate = { path -> if (path == HISTORY_DELETE) body(response.toResponseBody()) }
+            assertTrue(runCatching { a.progress.deleteHistory(row,viewing,a.revision) }.isFailure)
+            assertEquals(7L,viewing.localViewingHistory().single().room)
+        }
+        // Node zlib.brotliCompressSync on {"code":0}.
+        val brotli = java.util.Base64.getDecoder().decode("iwSAeyJjb2RlIjowfQM=")
+        val gzip = java.io.ByteArrayOutputStream().apply {
+            java.util.zip.GZIPOutputStream(this).use { it.write("""{"code":0}""".toByteArray()) }
+        }.toByteArray()
+        for ((type,bytes) in mapOf("br" to brotli,"gzip" to gzip)) {
+            viewing.recordViewing(row.clip)
+            decorate = { path ->
+                if (path == HISTORY_DELETE) header("Content-Encoding",type)
+                    .body(bytes.toResponseBody())
+            }
+            a.progress.deleteHistory(row,viewing,a.revision)
+            assertTrue(viewing.localViewingHistory().isEmpty())
+        }
+        assertEquals(5,requests.count { it.url.encodedPath == HISTORY_DELETE })
     }
 
     @Test fun historyAndRelationsUseControllerParameters() = runBlocking {

@@ -381,6 +381,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             rotation3D = rotation,
             cornerRadius = PLAYER_BAR_RADIUS,
             enableMaterialBackground = visible) {
+            PlayerPanelBackHandler()
             val view = LocalView.current
             if (!visible && view.rootView !== playerView.rootView) DisposableEffect(view) {
                 val surface = view.rootSurfaceControl
@@ -433,7 +434,10 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
         }
     } else {
         Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
-            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) { Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) { content() } }
+            contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) {
+            PlayerPanelBackHandler()
+            Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) { content() }
+        }
     }
 }
 

@@ -172,7 +172,8 @@ internal class WebRequests(
     private val navLock = Mutex()
     private val playerLock = Mutex()
     private class PlayerData(val fields: Map<String,String>, val data: JSONObject, val until: Long)
-    private var lastPlayer: PlayerData? = null
+    @Volatile private var lastPlayer: PlayerData? = null
+    fun clearPlayerCache() { lastPlayer = null }
     private var context = ""
     private var contextUntil = 0L
     private class Images(val data: JSONObject, val until: Long)

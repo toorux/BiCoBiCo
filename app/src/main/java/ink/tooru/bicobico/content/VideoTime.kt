@@ -18,17 +18,66 @@ private fun laneFits(width: Float, gap: Float, travel: Int, previousWidth: Float
     return headStart * (width + longest) >= travel * (longest + gap)
 }
 
-internal fun bulletLane(b: Bullet, measured: Float, width: Float, gap: Float, travel: Int,
-                        previous: Array<Bullet?>, laneWidths: FloatArray): Int {
-    val lanes = previous.size
-    val start = ((b.rowKey and 0xffffffffL) % lanes).toInt()
-    for (offset in 0 until lanes) {
-        val candidate = (start + offset) % lanes
-        val leader = previous[candidate]
-        if (leader == null || laneFits(width,gap,travel,laneWidths[candidate],
-                measured,b.ms - leader.ms)) return candidate
+// Cover the slower 480 ms position poll plus a little jitter, without replaying a full screen.
+internal const val BULLET_ENTRY_WINDOW_MS = 600
+
+internal class BulletFlight(val bullet: Bullet, val lane: Int, val enteredAt: Long, val measured: Float) {
+    fun x(frame: Long, width: Float, textWidth: Float, travel: Int): Float =
+        width - (width + textWidth) * ((frame - enteredAt).coerceAtLeast(0L) / travel.toFloat())
+}
+
+// Archive timestamps decide eligibility. Only actual entry times determine spacing and motion.
+internal class BulletScheduler(private val width: Float, private val gap: Float, lanes: Int,
+                              private val travel: Int, private val measure: (Bullet) -> Float) {
+    private val tails = arrayOfNulls<BulletFlight>(lanes)
+    private val active = ArrayDeque<BulletFlight>()
+    private var visible = emptyList<BulletFlight>()
+    private var source: List<Bullet>? = null
+    private var nextIndex = 0
+    private var nextChange = Long.MIN_VALUE
+    // A replacement list can include older segments or omit evicted live messages.
+    // Remember rejected rows too, so they cannot retry once a lane becomes free.
+    private val considered = mutableMapOf<Long,Long>()
+
+    fun advance(data: List<Bullet>, now: Long): List<BulletFlight> {
+        if (source === data && now < nextChange) return visible
+        var changed = false
+        while (active.isNotEmpty() && active.first().enteredAt + travel <= now) {
+            val expired = active.removeFirst()
+            if (tails[expired.lane] === expired) tails[expired.lane] = null
+            changed = true
+        }
+
+        val cutoff = now - minOf(BULLET_ENTRY_WINDOW_MS,travel)
+        considered.entries.removeAll { it.value <= cutoff }
+        // Bound a single burst to its newest 200 rows. Always advance past the whole
+        // burst, including skipped rows, so the next entry never waits for an exit.
+        val end = currentBullet(data,now) + 1
+        val first = maxOf(if (source === data) nextIndex else 0,end - 200)
+        for (i in first until end) {
+            val b = data[i]
+            if (b.ms <= cutoff || b.rowKey in considered) continue
+            considered[b.rowKey] = b.ms
+            val length = measure(b)
+            val start = ((b.rowKey and 0xffffffffL) % tails.size).toInt()
+            for (offset in tails.indices) {
+                val lane = (start + offset) % tails.size
+                val leader = tails[lane]
+                if (leader != null && !laneFits(width,gap,travel,leader.measured,length,now - leader.enteredAt)) continue
+                val flight = BulletFlight(b,lane,now,length)
+                tails[lane] = flight
+                active.addLast(flight)
+                changed = true
+                break
+            }
+        }
+        source = data
+        nextIndex = end
+        val entry = data.getOrNull(end)?.ms ?: Long.MAX_VALUE
+        nextChange = active.firstOrNull()?.let { minOf(entry,it.enteredAt + travel) } ?: entry
+        if (changed) visible = active.toList()
+        return visible
     }
-    return -1
 }
 
 internal class BulletClock(position: Long, private var lastFrame: Long) {
@@ -70,16 +119,6 @@ internal fun firstVisibleBullet(data: List<Bullet>, now: Long, travel: Int): Int
         if (data[mid].ms <= now - travel) low = mid + 1 else high = mid
     }
     return if (low < data.size && data[low].ms <= now) low else -1
-}
-
-// Between entries and exits only the graphics layers need to move.
-internal fun nextBulletChange(data: List<Bullet>, first: Int, now: Long, travel: Int): Long {
-    if (first < 0) return now
-    val exit = data[first].ms + travel
-    for (i in first until minOf(data.size, first + 200)) {
-        if (data[i].ms > now) return minOf(exit,data[i].ms)
-    }
-    return exit
 }
 
 internal data class VideoTime(val range: IntRange, val millis: Long)

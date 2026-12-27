@@ -75,6 +75,7 @@ internal fun SkipNotice(player: Playback, state: PlayerMarks, width: Dp, top: Dp
     if (prompt == null && last == null && change == null) return
     Augment(anchor = NormalizedPoint3D.BottomFront, alignment = AugmentContentAlignment.TopRight,
         offset = DpOffset3D(width * .475f,top,24.dp),enableMaterialBackground = false) {
+        PlayerPanelBackHandler()
         var shown by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { shown = true }
         val slide by animateFloatAsState(if (shown) 1f else 0f,tween(170),label = "提示")

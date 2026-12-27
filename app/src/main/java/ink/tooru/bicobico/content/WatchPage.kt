@@ -2,6 +2,7 @@ package ink.tooru.bicobico.content
 
 import android.content.Context
 import android.graphics.Region
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -59,7 +60,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panels: PlayerPanels, opts: PlaybackOptions,
-    navigation: HomeNavigation, feed: WatchFeed?, singlePreview: VideoPreview?, open: (Clip) -> Unit, record: (Clip) -> Unit) {
+    navigation: HomeNavigation, feed: WatchFeed?, singlePreview: VideoPreview?, anonymous: Boolean,
+    open: (Clip) -> Unit, record: (Clip) -> Unit) {
     val account = LocalAccount.current
     val ownerRevision = remember { account.revision }
     val context = LocalContext.current
@@ -84,7 +86,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     var previousMarks by remember { mutableStateOf(emptyList<VideoMark>()) }
     var previousQuality by remember { mutableIntStateOf(0) }
     var progressive by remember { mutableStateOf(false) }
-    var qualityNotice by remember { mutableStateOf("") }
+    var qualityNotice by remember { mutableStateOf(if (anonymous) "匿名播放 · 不保存历史和进度" else "") }
     var stream by remember { mutableStateOf<Stream?>(null) }
     var convert by remember { mutableStateOf(opts.convert) }
     var markedCid by remember { mutableStateOf<Long?>(null) }
@@ -131,9 +133,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     // Scope the label to the actual window content, not the last selection kept for restoration.
     val playingTitle = listOfNotNull(detail?.info?.title,clip.title)
         .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" · ")
-    WindowName(if (clip.live) "直播" else "播放器",playingTitle)
+    if (anonymous) WindowName("匿名播放") else WindowName(if (clip.live) "直播" else "播放器",playingTitle)
     DisposableEffect(navigation,clip,playingTitle,source) {
-        navigation.playingClip = clip.copy(
+        navigation.playingClip = if (anonymous) Clip("匿名播放","","") else clip.copy(
             title = playingTitle.ifEmpty { if (clip.live) "直播" else "视频" },
             cover = clip.cover.ifBlank { source.cover },
             author = clip.author.ifBlank { source.author }
@@ -149,7 +151,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             val prepared = if (detail == null && reload == 0) preview?.await() else null
             val loaded = prepared ?: account.details(detail?.clip ?: source)
             if (detail == null) loaded.clip.videoAspect?.let { previousAspect = it }
-            if (detail == null && !source.live) {
+            if (detail == null && !source.live && !anonymous) {
                 val (selected,position) = account.progress.resolve(ownerRevision,source,loaded,prefs) { part,data ->
                     if (data.markedPanorama()) markedCid = part.cid
                     cachedSubtitles = PartSubtitles(part.cid,subtitleTracks(data))
@@ -275,7 +277,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val (archive,segmentCount) = rememberBulletArchive(clip,session,start,emoteCatalog,dan)
     val bullets = archive.items
     val bulletError = archive.failed
-    val progress = remember(session) { ProgressClock() }
+    val progress = remember(session) { ProgressClock(anonymous) }
     val watchTime = remember(feed,source.key) { feed?.let { FeedWatchTime() } }
     // Exiting the feed can keep the same session and its disposal callback.
     val currentWatchTime by rememberUpdatedState(watchTime)
@@ -300,6 +302,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     LaunchedEffect(session,session?.playing,session?.ended,session?.ready,session?.seekRevision,feed,historySeconds) {
+        if (anonymous) return@LaunchedEffect
         if (session?.playing == true && clip.live) localRecord(null)
         if (session == null || clip.live) return@LaunchedEffect
         if (!session.ready || !session.playing || session.ended) {
@@ -385,18 +388,35 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         restoreStageHome = null
         if (!restore()) android.util.Log.w("BiCoBiCo","Could not restore home container")
     }
-    suspend fun leaveStage() {
+    suspend fun leaveStage(restorePlayer: Boolean = true) {
         if (PanoramaStage.owner !== stage) return
         // PICO can only restore a minimized container while its stage is open.
         val bringPlayerForward = restoreStageHome != null
         restoreHome()
         stageNavigator.closeStage()
         stage.clear()
-        if (bringPlayerForward) stageNavigator.openWindowContainer(PLAYER_WINDOW,"active")
+        if (restorePlayer && bringPlayerForward) stageNavigator.openWindowContainer(PLAYER_WINDOW,"active")
     }
     fun exitStage() {
         stageScope.launch { leaveStage() }
     }
+    var closingPlayer by remember { mutableStateOf(false) }
+    val closePlayer: () -> Unit = {
+        if (!closingPlayer) {
+            closingPlayer = true
+            stageScope.launch {
+                try {
+                    leaveStage(restorePlayer = false)
+                    if (navigation.returnBeforeClose(account.autoHideHome)) stageNavigator.closeWindowContainer()
+                    else qualityNotice = "未能恢复主窗口，请重试或从 Dock 打开"
+                } finally {
+                    closingPlayer = false
+                }
+            }
+        }
+    }
+    // PICO delivers controller B (and Y) as system Back in both spaces.
+    BackHandler(onBack = closePlayer)
     val restricted = session?.mediaRestricted == true
     val networkError = !restricted && session?.error != null && input?.audio != null && !source.live &&
         isNetworkFailure(session.errorCode,session.errorCause)
@@ -546,7 +566,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 }
                 beginAttempt(change)
             }
-            if (c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
+            if (!anonymous && c.episode > 0 && !progressive && attempt == 0 && start == 0L && account.syncProgress &&
                 account.historyUser != null && account.videoWeb === account.historyWeb && !source.localHistory && source.historyMs == null) {
                 sources.resumeMs?.takeIf { it > 0 && (c.duration <= 0 || it < c.duration * 1000 - 3000) }?.let {
                     start = it
@@ -728,7 +748,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     // Consume a user request once the current session can actually present it.
     LaunchedEffect(stage,stage.enterRequested,session,session?.panoramaReady,format) {
         if (!stage.enterRequested || session?.panoramaReady != true || session.format != stage.format) return@LaunchedEffect
-        if (!stage.open()) {
+        if (!stage.open(closePlayer)) {
             qualityNotice = "无法进入全景，已保留画布播放"
             return@LaunchedEffect
         }
@@ -1115,26 +1135,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         }
     }
     // Keep the controls and their menus visually above the canvas.
-    var returningHome by remember { mutableStateOf(false) }
-    val returnHome: (() -> Unit)? = if (account.autoHideHome) ({
-        if (!returningHome) {
-            returningHome = true
-            stageScope.launch {
-                try {
-                    if (navigation.returnBeforeClose()) stageNavigator.closeWindowContainer()
-                    else qualityNotice = "未能恢复主窗口，请重试或从 Dock 打开"
-                } finally {
-                    returningHome = false
-                }
-            }
-        }
-    }) else null
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(10f)) {
         key(maxWidth) {
             PlayerTools(session,active,layout,shortcuts.mode,controls,sideHeight,
                 belowPicture = immersive || belowPicture, bar = bar,
                 onBarSize = { if (!immersive) barSize = it },
-                returnHome = returnHome, settings = settingsVisible, focused = focused && !immersive,
+                returnHome = closePlayer.takeIf { account.autoHideHome }, settings = settingsVisible, focused = focused && !immersive,
                 locked = panels.locked && !immersive, unlock = { panels.locked = false },
                 toggleFocus = { panels.toggleFocus(pictureHeight,aspect) },
                 reconnect = { retry() },toggleSettings = { setSettings(!settingsVisible) },

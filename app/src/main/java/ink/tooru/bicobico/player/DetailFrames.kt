@@ -14,7 +14,12 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
 
     private val frames = arrayOfNulls<Frame>(12)
     private val times = LongArray(frames.size) { Long.MIN_VALUE }
+    private val depthWindow = DetailDepthWindow()
+    val gain get() = depthWindow.gain
     private val ids = IntArray(frames.size*3+3)
+    // Texture storage outlives frame identities, including a seek.
+    private val allocated = BooleanArray(frames.size)
+    private val depthSizes = arrayOfNulls<DepthProfile>(frames.size)
     private val guideWidth = if (w >= h) 224 else 128
     private val guideHeight = if (w >= h) 128 else 224
     private val pending = ArrayDeque<Frame>()
@@ -64,10 +69,7 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         frames.fill(null)
         latest = null
         current = null
-        clearDepth()
-    }
-
-    fun clearDepth() {
+        depthWindow.reset()
         times.fill(Long.MIN_VALUE)
         sampled = -2
     }
@@ -79,9 +81,10 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         val old = frames[slot]
         if (old != null && (old === current || old in pending)) return null
         val f = Frame(slot,pts,serial++,ids[slot*3],ids[slot*3+1])
-        if (old == null) {
+        if (!allocated[slot]) {
             allocate(f.color,w,h)
             allocate(f.guide,guideWidth,guideHeight)
+            allocated[slot] = true
         }
         times[slot] = Long.MIN_VALUE
         frames[slot] = f
@@ -113,11 +116,17 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
         val id = ids[frame.index*3+2]
         glActiveTexture(GL_TEXTURE3)
         glBindTexture(GL_TEXTURE_2D,id)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RG8,size.width,size.height,0,GL_RG,GL_UNSIGNED_BYTE,pair)
+        val old = depthSizes[frame.index]
+        if (old == null || old.width != size.width || old.height != size.height) {
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RG8,size.width,size.height,0,GL_RG,GL_UNSIGNED_BYTE,pair)
+            depthSizes[frame.index] = size
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,size.width,size.height,GL_RG,GL_UNSIGNED_BYTE,pair)
+        }
         times[frame.index] = frame.pts
     }
 
@@ -133,8 +142,8 @@ internal class DetailFrames(private val w: Int, private val h: Int, vertex: Stri
     }
 
     /** Estimate two target-to-anchor flows. Inverse gathering leaves no forward-splat holes. */
-    fun resolve(frame: Frame, size: DepthProfile, output: Int, maxAge: Long): Boolean {
-        val br = depthBracket(frame.pts,times,maxAge) ?: return false
+    fun resolve(frame: Frame, size: DepthProfile, output: Int, maxAge: Long, paused: Boolean): Boolean {
+        val br = depthWindow.select(frame.pts,times,maxAge,paused) ?: return false
         val a = requireNotNull(frames[br.before])
         val b = requireNotNull(frames[br.after])
         plane = a.plane+(b.plane-a.plane)*br.mix

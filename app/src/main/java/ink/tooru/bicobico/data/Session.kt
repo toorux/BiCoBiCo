@@ -192,6 +192,7 @@ internal class Account(
     var syncProgress by mutableStateOf(preferences.getBoolean("syncProgress",true))
         private set
     var syncIssue by mutableStateOf<String?>(null)
+    var historyVersion by mutableIntStateOf(0)
     val progress by lazy { ProgressSync(this) }
     fun enableProgress(value: Boolean) {
         syncProgress = value
@@ -308,6 +309,7 @@ internal class Account(
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
             val relation = url.startsWith("$API/x/relation/modify?")
+            val deletingHistory = url == API + HISTORY_DELETE && fields != null
             val desktop = chat || relation || "/heartbeat" in url || "/feedback/dislike" in url ||
                 url.startsWith("$LIVE_API/") || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")
             val agent = if (desktop) Bili.WEB_UA else Bili.UA
@@ -335,11 +337,16 @@ internal class Account(
                             url.startsWith("https://message.bilibili.com/") || (fields == null && url.startsWith("$LIVE_API/")))
                     }
                     val cookies = listOfNotNull(auth,clientCookies.takeIf { it.isNotEmpty() })
-                    if (cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; "))
+                    if (!deletingHistory && cookies.isNotEmpty()) header("Cookie",cookies.joinToString("; "))
                 }.build()
             val resume = "/season/user/status?" in url
             cooldowns.check(request.url)
-            val client = if (fields != null || upload != null) writeHttp else if (resume) resumeHttp else http
+            val client = when {
+                deletingHistory -> writeHttp.historyDeleteClient(session.identity?.id ?: throw SignedOut(),auth ?: throw SignedOut())
+                fields != null || upload != null -> writeHttp
+                resume -> resumeHttp
+                else -> http
+            }
             calls.execute(client,request,session,fields = fields) {
                 session.checkSession()
                 if (auth != null && auth != session.auth) throw CancellationException()
@@ -377,6 +384,9 @@ internal class Account(
                 if (request.method == "POST" && root.optInt("code",Int.MIN_VALUE) == Int.MIN_VALUE)
                     throw ServiceError("操作结果未知，请先确认状态再重试")
                 val code = root.optInt("code",-1)
+                // optInt also coerces strings and truncates fractional numbers.
+                if (deletingHistory && code == 0 && (root.opt("code") as? Number)?.toDouble() != 0.0)
+                    throw ServiceError("删除结果未知，请先刷新观看历史")
                 trace(code,root.optJSONObject("data"))
                 val challenged = root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true
                 cooldowns.record(request.url,if (challenged) -352 else code,after,feed)

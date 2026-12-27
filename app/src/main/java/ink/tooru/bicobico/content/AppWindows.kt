@@ -14,6 +14,9 @@ import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
 import com.pico.spatial.ui.foundation.geometry.Rotation3D
 import com.pico.spatial.ui.foundation.geometry.RotationAxis3D
 import android.app.ActivityManager
+import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.util.Log
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
@@ -86,6 +89,26 @@ internal fun panelPopupLeft(center: Int, panelWidth: Int, menuWidth: Int, inset:
     return (center - menuWidth / 2).coerceIn(margin,room - margin)
 }
 
+// Each focusable Augment has its own window and can receive Back instead of the video.
+@Composable
+internal fun PlayerPanelBackHandler() {
+    val view = LocalView.current
+    val player = view.context.hostActivity() as? PlayerActivity
+        ?: LocalContext.current.hostActivity() as? PlayerActivity ?: return
+    if (view.rootView === player.window.decorView) return
+    DisposableEffect(view,player) {
+        val back = OnBackInvokedCallback { player.onBackPressedDispatcher.onBackPressed() }
+        val dispatcher = view.findOnBackInvokedDispatcher()
+        dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,back)
+        val keys = View.OnUnhandledKeyEventListener { _, event -> player.handleControllerKey(event) }
+        view.addOnUnhandledKeyEventListener(keys)
+        onDispose {
+            view.removeOnUnhandledKeyEventListener(keys)
+            dispatcher?.unregisterOnBackInvokedCallback(back)
+        }
+    }
+}
+
 @Composable
 internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: Int,
                               transparent: Boolean = false, topOffset: Int = 0, content: @Composable () -> Unit) {
@@ -101,6 +124,7 @@ internal fun PlayerSideWindow(side: SubwindowPlacement, tilt: Int, sideHeight: I
         anchor = anchor, alignment = alignment, offset = DpOffset3D(gap,topOffset.dp,0.dp),
         rotation3D = rotation, cornerRadius = 24.dp, enableMaterialBackground = !transparent
     ) {
+        PlayerPanelBackHandler()
         var bounds by remember { mutableStateOf<IntRange?>(null) }
         val shape = RoundedCornerShape(24.dp)
         val panel = Modifier.size(panelWidth,sideHeight.dp)
@@ -266,7 +290,8 @@ internal class HomeNavigation {
         pending.forEach { runCatching { it() } }
     }
 
-    suspend fun returnBeforeClose(): Boolean {
+    suspend fun returnBeforeClose(autoHideHome: Boolean): Boolean {
+        if (!autoHideHome) return true
         if (returnHome?.invoke() != true) return false
         return withTimeoutOrNull(2000) {
             snapshotFlow { homeResumed && !homeHidden }.first { it }
@@ -398,14 +423,16 @@ private fun SpatialNavigator.openCreator(mid: Long) {
 
 internal class AppWindows {
     private val navigation = HomeNavigation()
-    private var watching by mutableStateOf<Clip?>(null)
+    private data class SinglePlayback(val clip: Clip, val anonymous: Boolean)
+    private var watching by mutableStateOf<SinglePlayback?>(null)
     private var browsing by mutableStateOf<WatchFeed?>(null)
 
     private val opener = SingleOpener()
     private var singleRevision by mutableIntStateOf(0)
     private var singlePreview by mutableStateOf<VideoPreview?>(null)
 
-    private fun openSingle(scope: kotlinx.coroutines.CoroutineScope, account: Account, clip: Clip, show: () -> Unit = {}) {
+    private fun openSingle(scope: kotlinx.coroutines.CoroutineScope, account: Account, clip: Clip,
+                           anonymous: Boolean, show: () -> Unit = {}) {
         val revision = account.revision
         opener.open(scope,clip,account::details) { preview ->
             if (account.revision != revision) return@open
@@ -413,12 +440,11 @@ internal class AppWindows {
             browsing = null
             singleRevision = revision
             singlePreview = preview
-            watching = clip
+            watching = SinglePlayback(clip,anonymous)
             show()
         }
     }
     private var viewer by mutableLongStateOf(0L)
-    private var historyVersion by mutableIntStateOf(0)
     private var shared by mutableStateOf<Account?>(null)
 
     @Composable
@@ -571,8 +597,11 @@ internal class AppWindows {
                 .windowMaterial(RoundedCornerShape(24.dp))) {
                 val context = LocalContext.current
                 val account = remember { shared ?: Account(context).also { shared = it } }
-                if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator) {
-                    HomePage(account, historyVersion, navigation, hidden = false,
+                fun play(clip: Clip, anonymous: Boolean) = openSingle(openScope,account,clip,anonymous) {
+                    navigator.openWindowContainer(PLAYER_WINDOW,"active")
+                }
+                if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator, { play(it,true) }) {
+                    HomePage(account, account.historyVersion, navigation, hidden = false,
                         showPlayer = { navigator.openWindowContainer(PLAYER_WINDOW, "active") },
                         browse = { feed ->
                             opener.cancel()
@@ -582,9 +611,7 @@ internal class AppWindows {
                             browsing = feed
                             navigator.openWindowContainer(PLAYER_WINDOW, "active")
                         }) {
-                        openSingle(openScope,account,it) {
-                            navigator.openWindowContainer(PLAYER_WINDOW,"active")
-                        }
+                        play(it,false)
                     }
                 }
             }
@@ -602,14 +629,16 @@ internal class AppWindows {
                 LaunchedEffect(Unit) { navigator.closeWindowContainer() }
                 return@AppTheme
             }
-            if (account != null) CommunityScope(account, opener.loading, { other ->
+            if (account == null) return@AppTheme
+            fun play(clip: Clip, anonymous: Boolean) = openSingle(openScope,account,clip,anonymous) {
+                navigator.openWindowContainer(PLAYER_WINDOW,"active")
+            }
+            CommunityScope(account, opener.loading, { other ->
                 if (canVisitCreator(other,mid)) navigator.openCreator(other)
-            }) {
+            }, { play(it,true) }) {
                 key(mid,account.revision) {
                     CreatorPage(account,mid,back = { navigator.closeWindowContainer() }) { clip ->
-                        openSingle(openScope,account,clip) {
-                            navigator.openWindowContainer(PLAYER_WINDOW,"active")
-                        }
+                        play(clip,false)
                     }
                 }
             }
@@ -662,7 +691,7 @@ internal class AppWindows {
                         if (!restored) restored = navigation.restoreOrLaunch(context,home,finalAttempt)
                     }
                     navigation.returnHome = {
-                        Log.i("HomeTask","Returning from player toolbar")
+                        Log.i("HomeTask","Returning from player")
                         val original = home ?: navigation.homeWindow
                         original?.requestReturn() ?: navigation.restoreOrLaunch(context,null,true)
                     }
@@ -693,7 +722,9 @@ internal class AppWindows {
                 FeedUpdates(feed,account)
                 LaunchedEffect(feed) { panels.enterFeed() }
             }
-            val clip = feed?.queue?.current ?: watching
+            val single = watching
+            val clip = feed?.queue?.current ?: single?.clip
+            val anonymous = feed == null && single?.anonymous == true
             if (clip == null && feed != null) {
                 WindowName(FEED_TITLE)
                 EmptyFeed(feed) {
@@ -702,13 +733,14 @@ internal class AppWindows {
                 }
             } else if (clip == null) {
                 LaunchedEffect(Unit) { navigator.closeWindowContainer() }
-            } else key(clip.key,clip.explicitPart,viewer,feed) {
-                CommunityScope(account, opener.loading, navigator::openCreator) {
-                    WatchPage(clip, storage, panels, options, navigation, feed, singlePreview,
-                        open = { openSingle(openScope,account,it) }, record = { item ->
-                        prefs.recordViewing(item)
-                        historyVersion++
-                    })
+            } else key(clip.key,clip.explicitPart,viewer,feed,anonymous) {
+                CommunityScope(account, opener.loading, navigator::openCreator, { openSingle(openScope,account,it,true) }) {
+                    // Part changes, related videos and autoplay inherit only this player's mode.
+                    WatchPage(clip, storage, panels, options, navigation, feed, singlePreview, anonymous,
+                        open = { openSingle(openScope,account,it,anonymous) }, record = { item ->
+                            prefs.recordViewing(item)
+                            account.historyVersion++
+                        })
                 }
             }
         }

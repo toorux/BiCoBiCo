@@ -36,19 +36,25 @@ internal const val FLOW = """
     varying vec2 uv;
     uniform sampler2D picture, reference;
     uniform vec2 pixel;
-    float cost(vec2 v) {
+    float cost(vec2 v,mat3 block) {
         vec2 dest = uv+v*pixel;
         if (min(dest.x,dest.y)<0. || max(dest.x,dest.y)>1.) return 2.;
         float sad = 0.;
         for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
             vec2 d = vec2(float(x),float(y))*pixel*1.5;
-            sad += abs(texture2D(picture,uv+d).r-texture2D(reference,dest+d).r);
+            sad += abs(block[y+1][x+1]-texture2D(reference,dest+d).r);
         }
         return sad/9.+dot(v,v)*.00022;
     }
     void main() {
+        // All 25 candidate displacements compare against the same nine pixels.
+        mat3 block;
+        for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
+            vec2 d = vec2(float(x),float(y))*pixel*1.5;
+            block[y+1][x+1] = texture2D(picture,uv+d).r;
+        }
         vec2 v = vec2(0.);
-        float score = cost(v);
+        float score = cost(v,block);
         float stride = 4.;
         for (int level=0;level<3;level++) {
             if (score < .009) break;
@@ -56,7 +62,7 @@ internal const val FLOW = """
             for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
                 if (x==0 && y==0) continue;
                 vec2 candidate = center+stride*vec2(float(x),float(y));
-                float e = cost(candidate);
+                float e = cost(candidate,block);
                 if (e < score) { score=e; v=candidate; }
             }
             stride *= .5;
@@ -83,11 +89,22 @@ internal const val MERGE = """
             vec2 y = (b.rg*15.-8.)*pixel;
             vec2 l = texture2D(past,uv+x).rg;
             vec2 r = texture2D(future,uv+y).rg;
-            vec2 weights = vec2(1.-fraction,fraction)*vec2(a.b,b.b)*texture2D(gates,vec2(.5)).rg;
+            vec2 shot = texture2D(gates,vec2(.5)).rg;
+            vec2 temporal = vec2(1.-fraction,fraction)*shot;
+            vec2 weights = temporal*vec2(a.b,b.b);
             float total = weights.x+weights.y;
             z = (l*weights.x+r*weights.y)/max(.0001,total);
-            // No reliable match after a cut or in a newly exposed region: converge to neutral.
-            z = mix(vec2(neutral),z,smoothstep(.0,.32,total));
+            // Poor block matches are common on moving textures. Fall back to unwarped
+            // same-shot depth instead of flattening every other frame. A cut still
+            // excludes each unrelated anchor, independent of its temporal weight.
+            float available = max(.0001,temporal.x+temporal.y);
+            float confidence = total/available;
+            if (confidence < .32) {
+                vec2 stable = (texture2D(past,uv).rg*temporal.x +
+                               texture2D(future,uv).rg*temporal.y)/available;
+                z = mix(stable,z,smoothstep(.0,.32,confidence));
+            }
+            z = mix(vec2(neutral),z,smoothstep(.0,.32,max(shot.x,shot.y)));
         }
         // D reads smooth and sharp inverse depths from RB with fractional parts in GA.
         vec2 whole = floor(z*255.)/255.;

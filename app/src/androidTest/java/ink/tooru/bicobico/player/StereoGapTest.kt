@@ -3,10 +3,20 @@ package ink.tooru.bicobico.player
 import android.opengl.EGL14.*
 import android.opengl.EGLConfig
 import android.opengl.GLES30.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.junit.Test
 
 class StereoGapTest {
-    @Test fun narrowDarkOutlineIsNotCopiedOverTheGap() {
+    private fun shader(name: String) = StereoRenderer::class.java.getDeclaredField(name).apply {
+        isAccessible = true
+    }.get(null) as String
+
+    // Substitute only the decoder texture with deterministic pixels.
+    private val stereo = shader("FRAGMENT").replace("samplerExternalOES","sampler2D")
+        .replace("#extension GL_OES_EGL_image_external : require","")
+
+    private fun render(height: Int, fragment: String, run: (Int)->Unit) {
         val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
         check(eglInitialize(display,null,0,null,0))
         val configs = arrayOfNulls<EGLConfig>(1)
@@ -14,7 +24,7 @@ class StereoGapTest {
             EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE)
         check(eglChooseConfig(display,attrs,0,configs,0,1,IntArray(1),0))
         val ctx = eglCreateContext(display,configs[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
-        val surface = eglCreatePbufferSurface(display,configs[0],intArrayOf(EGL_WIDTH,2048,EGL_HEIGHT,16,EGL_NONE),0)
+        val surface = eglCreatePbufferSurface(display,configs[0],intArrayOf(EGL_WIDTH,2048,EGL_HEIGHT,height,EGL_NONE),0)
         try {
             check(eglMakeCurrent(display,surface,surface,ctx))
             val program = glCreateProgram()
@@ -29,13 +39,8 @@ class StereoGapTest {
                 glDeleteShader(shader)
             }
 
-            fun shader(name: String) = StereoRenderer::class.java.getDeclaredField(name).apply {
-                isAccessible = true
-            }.get(null) as String
             compile(GL_VERTEX_SHADER,shader("VERTEX"))
-            // Substitute only the decoder texture with deterministic pixels.
-            compile(GL_FRAGMENT_SHADER,shader("FRAGMENT").replace("samplerExternalOES","sampler2D")
-                .replace("#extension GL_OES_EGL_image_external : require",""))
+            compile(GL_FRAGMENT_SHADER,fragment)
             glLinkProgram(program)
             glGetProgramiv(program,GL_LINK_STATUS,status,0)
             check(status[0] != 0) { glGetProgramInfoLog(program) }
@@ -52,25 +57,32 @@ class StereoGapTest {
             glUniform1i(loc("depthMap"),1)
             glUniform1i(loc("incoming"),2)
             glUniformMatrix4fv(loc("matrix"),1,false,FloatArray(16){if(it%5==0) 1f else 0f},0)
-            glUniform2f(loc("eyeSize"),1024f,16f)
+            glUniform2f(loc("eyeSize"),1024f,height.toFloat())
             glUniform2f(loc("visibleUV"),1f,1f)
             glUniform2f(loc("shape"),1f,0f)
             glUniform1f(loc("brightness"),1f)
+            run(program)
+            glDeleteProgram(program)
+        } finally {
+            eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
+            eglDestroySurface(display,surface)
+            eglDestroyContext(display,ctx)
+            eglTerminate(display)
+        }
+    }
+
+    @Test fun narrowDarkOutlineIsNotCopiedOverTheGap() {
+        render(16,stereo) { program ->
+            fun loc(key: String) = glGetUniformLocation(program,key)
             val ids = IntArray(2)
             glGenTextures(2,ids,0)
             fun texture(unit: Int, width: Int, smooth: ((Int)->Int)? = null, sample: (Int)->Int) {
-                glActiveTexture(GL_TEXTURE0+unit)
-                glBindTexture(GL_TEXTURE_2D,ids[unit])
-                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
-                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
-                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
                 val values=direct(width*4)
                 repeat(width) { x ->
                     val c=sample(x).toByte()
                     values.put(smooth?.invoke(x)?.toByte() ?: c).put(if(unit==0) c else 0).put(c).put(if(unit==0) -1 else 0)
                 }
-                values.flip()
-                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,1,0,GL_RGBA,GL_UNSIGNED_BYTE,values)
+                upload(unit,ids[unit],width,1,values)
             }
             texture(1,256) { if (it<128) 255 else 0 }
             val row=direct(2048*4)
@@ -138,12 +150,156 @@ class StereoGapTest {
             }
             android.util.Log.i("GapTest","R3 pairs=$comparisons changed=$corrected newBlack=$newBlack worst=$worst")
             check(newBlack==0 && worst<=26 && corrected>0)
-            glDeleteProgram(program)
-        } finally {
-            eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
-            eglDestroySurface(display,surface)
-            eglDestroyContext(display,ctx)
-            eglTerminate(display)
+        }
+    }
+
+    private fun upload(unit: Int, id: Int, w: Int, h: Int, pixels: java.nio.ByteBuffer) {
+        glActiveTexture(GL_TEXTURE0+unit)
+        glBindTexture(GL_TEXTURE_2D,id)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
+        pixels.flip()
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels)
+    }
+
+    @Test fun aWideDisocclusionKeepsOneContinuousDiagonalInEitherEye() = render(128,stereo) { program ->
+        val ids = IntArray(2)
+        glGenTextures(2,ids,0)
+        val image = direct(1024*128*4)
+        for (y in 0 until 128) for (x in 0 until 1024) {
+            val coverage = (x+1f-512f-(y+.5f-64f)*.35f).coerceIn(0f,1f)
+            val c = (48+160*coverage).roundToInt().toByte()
+            image.put(c).put(c).put(c).put(-1)
+        }
+        upload(0,ids[0],1024,128,image)
+        val rows = direct(120*96*4)
+        for (w in listOf(256,448,672,896)) {
+            val h = w/8
+            val depth = direct(w*h*4)
+            for (y in 0 until h) for (x in 0 until w) {
+                val z = if (x+.5f-w/2 < (h/2-y-.5f)*.35f) 255.toByte() else 0.toByte()
+                depth.put(z).put(0).put(z).put(0)
+            }
+            upload(1,ids[1],w,h,depth)
+            glUniform3f(glGetUniformLocation(program,"projection"),.5f,1f,w.toFloat())
+            for (shift in listOf(.02f,-.02f)) {
+                glUniform1f(glGetUniformLocation(program,"strength"),shift)
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+                glReadPixels(if (shift>0) 1474 else 450,16,120,96,GL_RGBA,GL_UNSIGNED_BYTE,rows)
+                check(glGetError()==GL_NO_ERROR)
+                // Integrate foreground coverage to measure subpixel edge position.
+                val positions = List(96) { y ->
+                    var sum = 0
+                    for (x in 0 until 120) sum += 208-(rows[4*(y*120+x)].toInt() and 255)
+                    sum/160f
+                }
+                val steps = positions.zipWithNext { a,b -> b-a }
+                check(abs(steps.average()-.35)<.05 && steps.maxOf { abs(it) }<1.0f)
+                check(steps.zipWithNext { a,b -> abs(a-b) }.average()<.28)
+            }
+        }
+    }
+
+    @Test fun unreliableMotionKeepsSameShotDepthAndRejectsCuts() = render(1,MERGE) { program ->
+        glViewport(0,0,1,1)
+        fun loc(key: String) = glGetUniformLocation(program,key)
+        val ids = IntArray(5)
+        glGenTextures(5,ids,0)
+        listOf("past","future","leftFlow","rightFlow","gates").forEachIndexed { i,name ->
+            glUniform1i(loc(name),i)
+        }
+        fun sample(unit: Int, r: Int, g: Int, b: Int = 0) {
+            upload(unit,ids[unit],1,1,direct(4).put(r.toByte()).put(g.toByte()).put(b.toByte()).put(-1))
+        }
+        sample(0,204,204)
+        sample(1,204,204)
+        sample(2,136,136)
+        sample(3,136,136)
+        glUniform1f(loc("neutral"),.5f)
+        glUniform1f(loc("fraction"),.5f)
+        val pixel = direct(4)
+        fun expect(past: Int, future: Int, expected: Float) {
+            sample(4,past,future)
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+            glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel)
+            check(glGetError()==GL_NO_ERROR)
+            for (i in listOf(0,2)) {
+                val z = (pixel[i].toInt() and 255)+(pixel[i+1].toInt() and 255)/255f
+                check(abs(z-expected)<1f)
+            }
+        }
+        expect(255,255,204f)
+        sample(1,66,66)
+        expect(255,255,135f)
+        expect(0,0,127.5f)
+        glUniform1f(loc("fraction"),.05f)
+        expect(0,255,66f)
+        glUniform1f(loc("fraction"),.95f)
+        expect(255,0,204f)
+    }
+
+    @Test fun stationaryBlockHasZeroFlowAndFullConfidence() = render(1,FLOW) { program ->
+        glViewport(0,0,1,1)
+        val ids = IntArray(2)
+        glGenTextures(2,ids,0)
+        for ((i,key) in listOf("picture","reference").withIndex()) {
+            glUniform1i(glGetUniformLocation(program,key),i)
+            upload(i,ids[i],1,1,direct(4).putInt(-1))
+        }
+        glUniform2f(glGetUniformLocation(program,"pixel"),1/224f,1/128f)
+        val pixel = direct(4)
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+        glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel)
+        check(glGetError()==GL_NO_ERROR)
+        check((pixel[0].toInt() and 255)==136 && (pixel[1].toInt() and 255)==136)
+        check((pixel[2].toInt() and 255)==255)
+    }
+
+    @Test fun delayedDepthSurvivesRingReuseAndResizingButNeverASeek() = render(16,stereo) { program ->
+        val ids = IntArray(2)
+        glGenTextures(2,ids,0)
+        upload(0,ids[0],1,1,direct(4).putInt(-1))
+        val fbo = IntArray(1)
+        glGenFramebuffers(1,fbo,0)
+        val position = glGetAttribLocation(program,"position")
+        val preview = glGetUniformLocation(program,"preview")
+        val pixel = direct(4)
+        DetailFrames(64,32,shader("VERTEX"),position,program,fbo[0]).use { frames ->
+            val fps = 60f
+            fun pts(frame: Int) = frame*1_000_000L/60
+            fun size(frame: Int) = if (frame<16) DepthProfile(32,16) else DepthProfile(48,24)
+            val pair = direct(48*24*2)
+            repeat(pair.capacity()) { pair.put(204.toByte()) }
+            val stale = requireNotNull(frames.capture(pts(0),preview))
+            repeat(40) { i ->
+                val frame = if (i==0) stale else requireNotNull(frames.capture(pts(i),preview))
+                val size = size(i)
+                if (i%2==0 && i !in 16..18) {
+                    pair.rewind()
+                    frames.upload(frame,size,pair,.5f)
+                }
+                check(frames.select(pts(i),false,false)===frame)
+                if (i==0 || i==16) upload(1,ids[1],size.width,size.height,direct(size.pixels*4).apply {
+                    position(capacity())
+                })
+                check(frames.resolve(frame,size,ids[1],detailMaxAgeUs(fps),false))
+                // At frame 19 the last map is five frames old and begins fading.
+                if (i==19) check(frames.gain in .8f.. .9f)
+                else if (i>5) check(frames.gain>.99f)
+                glBindFramebuffer(GL_FRAMEBUFFER,fbo[0])
+                glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel)
+                glBindFramebuffer(GL_FRAMEBUFFER,0)
+                check(glGetError()==GL_NO_ERROR)
+                check(abs((pixel[0].toInt() and 255)-204)<=1)
+            }
+            frames.reset()
+            val first = requireNotNull(frames.capture(0,preview))
+            pair.rewind()
+            frames.upload(stale,size(0),pair,.5f)
+            check(!frames.resolve(first,size(0),ids[1],detailMaxAgeUs(fps),true))
+            check(frames.gain==0f)
         }
     }
 }

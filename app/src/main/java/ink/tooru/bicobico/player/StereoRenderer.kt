@@ -420,13 +420,13 @@ internal class StereoRenderer(private val context: Context, private val output: 
         dueUs = frames.nextUs
         if (frame == null) return
         val now = SystemClock.uptimeMillis()
-        val valid = frames.resolve(frame,size,textures[history],
-            (3_000_000f/sourceFps).toLong().coerceIn(60_000L,160_000L))
+        val valid = frames.resolve(frame,size,textures[history],detailMaxAgeUs(sourceFps),paused)
         if (paused && valid) clock.settle() else clock.advance(frame.pts*1000,now)
+        val gain = minOf(clock.gain,frames.gain)
         replay(frame)
-        draw(if (valid) clock.gain else 0f,frames.plane)
+        draw(gain,frames.plane)
         replay(null)
-        stats?.frame(now,clock.gain)
+        stats?.frame(now,gain)
     }
 
     // Cached previews are already SDR. The incoming sampler is idle outside the filter pass.
@@ -503,7 +503,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
     }
 
     private fun resize(next: DepthProfile) {
-        detailFrames?.clearDepth()
+        // Detail anchors own their textures and use normalized UVs. Keep valid
+        // anchors across a resolution change until their replacements arrive.
         readback.release()
         size = next
         readback = DepthReadback(size)
@@ -832,6 +833,32 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 z*=abs(z)/(abs(z)+.045)*1.09*(z<0. ? .65 : 1.);
                 return clamp(z*gain+shape.y*.25,-.5,.5);
             }
+            // A large depth jump can fold the inverse warp back over the silhouette.
+            // Filter depth across the disparity span, never the full-resolution colour.
+            // Both eyes use exactly the same support, including fractional end cells.
+            float contourDepth(vec2 t,float z,float span) {
+                float w=projection.z;
+                float radius=span*w;
+                if (radius<=1. || span*eyeSize.x<=2.) return z;
+                vec2 dx=vec2(span,0.);
+                float jump=abs(depthAt(t-dx)-depthAt(t+dx));
+                float amount=smoothstep(.42,.78,jump)*smoothstep(1.,2.,radius);
+                if (amount<=0.) return z;
+                float start=t.x*w-radius;
+                float end=t.x*w+radius;
+                float x=ceil(start);
+                float sum=(x-start)*depthAt(vec2((x-.5)/w,t.y));
+                // One bilinear lookup covers two whole cells. At most 896 * .02 pairs.
+                for (int i=0;i<18;i++) {
+                    if (x+2.>end) break;
+                    sum+=2.*depthAt(vec2((x+1.)/w,t.y));
+                    x+=2.;
+                }
+                float rest=end-x;
+                sum+=min(1.,rest)*depthAt(vec2((x+.5)/w,t.y));
+                sum+=max(0.,rest-1.)*depthAt(vec2((x+1.5)/w,t.y));
+                return mix(z,sum/(2.*radius),amount);
+            }
             float sharpDepth(float x,float y) {
                 vec2 v=texture2D(depthMap,vec2(x,y)).ba;
                 return v.x+v.y/255.;
@@ -874,7 +901,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
                             donor=min(a,b);
                             float direction=a<b ? -1. : 1.;
                             float distanceInGap=a<b ? target-u-.5 : v-.5-target;
-                            hole=vec4((x+(a<b ? 0. : 1.))/w,direction,donor,distanceInGap/w);
+                            // Signed gap width in UVs, plus distance from its background edge.
+                            hole=vec4((x+(a<b ? 0. : 1.))/w,direction*(v-u-1.)/w,donor,distanceInGap/w);
                         }
                     }
                     x+=1.; u=v; a=b;
@@ -892,8 +920,8 @@ internal class StereoRenderer(private val context: Context, private val output: 
             // rejecting other layers. One dark contour texel must not paint the entire gap.
             vec3 fillBackground(vec2 p,vec4 hole,vec3 edgeColor) {
                 float spacing=max(2./eyeSize.x,1./projection.z);
-                float stepX=hole.y*spacing;
-                float x=hole.x+hole.y*min(.5*hole.w,2.*spacing);
+                float stepX=sign(hole.y)*spacing;
+                float x=hole.x+sign(hole.y)*min(.5*hole.w,2.*spacing);
                 vec3 colors[3];
                 vec3 previous=edgeColor;
                 float weight=1.;
@@ -911,8 +939,19 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 float a=dot(colors[0],luma);
                 float b=dot(colors[1],luma);
                 float c=dot(colors[2],luma);
-                if (a>=min(b,c) && a<=max(b,c)) return colors[0];
-                return b>=min(a,c) && b<=max(a,c) ? colors[1] : colors[2];
+                vec3 median=a>=min(b,c) && a<=max(b,c) ? colors[0] :
+                    (b>=min(a,c) && b<=max(a,c) ? colors[1] : colors[2]);
+                // Soften changes of the winning texel along a wide diagonal gap.
+                // Only include colours close to the median, never a dark outlier.
+                float wide=smoothstep(3.,9.,abs(hole.y)*eyeSize.x);
+                vec3 total=median;
+                float count=1.;
+                for (int i=0;i<3;i++) {
+                    float k=wide*(1.-smoothstep(.04,.16,length(colors[i]-median)));
+                    total+=colors[i]*k;
+                    count+=k;
+                }
+                return total/count;
             }
             // Four symmetric taps at a time, with radii specified in eye pixels.
             vec3 ring(vec2 q, vec2 v) {
@@ -952,6 +991,7 @@ internal class StereoRenderer(private val context: Context, private val output: 
                 float eye=uv.x<.5 ? -1. : 1.;
                 float shift=eye*strength*smoothstep(.01,.09,edge);
                 float plane=testMode ? .5 : projection.x;
+                if (!testMode) nearZ=contourDepth(t,nearZ,abs(shift));
                 vec2 q=p+vec2(offsetAt(nearZ,plane)*shift,0.);
                 // Screen-space coverage is independent of depth, eye order and decoder crop.
                 float alpha=1.;
@@ -980,7 +1020,11 @@ internal class StereoRenderer(private val context: Context, private val output: 
                     vec3 delta=abs(candidate-rgb);
                     float contrast=max(max(delta.r,delta.g),delta.b);
                     float travel=abs(hit.x-q.x)*eyeSize.x;
-                    float trust=(1.-smoothstep(.045,.17,contrast))*(1.-smoothstep(1.5,6.,travel));
+                    float trust=(1.-smoothstep(.02,.11,contrast))*(1.-smoothstep(1.5,6.,travel));
+                    if (hit.y!=0.) {
+                        float edgePx=min(hit.w,abs(hit.y)-hit.w)*eyeSize.x;
+                        trust*=smoothstep(0.,1.5,edgePx);
+                    }
                     rgb=mix(rgb,candidate,trust);
                 }
                 // Independent of alpha: soften detail before the transparent transition.

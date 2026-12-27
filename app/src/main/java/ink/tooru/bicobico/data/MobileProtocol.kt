@@ -33,12 +33,15 @@ internal const val HD_AGENT = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) 
 internal const val BASE_CLIENT = "android64"
 internal const val BASE_AGENT = "Dart/3.6 (dart:io)"
 
-internal fun MobileClient.baseRequest() = Request.Builder()
-    .header("Referer","https://www.bilibili.com/")
+internal fun Request.Builder.baseHeaders(client: String, referer: String) =
+    header("Referer",referer)
     .header("env","prod")
     .header("x-bili-aurora-zone","sh001")
-    .header("app-key",if (mobiApp == "android_hd") BASE_CLIENT else mobiApp)
+    .header("app-key",client)
     .header("User-Agent",BASE_AGENT)
+
+internal fun MobileClient.baseRequest() = Request.Builder().baseHeaders(
+    if (mobiApp == "android_hd") BASE_CLIENT else mobiApp,"https://www.bilibili.com/")
 
 // Match the layout of PiliPlus LoginUtils.generateBuvid. A stable installation
 // seed lets existing accounts retain their own ID across renewals and restarts.
@@ -54,10 +57,15 @@ internal fun MobileClient.recommendationBuvid(mid: Long): String {
 
 // All account headers follow the grant that supplied access_key, including retries.
 internal fun Request.Builder.recommendationIdentity(token: MobileToken, config: MobileClient) {
-    val mid = token.mid.toString()
+    header("buvid",config.recommendationBuvid(token.mid))
+    accountIdentity(token.mid)
+}
+
+internal fun Request.Builder.accountIdentity(id: Long) {
+    require(id > 0)
+    val mid = id.toString()
     val mask = "ad1va46a7lza"
     val bytes = ByteArray(mid.length) { i -> (mid[i].code xor mask[i % mask.length].code).toByte() }
-    header("buvid",config.recommendationBuvid(token.mid))
     header("x-bili-mid",mid)
     header("x-bili-aurora-eid",Base64.getEncoder().withoutPadding().encodeToString(bytes))
 }

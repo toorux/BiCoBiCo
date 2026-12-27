@@ -10,7 +10,7 @@ internal enum class Shelf(val label: String) {
 internal data class Destination(val shelf: Shelf, val id: Long = 0, val title: String = shelf.label)
 internal data class Entry(val title: String, val subtitle: String, val image: String,
     val clip: Clip? = null, val destination: Destination? = null, val link: String? = null,
-    val post: Post? = null)
+    val post: Post? = null, val historyKid: String? = null)
 internal data class Page(val entries: List<Entry>, val next: String? = null, val notice: String? = null)
 
 private fun JSONObject.ownerName() = optJSONObject("upper")?.str("name")
@@ -20,18 +20,26 @@ internal fun archive(j: JSONObject): Entry? {
     val history = j.optJSONObject("history")
     val bvid = history?.str("bvid") ?: j.str("bvid")
     val episode = history?.optLong("epid") ?: 0
-    val room = if (history?.str("business") == "live") history.optLong("oid") else 0
+    val business = history?.str("business")
+    val kid = j.opt("kid")?.toString()?.toLongOrNull()?.takeIf { it > 0 }
+    val room = if (business == "live") history.optLong("oid") else 0L
+    // PiliPlus HistoryController._onDelete uses the top-level kid, never the cursor oid.
+    val historyKid = if (kid != null && business != null && historyBusiness.matches(business)) "${business}_$kid" else null
     if (!bvid.startsWith("BV") && episode <= 0 && room <= 0) return null
     val clip = Clip(j.str("title"), j.ownerName(), j.str("cover").ifBlank { j.str("pic") }.secureUrl(),
         bvid, aid = history?.optLong("oid") ?: j.optLong("aid", j.optLong("id")),
+        season = if (business == "pgc") kid ?: 0L else 0L,
         viewedAt = if (history != null) j.optLong("view_at") else 0,
         explicitPart = history != null, historyMs = if (history != null && j.has("progress")) j.optLong("progress")*1000 else null,
         cid = history?.optLong("cid") ?: j.optLong("cid"), episode = episode, room = room,
         duration = j.optLong("duration"), views = j.optJSONObject("stat")?.optLong("view") ?: j.optJSONObject("cnt_info")?.optLong("play") ?: 0,
         mid = (j.optJSONObject("upper") ?: j.optJSONObject("owner"))?.optLong("mid") ?: j.optLong("author_mid"),
         danmaku = (j.optJSONObject("stat") ?: j.optJSONObject("cnt_info"))?.optLong("danmaku", -1)?.takeIf { it >= 0 })
-    return Entry(clip.title, clip.author, clip.cover, clip)
+    return Entry(clip.title, clip.author, clip.cover, clip, historyKid = historyKid)
 }
+
+// A comma separates multiple deletions on the wire. Accept only one business token.
+private val historyBusiness = Regex("[a-zA-Z0-9-]+")
 
 data class Picture(val url: String, val aspect: Float)
 internal data class Post(

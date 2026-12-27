@@ -33,12 +33,15 @@ internal val LocalAccount = staticCompositionLocalOf<Account> { error("Missing a
 internal val LocalSpaceOwner = compositionLocalOf { 0L }
 internal fun canVisitCreator(mid: Long, owner: Long) = mid > 0L && mid != owner
 internal val LocalCreator = staticCompositionLocalOf<(Long) -> Unit> { error("Missing navigation") }
+private val LocalAnonymousPlayback = staticCompositionLocalOf<(Clip) -> Unit> { error("Missing navigation") }
 
 internal val LocalOpening = staticCompositionLocalOf<androidx.compose.runtime.State<String?>> { error("Missing navigation") }
 
 @Composable
-internal fun CommunityScope(account: Account, opening: androidx.compose.runtime.State<String?>, visit: (Long) -> Unit, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalOpening provides opening, LocalAccount provides account, LocalCreator provides visit, content = content)
+internal fun CommunityScope(account: Account, opening: androidx.compose.runtime.State<String?>, visit: (Long) -> Unit,
+                            playAnonymously: (Clip) -> Unit, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalOpening provides opening, LocalAccount provides account, LocalCreator provides visit,
+        LocalAnonymousPlayback provides playAnonymously, content = content)
 }
 
 @Composable
@@ -67,7 +70,7 @@ private val moreTop = HorizontalAlignmentLine(::minOf)
 // A tooltip nested in the card's hover group can be activated by the cover.
 // Reserve its slot in the row, but place the actual button beside the scaled card.
 @Composable
-internal fun VideoCardWithMenu(clip: Clip?, remove: (() -> Unit)? = null,
+internal fun VideoCardWithMenu(clip: Clip?, remove: (() -> Unit)? = null, deleteHistory: (() -> Unit)? = null,
                                card: @Composable (menuSlot: @Composable () -> Unit) -> Unit) {
     if (clip == null) {
         card {}
@@ -79,7 +82,7 @@ internal fun VideoCardWithMenu(clip: Clip?, remove: (() -> Unit)? = null,
                 layout(bounds.maxWidth,bounds.maxHeight,mapOf(moreLeft to 0,moreTop to 0)) {}
             }
         }
-        MoreMenu(clip,remove)
+        MoreMenu(clip,remove,deleteHistory)
     }) { children,constraints ->
         val body = children[0].measure(constraints)
         val button = children[1].measure(constraints.copy(minWidth = 0,minHeight = 0))
@@ -93,7 +96,7 @@ internal fun VideoCardWithMenu(clip: Clip?, remove: (() -> Unit)? = null,
 }
 
 @Composable
-internal fun MoreMenu(clip: Clip?, remove: (() -> Unit)? = null, post: Post? = null) {
+internal fun MoreMenu(clip: Clip?, remove: (() -> Unit)? = null, deleteHistory: (() -> Unit)? = null, post: Post? = null) {
     val key = if (post != null) "post:${post.id}" else requireNotNull(clip).key
     var open by remember(key) { mutableStateOf(false) }
     Box {
@@ -106,21 +109,21 @@ internal fun MoreMenu(clip: Clip?, remove: (() -> Unit)? = null, post: Post? = n
         if (open) PanelMenu(onDismissRequest = { open = false }) {
             MenuActions(clip,post?.mid ?: clip?.mid ?: 0,
                 close = { open = false },
-                remove = remove,post = post)
+                remove = remove,deleteHistory = deleteHistory,post = post)
         }
     }
 }
 
 @Composable
 private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
-                        remove: (() -> Unit)?, post: Post?) {
+                        remove: (() -> Unit)?, deleteHistory: (() -> Unit)?, post: Post?) {
     val account = LocalAccount.current
     val owner = LocalSpaceOwner.current
+    val playAnonymously = LocalAnonymousPlayback.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     if (sharing) {
         MenuCardPreview(post?.cardClip ?: requireNotNull(clip),post) { sharing = false }
@@ -135,22 +138,15 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
             finally { busy = false; confirm = "" }
         }
     }
-    Column(Modifier.width(236.dp).padding(6.dp),
+    Column(Modifier.width(236.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
             busy -> Notice("正在处理…")
             confirm.isNotEmpty() -> {
-                Text(when (confirm) {
-                    "同步" -> "将本机进度写入 B 站观看历史，可能覆盖其他设备的进度。"
-                    "拉黑" -> "拉黑后将屏蔽这位用户，是否继续？"
-                    else -> "从稍后再看中移除此视频？"
-                },
+                Text(if (confirm == "拉黑") "拉黑后将屏蔽这位用户，是否继续？" else "从稍后再看中移除此视频？",
                     fontSize = 17.sp, color = primary)
                 Action("确认$confirm",modifier = Modifier.fillMaxWidth()) {
-                    if (confirm == "同步") runAction("已提交，请刷新观看历史", { submitted = true }) {
-                        account.progress.uploadLocal(requireNotNull(clip))
-                    }
-                    else if (confirm == "拉黑") runAction("已拉黑", { close() }) { account.relation(mid,5) }
+                    if (confirm == "拉黑") runAction("已拉黑", { close() }) { account.relation(mid,5) }
                     else runAction("已移除", { close(); remove?.invoke() }) { account.later(requireNotNull(clip).aid,true) }
                 }
                 PopupFooter("取消") { confirm = "" }
@@ -161,9 +157,13 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
                     val kind = if (post != null && !post.submission) "动态" else clip?.cardKind ?: "投稿"
                     PopupAction("${kind}分享卡",R.drawable.ic_share_card,featured = true) { sharing = true }
                 }
-                if (account.historyUser != null && account.syncProgress && clip?.canUploadHistory() == true &&
-                    !submitted) {
-                    PopupAction("同步这条到 B 站",R.drawable.ic_refresh) { confirm = "同步" }
+                if (clip != null && !clip.live) PopupAction("匿名播放",R.drawable.ic_lock) {
+                    close()
+                    playAnonymously(clip)
+                }
+                if (deleteHistory != null) PopupAction(if (account.historyId == 0L) "删除本机记录" else "删除观看记录",R.drawable.ic_minus_circle) {
+                    close()
+                    deleteHistory()
                 }
                 if (clip != null && !clip.live && clip.aid > 0 && clip.episode == 0L) {
                     if (remove != null) PopupAction("从稍后再看移除",R.drawable.ic_minus_circle) { confirm = "移除" }

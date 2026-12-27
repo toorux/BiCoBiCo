@@ -3,12 +3,15 @@ package ink.tooru.bicobico.data
 import android.content.SharedPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 internal data class Bookmark(val cid: Long, val ms: Long, val episode: Long = 0)
@@ -66,8 +69,8 @@ internal suspend fun Account.playerData(clip: Clip): JSONObject {
     return historyWeb.read(RequestStage.PLAYER,fields)
 }
 
-// A disconnected POST may already be recorded. Only a new playback checkpoint or
-// an explicit upload can submit progress again.
+// A disconnected POST may already be recorded. Wait for a new playback checkpoint
+// before submitting progress again.
 internal fun progressFailure(e: Exception): String = when (e) {
     is ServiceError -> e.message ?: "进度同步失败，已保存在本机"
     is SignedOut -> "进度同步需要登录，已保存在本机"
@@ -83,18 +86,20 @@ internal class ProgressSync(private val account: Account) {
     private val queue = Channel<Report>(32,kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     private val pending = linkedMapOf<String,Report>()
     private var lastSyncSucceeded: Boolean? = null
-    private val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
-    init {
-        scope.launch {
-            for (report in queue) {
+    // Finish any in-flight heartbeat before deleting. Recheck the queued reports under
+    // the same lock so a stale checkpoint cannot recreate an acknowledged deletion.
+    private val writes = Mutex()
+    private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate).launch(start = CoroutineStart.LAZY) {
+        for (report in queue) {
+            writes.withLock {
                 val key = report.clip.historyIdentity
-                if (pending[key] !== report || !enabled(report.revision)) continue
+                if (pending[key] !== report || !enabled(report.revision)) return@withLock
                 try {
                     account.submit("/x/click-interface/web/heartbeat",heartbeat(report.clip,report.seconds),report.revision)
                     if (pending[key] === report) pending.remove(key)
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
-                    if (!enabled(report.revision) || pending[key] !== report) continue
+                    if (!enabled(report.revision) || pending[key] !== report) return@withLock
                     report.error = progressFailure(e)
                 }
                 if (enabled(report.revision)) {
@@ -111,30 +116,40 @@ internal class ProgressSync(private val account: Account) {
     private fun enabled(revision: Int) = account.syncProgress && account.historyUser != null && account.revision == revision
     fun reset() { pending.clear(); lastSyncSucceeded = null }
 
-    suspend fun uploadLocal(clip: Clip) {
-        require(clip.canUploadHistory())
-        val revision = account.revision
-        if (!enabled(revision)) throw ServiceError("请登录并开启同步播放进度")
-        val key = clip.historyIdentity
-        val prior = pending[key]
-        if (prior != null && prior.error == null) throw ServiceError("进度正在同步，请稍后刷新")
-        if (prior != null && (prior.clip.key != clip.key || prior.seconds != clip.reportSeconds))
-            throw ServiceError("已有新的观看进度，请刷新后再试")
-        pending.remove(key)
-        try {
-            account.submit("/x/click-interface/web/heartbeat",heartbeat(clip,requireNotNull(clip.reportSeconds)),revision)
-            if (enabled(revision)) account.syncIssue = pending.values.lastOrNull { it.error != null }?.error
-        } catch (e: Exception) {
-            if (enabled(revision) && prior != null && key !in pending) pending[key] = prior
-            throw e
+    suspend fun deleteHistory(entry: Entry, prefs: SharedPreferences, revision: Int): Clip {
+        if (revision != account.revision) throw CancellationException()
+        val clip = requireNotNull(entry.clip)
+        val guest = account.historyId == 0L
+        val target = if (guest) {
+            if (!clip.localHistory || entry.historyKid != null) throw SignedOut()
+            clip
+        } else {
+            if (account.historyUser == null) throw SignedOut()
+            val remote = if (entry.historyKid != null) entry else account.findHistoryEntry(clip,revision)
+            val kid = remote.historyKid ?: throw ServiceError("缺少 B 站历史记录编号，请刷新后重试")
+            val resolved = if (clip.episode > 0 && clip.season == 0L)
+                clip.copy(season = requireNotNull(remote.clip).season) else clip
+            writes.withLock {
+                account.submit(HISTORY_DELETE,mapOf("kid" to kid,"jsonp" to "jsonp"),revision)
+                if (revision != account.revision) throw CancellationException()
+                pending.values.removeAll { it.revision == revision && it.clip.sameHistoryRecord(resolved) }
+                account.syncIssue = pending.values.lastOrNull { it.revision == revision && it.error != null }?.error
+                account.historyWeb.clearPlayerCache()
+            }
+            resolved
         }
+        prefs.removeViewing(target,localOnly = guest)
+        account.historyVersion++
+        return target
     }
+
     fun report(revision: Int, clip: Clip, seconds: Long) {
         if (!enabled(revision) || clip.live || clip.cid <= 0) return
         val item = Report(revision,clip,seconds)
         pending.remove(clip.historyIdentity)
         pending[clip.historyIdentity] = item
         if (pending.size > 32) pending.remove(pending.keys.first())
+        worker.start()
         queue.trySend(item)
     }
     suspend fun resolve(revision: Int, source: Clip, detail: Detail, prefs: SharedPreferences,
@@ -190,7 +205,7 @@ internal class FeedWatchTime {
     }
 }
 
-internal class ProgressClock {
+internal class ProgressClock(private val anonymous: Boolean = false) {
     private var lastLocal = Long.MIN_VALUE
     private var lastSavedPosition = Long.MIN_VALUE
     private var lastRemote = Long.MIN_VALUE
@@ -199,6 +214,8 @@ internal class ProgressClock {
 
     fun update(playing: Boolean,ended: Boolean,position: Long,now: Long,force: Boolean,
                save: (Long) -> Unit, send: (Long) -> Unit, enabled: Boolean = true) {
+        // Disposal can force a checkpoint even when the periodic playback job never ran.
+        if (anonymous) return
         if (playing) started = true
         if (!enabled || !started || position <= 0 && !ended && (!force || lastLocal == Long.MIN_VALUE)) return
         val second = if (ended) -1L else position / 1000

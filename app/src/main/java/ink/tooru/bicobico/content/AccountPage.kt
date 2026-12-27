@@ -372,8 +372,57 @@ internal fun Login(account: Account, cancel: () -> Unit) {
 }
 
 @Composable
+private fun historyDeletion(account: Account, onDeleted: (Clip) -> Unit = {}): (Entry) -> Unit {
+    val revision = account.revision
+    val context = LocalContext.current
+    val storage = viewingPreferences(account.historyId)
+    var selected by remember(revision) { mutableStateOf<Entry?>(null) }
+    selected?.let { entry ->
+        val clip = requireNotNull(entry.clip)
+        val guest = account.historyId == 0L
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf("") }
+        BasicAlertDialog(onDismissRequest = { if (!busy) selected = null }) {
+            Column(Modifier.width(424.dp).themeSurface().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(if (guest) "删除本机记录？" else "删除观看历史？",
+                    color = primary,fontSize = 23.sp,fontWeight = FontWeight.Bold)
+                Text(clip.title,color = primary,fontSize = 18.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
+                Text(when {
+                    guest -> "这条记录来自游客模式，将删除这台设备上的观看记录和进度。"
+                    clip.live -> "将同时删除 B 站和本机的直播间观看记录。"
+                    clip.episode > 0 || clip.season > 0 -> "将删除 B 站的本季观看记录，并清除本机该季各集的进度。"
+                    else -> "将删除 B 站的观看记录，并清除本机该视频所有分 P 的进度。"
+                },color = secondary,fontSize = 17.sp,lineHeight = 24.sp)
+                if (error.isNotEmpty()) Text(error,color = pink,fontSize = 16.sp)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Action("取消",enabled = !busy,modifier = Modifier.weight(1f)) { selected = null }
+                    Action(if (busy) "正在删除…" else "确认删除",true,!busy,Modifier.weight(1f)) {
+                        if (busy) return@Action
+                        busy = true
+                        error = ""
+                        scope.launch {
+                            try {
+                                val prefs = context.getSharedPreferences(storage,0)
+                                val deleted = account.progress.deleteHistory(entry,prefs,revision)
+                                onDeleted(deleted)
+                                selected = null
+                            } catch (e: Exception) { error = e.readable() }
+                            finally { busy = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return { selected = it }
+}
+
+@Composable
 private fun LocalGrid(recent: List<Clip>, open: (Clip) -> Unit) {
     val account = LocalAccount.current
+    val delete = historyDeletion(account)
     val hidden = account.hidden
     val cards = remember(recent,hidden) {
         recent.filterNot { it.key in hidden || "mid:${it.mid}" in hidden }.distinctBy { it.key }
@@ -382,7 +431,9 @@ private fun LocalGrid(recent: List<Clip>, open: (Clip) -> Unit) {
         Notice("在这台设备上看过的视频和直播会出现在这里")
     } else LazyVerticalGrid(GridCells.Adaptive(232.dp), state = refreshGrid(), horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        items(cards,key = { it.key }) { c -> CoverCard(c) { open(c) } }
+        items(cards,key = { it.key }) { c ->
+            CoverCard(c,deleteHistory = { delete(Entry(c.title,c.author,c.cover,c)) }) { open(c) }
+        }
     }
 }
 
@@ -464,6 +515,9 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
     var removing by remember { mutableLongStateOf(0L) }
     var confirming by remember { mutableLongStateOf(0L) }
     var actionError by remember { mutableStateOf("") }
+    val delete = if (target.shelf == Shelf.HISTORY) historyDeletion(account) { deleted ->
+        entries = entries.filterNot { it.clip?.sameHistoryRecord(deleted) == true }
+    } else null
     // Merge for display only. The next cursor and the accumulated pages always refer to the server.
     val display = if (target.shelf == Shelf.HISTORY) {
         val hasMore = next != null || (loading && entries.isEmpty())
@@ -491,7 +545,7 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
             if (item.clip != null)
                 CoverCard(item.clip, remove = if (target.shelf == Shelf.LATER) ({
                     entries = entries.filterNot { it.clip?.aid == item.clip.aid }
-                }) else null) { open(item.clip) }
+                }) else null,deleteHistory = delete?.let { action -> { action(item) } }) { open(item.clip) }
             else Column(Modifier.fillMaxWidth().semantics {
                 if (item.destination?.shelf == Shelf.SPACE) contentDescription = "打开用户主页 ${item.title}"
             }.target {

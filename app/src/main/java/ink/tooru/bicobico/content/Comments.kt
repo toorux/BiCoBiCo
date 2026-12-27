@@ -563,7 +563,7 @@ private fun BulletTimeLabel(text: String, millis: Long, links: BulletLinks?, fon
 }
 
 private data class PlacedBullet(
-    val bullet: Bullet, val lane: Int, val overlay: String, val items: List<OverlayItem>, val linked: Boolean
+    val flight: BulletFlight, val overlay: String, val items: List<OverlayItem>, val linked: Boolean
 )
 
 @Composable
@@ -597,57 +597,49 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
     val sync = if (player.live) liveClock else player.position
     val playing = player.playing
     val revision = player.seekRevision
-    var frame by remember(player,revision,playing) { mutableLongStateOf(sync) }
-    var clock by remember(player,revision,playing) { mutableLongStateOf(sync) }
-    val first = firstVisibleBullet(data,clock,travel)
-    val active = first >= 0 || (sync > clock && firstVisibleBullet(data,sync,travel) >= 0)
-    val nextChange by rememberUpdatedState(nextBulletChange(data,first,clock,travel))
-    LaunchedEffect(player,revision,playing,active) {
-        if (!playing || !active) return@LaunchedEffect
-        val timer = BulletClock(sync,android.os.SystemClock.uptimeMillis())
-        while (true) {
-            withFrameMillis { time ->
-                frame = if (player.live) android.os.SystemClock.elapsedRealtime()
-                    else timer.advance(time,player.position,player.speed)
-                if (frame >= nextChange || frame < clock) clock = frame
-            }
-        }
-    }
-    if (first < 0) return
+    var frame by remember(player,revision) { mutableLongStateOf(sync) }
+    val latestData by rememberUpdatedState(data)
+    // Wake before the next position poll, including at higher playback speeds.
+    val ahead = ((if (windowFocused) 240 else 480) * player.speed).toInt()
+    val near = firstVisibleBullet(data,sync + ahead,BULLET_ENTRY_WINDOW_MS + ahead) >= 0
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = constraints.maxWidth.toFloat()
         val lineHeight = px * 1.25f + with(density) { (style.spacing + 2f * style.strokeDp).dp.toPx() }
         val topInset = with(density) { (2f + style.strokeDp).dp.toPx() }
         val lanes = lines.coerceIn(1,(constraints.maxHeight*.65f/lineHeight).toInt().coerceAtLeast(1))
-        val previous = arrayOfNulls<Bullet>(lanes)
-        val laneWidths = FloatArray(lanes)
-        val planes = Array(if (spatial) bulletDepthsDp.size else 1) { mutableListOf<PlacedBullet>() }
-        // Keep loop exits outside keyed composition groups on the spatial Compose runtime.
-        val limit = minOf(data.size,first+200)
-        var i = first
-        while (i < limit && data[i].ms <= clock) {
-            val b = data[i++]
-            val overlay = b.text.take(OVERLAY_LENGTH)
-            key(b,revision) {
-                val duration = if (player.live || !player.ready) 0L else player.duration
-                val items = remember(b,duration) { overlayItems(b,duration) }
-                val measured = remember(overlay,items,px,padding) {
-                    var length = widths.get(overlay) + padding
-                    for (item in items) if (item.image != null)
-                        length += px * 1.25f - widths.get(overlay.substring(item.range))
-                    length
+        val schedule = remember(player,revision,width,lanes,px,padding,travel) {
+            BulletScheduler(width,px,lanes,travel) { b ->
+                val overlay = b.text.take(OVERLAY_LENGTH)
+                var length = widths.get(overlay) + padding
+                if (b.emotes.isNotEmpty()) for (item in overlayItems(b,0L)) {
+                    if (item.image != null) length += px * 1.25f - widths.get(overlay.substring(item.range))
                 }
-                // Keep each admission decision until exit, even as earlier messages expire.
-                val lane = remember(width,lanes,px,travel) {
-                    bulletLane(b,measured,width,px,travel,previous,laneWidths)
-                }
-                if (lane >= 0) {
-                    previous[lane] = b
-                    laneWidths[lane] = measured
-                    val linked = items.any { it.time != null }
-                    planes[bulletPlane(b.rowKey,spatial,linked)].add(PlacedBullet(b,lane,overlay,items,linked))
+                length
+            }
+        }
+        var visible by remember(schedule) { mutableStateOf(emptyList<BulletFlight>()) }
+        val running = playing && (near || visible.isNotEmpty())
+        LaunchedEffect(schedule,running) {
+            if (!running) return@LaunchedEffect
+            val timer = BulletClock(sync,android.os.SystemClock.uptimeMillis())
+            while (true) {
+                withFrameMillis { time ->
+                    val now = if (player.live) android.os.SystemClock.elapsedRealtime()
+                        else maxOf(frame,timer.advance(time,player.position,player.speed))
+                    frame = now
+                    visible = schedule.advance(latestData,now)
                 }
             }
+        }
+        if (visible.isEmpty()) return@BoxWithConstraints
+        val planes = Array(if (spatial) bulletDepthsDp.size else 1) { mutableListOf<PlacedBullet>() }
+        val duration = if (player.live || !player.ready) 0L else player.duration
+        for (flight in visible) key(flight) {
+            val b = flight.bullet
+            val overlay = b.text.take(OVERLAY_LENGTH)
+            val items = remember(duration) { overlayItems(b,duration) }
+            val linked = items.any { it.time != null }
+            planes[bulletPlane(b.rowKey,spatial,linked)].add(PlacedBullet(flight,overlay,items,linked))
         }
 
         // Clip each depth independently. A shared clipping layer can flatten nested spatial offsets.
@@ -656,18 +648,20 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
             if (entries.isNotEmpty()) key(index) {
                 Box(Modifier.fillMaxWidth().height(bandHeight)
                     .zOffset { bulletDepthsDp[index].dp.toPx() }.clipToBounds()) {
-                    for ((b,lane,overlay,items,linked) in entries) key(b,revision) {
+                    for ((flight,overlay,items,linked) in entries) key(flight) {
+                        val b = flight.bullet
+                        val lane = flight.lane
                         val base = Modifier.wrapContentWidth(Alignment.Start,unbounded = true)
                         // Place links at their actual layout coordinates so the spatial hit box follows the text.
                         // Plain messages only move their drawing layer and never create a full-screen target.
                         val motion = if (linked) base.layout { measurable, constraints ->
                             val child = measurable.measure(constraints)
                             layout(child.width,child.height) {
-                                val x = width - (width + child.width) * ((frame - b.ms) / travel.toFloat())
+                                val x = flight.x(frame,width,child.width.toFloat(),travel)
                                 child.placeWithLayer(x.roundToInt(),(lane * lineHeight + topInset).roundToInt())
                             }
                         } else base.graphicsLayer {
-                                translationX = width - (width + size.width) * ((frame - b.ms) / travel.toFloat())
+                                translationX = flight.x(frame,width,size.width,travel)
                                 translationY = lane * lineHeight + topInset
                             }
                         val modifier = motion.padding(horizontal = 5.dp)

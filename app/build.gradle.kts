@@ -68,6 +68,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     if (picoEmulator) {
         implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")

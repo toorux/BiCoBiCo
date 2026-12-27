@@ -1,6 +1,7 @@
 package ink.tooru.bicobico.player
 
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -46,14 +47,19 @@ internal class PanoramaStage(initial: VideoFormat) {
     var failed by mutableStateOf(false)
         private set
 
-    fun open(): Boolean {
+    private var closePlayer: (() -> Unit)? = null
+
+    fun open(onClosePlayer: () -> Unit = {}): Boolean {
         if (!enterRequested) return false
         enterRequested = false
         if (owner != null || !format.vr) return false
         failed = false
+        closePlayer = onClosePlayer
         owner = this
         return true
     }
+
+    fun requestPlayerClose() { closePlayer?.invoke() }
 
     fun show() {
         if (owner === this) visible = true
@@ -84,6 +90,7 @@ internal class PanoramaStage(initial: VideoFormat) {
         if (owner !== this) return
         bind(null)
         visible = false
+        closePlayer = null
         owner = null
     }
 }
@@ -91,6 +98,7 @@ internal class PanoramaStage(initial: VideoFormat) {
 @Composable
 internal fun PanoramaScene() {
     val stage = PanoramaStage.owner ?: return
+    BackHandler(onBack = stage::requestPlayerClose)
     DisposableEffect(stage) {
         stage.show()
         onDispose { stage.clear() }

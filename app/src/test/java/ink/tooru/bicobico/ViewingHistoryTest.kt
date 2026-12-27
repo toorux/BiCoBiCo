@@ -1,11 +1,48 @@
 package ink.tooru.bicobico.data
 
+import android.content.SharedPreferences
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.lang.reflect.Proxy
+
+internal fun viewingTestPreferences(): SharedPreferences {
+    val values = mutableMapOf<String,Any?>()
+    val loader = ViewingHistoryTest::class.java.classLoader
+    val editor = Proxy.newProxyInstance(loader,arrayOf(SharedPreferences.Editor::class.java)) { self,method,args ->
+        when (method.name) {
+            "putLong","putString" -> { values[args!![0] as String] = args[1]; self }
+            "remove" -> { values.remove(args!![0]); self }
+            "apply" -> null
+            else -> error(method.name)
+        }
+    }
+    return Proxy.newProxyInstance(loader,arrayOf(SharedPreferences::class.java)) { _,method,args ->
+        when (method.name) {
+            "getLong","getString" -> values[args!![0]] ?: args[1]
+            "contains" -> args!![0] in values
+            "edit" -> editor
+            else -> error(method.name)
+        }
+    } as SharedPreferences
+}
 
 class ViewingHistoryTest {
+    @Test fun anonymousPlaybackNeverWritesEvenWhenForcedOrRebuilt() {
+        val unexpected: (Long) -> Unit = { fail("Anonymous checkpoint escaped") }
+        repeat(2) {
+            val clock = ProgressClock(anonymous = true)
+            clock.update(true,false,2000,2000,false,unexpected,unexpected)
+            clock.update(true,false,78000,8000,true,unexpected,unexpected)
+            clock.update(false,false,79000,9000,true,unexpected,unexpected)
+            clock.update(false,true,80000,10000,true,unexpected,unexpected)
+        }
+        val writes = mutableListOf<Long>()
+        ProgressClock().update(true,false,2000,2000,false,{ writes.add(it) },{ writes.add(it) })
+        assertEquals(listOf(2000L,2L),writes)
+    }
+
     @Test fun feedRequiresActualPlayTimeAcrossPauseAndSeek() {
         val time = FeedWatchTime()
         val clock = ProgressClock()
@@ -43,12 +80,57 @@ class ViewingHistoryTest {
     private fun merged(remote: List<Clip>,local: List<Clip>) =
         mergeViewingHistory(remote.map(::cloud),local).map { requireNotNull(it.clip) }
 
+    @Test fun serverDeletionUsesSeasonKidNotEpisodeOrUploadId() {
+        val ep = archive(JSONObject("""{"kid":88,"history":{"business":"pgc","oid":12,"epid":7,"cid":34}}"""))!!
+        assertEquals("pgc_88",ep.historyKid)
+        assertEquals(12L,ep.clip!!.aid)
+        val local = ep.clip.copy(season=0,viewedAt=101,historyMs=42000)
+        val merged = mergeViewingHistory(listOf(ep),listOf(local)).single()
+        assertEquals("pgc_88",merged.historyKid)
+        assertTrue(merged.clip!!.localHistory)
+        val room = archive(JSONObject("""{"kid":19,"history":{"business":"live","oid":19}}"""))!!
+        assertEquals("live_19",room.historyKid)
+        assertFalse(room.clip!!.sameHistoryRecord(video.copy(aid=19)))
+        assertNull(archive(JSONObject("""{"history":{"business":"archive","oid":12,"bvid":"BVabc"}}"""))!!.historyKid)
+        assertNull(archive(JSONObject("""{"kid":12,"history":{"business":"archive_1,live","bvid":"BVabc"}}"""))!!.historyKid)
+    }
+
+    @Test fun cloudDeletionRemovesAllPartsAndResetsHeadButKeepsOtherRecords() {
+        val prefs = viewingTestPreferences()
+        val part = video.copy(cid=42)
+        val other = video.copy(bvid="BVother",aid=13)
+        listOf(other,part,video).forEach(prefs::recordViewing)
+        prefs.removeViewing(video,localOnly=false)
+        assertEquals(listOf(other.key),prefs.localViewingHistory().map { it.key })
+        for (key in listOf(video.key,part.key,"viewedAt:" + part.key,video.progressGroup,"historyHead"))
+            assertFalse(key,prefs.contains(key))
+        assertEquals(other.cid,prefs.getLong(other.progressGroup,0))
+        prefs.recordViewing(video)
+        assertEquals(video.key,prefs.localViewingHistory().first().key)
+    }
+
+    @Test fun localDeletionOnlyClearsSelectedPartAndCloudDeletionMatchesWholeSeason() {
+        val prefs = viewingTestPreferences()
+        val a = video.copy(episode=7,season=88)
+        val b = video.copy(episode=8,season=88,cid=65)
+        val c = video.copy(episode=9,season=99,cid=66)
+        listOf(c,a,b).forEach(prefs::recordViewing)
+        prefs.removeViewing(a,localOnly=true)
+        assertEquals(listOf(b.key,c.key),prefs.localViewingHistory().map { it.key })
+        assertEquals(b.cid,prefs.getLong(b.progressGroup,0))
+        prefs.recordViewing(a)
+        prefs.removeViewing(b,localOnly=false)
+        assertEquals(listOf(c.key),prefs.localViewingHistory().map { it.key })
+        assertFalse(prefs.contains(a.progressGroup))
+        assertTrue(prefs.contains(c.progressGroup))
+    }
+
     @Test fun datedRecordsSurviveRestartAndCloudCanLag() {
         val ep = video.copy(episode=7,season=88,seasonType=4,historyMs = -1)
         assertEquals(listOf(video,ep),readRecent(recentJson(listOf(video,ep))))
         val result = merged(emptyList(),listOf(video))
         assertTrue(result.single().explicitPart)
-        assertTrue(result.single().canUploadHistory())
+        assertTrue(result.single().localHistory)
         assertEquals(61L,result.single().reportSeconds)
         assertEquals(-1L,ep.reportSeconds)
     }
@@ -79,7 +161,7 @@ class ViewingHistoryTest {
         val another = video.copy(bvid="BVother",viewedAt=95)
         val row = merged(listOf(another,remote),listOf(local,video.copy(cid=35,viewedAt=90))).first()
         assertEquals(remote.copy(viewedAt=100),row)
-        assertFalse(row.canUploadHistory())
+        assertFalse(row.localHistory)
         assertFalse(merged(listOf(remote.copy(historyMs=-1000)),listOf(local.copy(historyMs=-1))).single().localHistory)
         assertTrue(merged(listOf(remote),listOf(local.copy(historyMs=3000))).single().localHistory)
         assertTrue(merged(listOf(remote),listOf(local.copy(cid=35))).single().localHistory)
@@ -93,7 +175,7 @@ class ViewingHistoryTest {
         val tie = video.copy(bvid="BVtie",viewedAt=809)
         val first = mergeViewingHistory(remote.take(20),listOf(newItem,tie)+local,hasMore=true)
         assertEquals(21,first.size)
-        assertTrue(first.first().clip!!.canUploadHistory())
+        assertTrue(first.first().clip!!.localHistory)
         assertTrue(first.drop(1).none { it.clip!!.localHistory })
         val all = mergeViewingHistory(remote,local+tie,hasMore=false)
         assertEquals(51,all.size)
@@ -104,17 +186,18 @@ class ViewingHistoryTest {
     @Test fun undatedLegacyItemsAreVisibleWithoutReplacingNewerCloudEntries() {
         val legacy = readRecent("""[{"title":"旧记录","bvid":"BVabc","cid":34}]""").single()
         assertEquals(video,merged(listOf(video),listOf(legacy)).single())
-        assertEquals(legacy.title,merged(emptyList(),listOf(legacy)).single().title)
-        assertFalse(legacy.copy(localHistory=true).canUploadHistory())
+        val row = merged(emptyList(),listOf(legacy)).single()
+        assertEquals(legacy.title,row.title)
+        assertNull(row.historyMs)
     }
 
-    @Test fun differentEpisodesAndLiveRoomsDoNotCollapseOrUploadAsOrdinaryVideo() {
+    @Test fun differentEpisodesAndLiveRoomsKeepSeparateHistoryEntries() {
         val episodes = listOf(video.copy(episode=1),video.copy(episode=2))
         val room = video.copy(room=42)
         val rows = merged(listOf(room.copy(viewedAt=99)),episodes + room)
         assertEquals(3,rows.size)
-        assertFalse(rows.single { it.live }.canUploadHistory())
-        assertFalse(video.canUploadHistory())
+        assertEquals(room.room,rows.single { it.live }.room)
+        assertEquals(setOf(1L,2L),rows.filterNot { it.live }.map { it.episode }.toSet())
     }
 
     @Test fun closingAPausedVideoDoesNotMakeItsOldPositionNewer() {

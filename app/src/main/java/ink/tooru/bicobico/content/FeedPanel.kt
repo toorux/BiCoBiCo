@@ -1,5 +1,6 @@
 package ink.tooru.bicobico.content
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,6 +21,7 @@ internal const val FEED_TITLE = "随心看"
 
 @Composable
 internal fun EmptyFeed(feed: WatchFeed, exit: () -> Unit) {
+    BackHandler(onBack = exit)
     Box(Modifier.fillMaxSize().padding(18.dp),contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 460.dp).fillMaxHeight(),verticalArrangement = Arrangement.Center) {
             if (feed.editing) FeedSettings(feed)
