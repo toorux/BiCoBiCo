@@ -13,18 +13,19 @@ app:
   icon: "assets/icon.jpg"
   landscape: "assets/landscape-brand.jpg"
   detail_images: [ "assets/detail-1.jpg", "assets/detail-2.jpg", "assets/detail-3.jpg", "assets/detail-4.jpg", "assets/detail-5.jpg", "assets/detail-6.jpg" ]
-  videos: []
+  videos:
+    - file: uri:tos-cn-i-1f2op84boi/782d3ba1-5140-4d9c-a5d3-90e084f8304c.mp4
+      cover: uri:tos-cn-i-1f2op84boi/012ed3a3-4035-43c9-a2af-e30214b09d4d.jpg
 version:
-  name: "1.4.1"
+  name: "1.4.2"
   notes: |-
-    • 提升实时转 3D 的清晰度，利用前后帧的背景信息改善遮挡处的补洞效果，减少精细模式的显存占用。
-    • 修复转 3D 后画面缩小、HDR 高光过曝和暗部过黑的问题。
-    • 新增单次匿名播放，不读取续播位置，不记录本次观看历史或上报进度。
-    • 支持从观看历史或本机历史删除对应的 B 站记录。云端删除失败时保留本机记录。
-    • 关闭播放器后，搜索页保留原有结果、筛选条件和滚动位置。
-    • 优化密集弹幕的间距和滚动，支持用手柄 B 或 Y 键返回。
+    • 视频卡片新增发布时间，最近一周显示相对时间，更早的视频显示日期。
+    • 首页下拉刷新默认保留旧推荐，可在设置中关闭。关闭后向下滚动仍可加载更多。
+    • 新旧推荐之间新增“上次看到这”卡片，只占一个视频格，点击即可回顶刷新。
+    • 首页推荐可选手机端、平板端或网页端，支持在右上角快速切换。
+    • 点击“我的”头像下方的“切换账号”，或长按顶部头像，即可切换已登录账号或进入匿名模式。
   contact_email: ""
-  review_notes: "无需登录即可浏览公开内容。可从首页打开公开视频，体验独立播放窗口、侧面板、全景播放、空间弹幕和图片查看器。登录后可测试账号相关功能及 DASH 分轨诊断。应用不包含视频投稿或支付功能。"
+  review_notes: "无需登录即可浏览公开视频、查看发布时间，并测试首页下拉刷新和“上次看到这”卡片。在“我的”→“设置”中可关闭保留旧内容，刷新后向下滚动可继续加载。推荐页右上角可切换推荐来源，游客使用网页推荐。登录多个账号后，长按顶部头像或点击“我的”头像下方的“切换账号”可切换账号或进入匿名模式。应用不包含视频投稿或支付功能。"
 build:
   repo_url: "https://github.com/toorux/BiCoBiCo"
   repo_visibility: "public"
