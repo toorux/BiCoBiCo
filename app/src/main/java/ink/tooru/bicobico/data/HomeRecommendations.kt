@@ -8,6 +8,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
+internal enum class RecommendationSource(val label: String) {
+    PHONE("手机端"), TABLET("平板端"), WEB("网页端")
+}
+
+internal data class RefreshedHome(val cards: List<Clip>, val boundary: Int)
+
+internal fun refreshHomeCards(previous: List<Clip>, incoming: List<Clip>, keep: Boolean): RefreshedHome {
+    val retained = if (keep) previous else emptyList()
+    val cards = mergePage(Channel.HOME,1,retained,incoming)
+    val seen = retained.mapTo(hashSetOf()) { it.bvid }
+    return RefreshedHome(cards,cards.indexOfFirst { it.bvid in seen }.coerceAtLeast(0))
+}
+
 // Both mobile and web use consecutive indices starting at zero for a fresh list.
 internal suspend fun fillHomeRefresh(
     previous: List<Clip>, hidden: Set<String>, feedback: Set<String>,

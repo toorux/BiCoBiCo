@@ -20,9 +20,11 @@ class AccountIntegrationTest {
     private var clock = 1700000000000L
     private val device = DeviceInfo(23,"1.3.2","test","headset","15") { 1 }
     private val flags = mutableMapOf<String,Boolean>()
+    private val strings = mutableMapOf<String,String>()
     private val editor = Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences.Editor::class.java)) {
         self,method,args -> when (method.name) {
             "putBoolean" -> { flags[args!![0] as String] = args[1] as Boolean; self }
+            "putString" -> { strings[args!![0] as String] = args[1] as String; self }
             "apply" -> null
             else -> error(method.name)
         }
@@ -30,6 +32,7 @@ class AccountIntegrationTest {
     private val prefs = Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences::class.java)) {
         _,method,args -> when (method.name) {
             "getBoolean" -> flags[args!![0] as String] ?: args[1]
+            "getString" -> strings[args!![0] as String] ?: args[1]
             "edit" -> editor
             else -> error(method.name)
         }
@@ -540,6 +543,41 @@ class AccountIntegrationTest {
         assertNull(a.videoWeb.dmApp)
         assertNull(qr.renew)
         assertFalse(a.canRevoke(11))
+    }
+
+    @Test fun recommendationSourcePersistsAndOnlyChangesTheFeedProtocol() = runBlocking {
+        val client = provider(credentials).mobileClient
+        val a = account(client)
+        assertTrue(a.keepHomeOnRefresh)
+        assertEquals(RecommendationSource.PHONE,a.recommendationSource)
+        a.loginDual()
+        val owner = a.web
+        val phoneKey = a.homeCacheKey
+        a.updateKeepHomeOnRefresh(false)
+        a.updateRecommendationSource(RecommendationSource.TABLET)
+        assertSame(owner,a.web)
+        assertFalse(a.homeCards(0,false).fromWeb)
+        val tablet = requests.last()
+        assertEquals("pad",tablet.url.queryParameter("device"))
+        assertEquals("android_hd",tablet.url.queryParameter("mobi_app"))
+        assertEquals(HD_BUILD.toString(),tablet.url.queryParameter("build"))
+        assertEquals(5,JSONObject(tablet.url.queryParameter("statistics")!!).getInt("appId"))
+        assertEquals("11",tablet.header("x-bili-mid"))
+        assertEquals(HD_AGENT,tablet.header("User-Agent"))
+        val tabletKey = a.homeCacheKey
+        val restored = account(client)
+        restored.restore()
+        assertEquals(RecommendationSource.TABLET,restored.recommendationSource)
+        assertFalse(restored.keepHomeOnRefresh)
+        assertFalse(restored.homeCards(1,true).fromWeb)
+        assertEquals("1",requests.last().url.queryParameter("idx"))
+        assertEquals("pad",requests.last().url.queryParameter("device"))
+        restored.updateRecommendationSource(RecommendationSource.WEB)
+        assertTrue(restored.homeCards(0,false).fromWeb)
+        assertEquals(3,setOf(phoneKey,tabletKey,restored.homeCacheKey).size)
+        restored.updateRecommendationSource(RecommendationSource.PHONE)
+        assertFalse(restored.homeCards(0,false).fromWeb)
+        assertEquals("phone",requests.last().url.queryParameter("device"))
     }
 
     @Test fun mobileSettingsPersistIndependentlyWithoutReplacingSessions() = runBlocking {

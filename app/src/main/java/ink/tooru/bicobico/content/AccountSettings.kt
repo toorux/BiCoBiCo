@@ -94,6 +94,52 @@ internal fun AccountSettings(account: Account, switch: () -> Unit) {
 }
 
 @Composable
+internal fun QuickAccountMenu(account: Account, dismiss: () -> Unit, login: () -> Unit) {
+    val accounts = account.accounts
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun select(id: Long) {
+        if (busy) return
+        if (id == accounts.activeId && !account.needsWebLogin(id)) return dismiss()
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                account.switchTo(id)
+                dismiss()
+            } catch (_: SignedOut) {
+                dismiss()
+                login()
+            } catch (e: Exception) {
+                error = e.readable()
+            } finally { busy = false }
+        }
+    }
+    PanelMenu({ if (!busy) dismiss() }) {
+        Column(Modifier.width(258.dp).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            Text(if (busy) "正在切换…" else "切换账号",Modifier.padding(14.dp,8.dp),color = secondary,fontSize = 15.sp)
+            for ((id,item) in accounts.users) {
+                val active = id == accounts.activeId
+                Row(Modifier.fillMaxWidth().choiceTarget(active,RoundedCornerShape(14.dp)) { select(id) }
+                    .padding(14.dp,9.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.profile.name,color = if (active) pink else primary,fontSize = 17.sp,
+                            maxLines = 1,overflow = TextOverflow.Ellipsis)
+                        Text("UID $id" + if (account.needsWebLogin(id)) " · 重新登录" else "",
+                            color = secondary,fontSize = 13.sp)
+                    }
+                    if (active) Text("✓",color = pink,fontSize = 18.sp)
+                }
+            }
+            if (accounts.users.isNotEmpty()) Choice("匿名",accounts.activeId == 0L) { select(0L) }
+            Choice("添加账号",false) { if (!busy) { dismiss(); login() } }
+            error?.let { Text(it,Modifier.padding(14.dp,8.dp),color = pink,fontSize = 15.sp) }
+        }
+    }
+}
+
+@Composable
 internal fun AccountSwitcher(account: Account, close: () -> Unit, login: () -> Unit) {
     val accounts = account.accounts
     var selectedId by remember(accounts.activeId,accounts.users.keys) { mutableStateOf(accounts.activeId) }

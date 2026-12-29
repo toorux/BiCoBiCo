@@ -505,18 +505,21 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
     }
 
     suspend fun feed(index: Int, token: MobileToken, device: DeviceInfo, more: Boolean,
+                     tablet: Boolean = false,
                      check: () -> Unit = {}): List<Clip> {
         require(token.audience == config.audience && token.expiresAt > now())
-        val profile = config.profile(device)
+        // The feed form factor is independent of the client that owns and renews the grant.
+        val app = if (tablet) "android_hd" else config.mobiApp
+        val profile = if (tablet) device.profileFor(app,null,config.channel) else config.profile(device)
         val locale = java.util.Locale.getDefault().toLanguageTag().replace('-','_')
         val fields = buildMap {
             put("idx",index.toString())
-            put("mobi_app",config.mobiApp)
+            put("mobi_app",app)
             put("build",profile.build.toString())
             put("c_locale",locale)
             profile.channel?.let { put("channel",it) }
-            put("column","2")
-            put("device","phone")
+            put("column",if (tablet) "4" else "2")
+            put("device",if (tablet) "pad" else "phone")
             put("device_name",device.model)
             put("device_type","0")
             put("disable_rcmd","0")
@@ -546,6 +549,11 @@ internal class MobileApi(val config: MobileClient, http: OkHttpClient, private v
                 val data = exchange(
                     "https://app.bilibili.com/x/v2/feed/index",fields,Transport.FEED_GET,check,device
                 ) {
+                    if (tablet) {
+                        baseHeaders(BASE_CLIENT,"https://www.bilibili.com/")
+                        header("User-Agent",HD_AGENT)
+                        header("bili-http-engine","cronet")
+                    }
                     recommendationIdentity(token,config)
                 }.optJSONObject("data") ?: throw ServiceError("移动推荐数据缺失")
                 val cards = mobileRecommendationCards(data,more)

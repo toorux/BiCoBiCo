@@ -250,7 +250,16 @@ internal class HomeState(val revision: Int) {
     var recommendationTab by mutableStateOf(Channel.HOME)
     var rankZone by mutableStateOf(RankZone.ALL)
     val rankFeeds = mutableMapOf<RankZone, Feed>()
-    val feeds: Map<Channel, Feed> = Channel.entries.associateWith { Feed() }
+    private val feeds = Channel.entries.associateWith { Feed() }.toMutableMap()
+    private var source: RecommendationSource? = null
+    fun feed(channel: Channel, selected: RecommendationSource): Feed {
+        if (source != null && source != selected) {
+            // A source change always fetches a new first page, even with startup refresh off.
+            feeds[Channel.HOME] = Feed().apply { refresh = 1 }
+        }
+        source = selected
+        return feeds.getValue(channel)
+    }
     var season by mutableStateOf<Clip?>(null)
 }
 

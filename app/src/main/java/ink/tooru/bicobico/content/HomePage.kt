@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -204,6 +205,7 @@ internal class Feed {
     var groups by mutableStateOf<Map<String,List<Clip>>>(emptyMap())
     var following by mutableStateOf<List<Clip>>(emptyList())
     var recommendationIndex = 0
+    var homeBoundary by mutableIntStateOf(0)
     var firstPageFromWeb by mutableStateOf(false)
     var savedHome: HomeRecommendations? = null
     var sort by mutableStateOf(SeriesSort.HOT)
@@ -220,6 +222,7 @@ internal class Feed {
     var loading by mutableStateOf(false)
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNavigation,
                       hidden: Boolean = false,
@@ -256,10 +259,10 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         account.reloadPreferences()
         if (account.user != null) try { account.enrich() } catch (e: Exception) { e.readable() }
     }
-    val feeds = homeState.feeds
     val section = if (channel == Channel.HOME) homeState.recommendationTab else channel
     val zone = homeState.rankZone.takeIf { section == Channel.RANK }
-    val feed = if (zone == null) feeds.getValue(section) else homeState.rankFeeds.getOrPut(zone) { Feed() }
+    val feed = if (zone == null) homeState.feed(section,account.recommendationSource)
+        else homeState.rankFeeds.getOrPut(zone) { Feed() }
     val control = key(section,feed) { rememberRefreshControl() }
     val search = if (account.openProfileAfterLogin) null else navigation.search
     val searching = search != null
@@ -314,7 +317,12 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
         offset = DpOffset3D(barWidth / 2 + 12.dp * navScale + barHeight / 2, top, 0.dp),
         enableMaterialBackground = false, cornerRadius = barHeight / 2) {
         Box(Modifier.size(barHeight),contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().windowMaterial(CircleShape).choiceTarget(mine,CircleShape) {
+            var accountMenu by remember(account.revision) { mutableStateOf(false) }
+            Box(Modifier.fillMaxSize().windowMaterial(CircleShape).clip(CircleShape)
+                .background(if (mine) selectedSurface else Color.Transparent)
+                .semantics { selected = mine }.spatialHoverEffect(enabled = !mine)
+                .combinedClickable(role = Role.Button,onLongClickLabel = "切换账号",
+                    onLongClick = { if (!account.checking) accountMenu = true }) {
                 if (mine && homeState.season != null) homeState.season = null
                 else if (mine) control.reselect()
                 else {
@@ -329,6 +337,7 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                     placeholder = painterResource(R.drawable.bili_default_avatar),
                     error = painterResource(R.drawable.bili_default_avatar),contentScale = ContentScale.Crop)
             }
+            if (accountMenu) QuickAccountMenu(account,{ accountMenu = false }) { relogin = true }
             if (upgradeId != null)
                 Spacer(Modifier.align(Alignment.BottomEnd).zIndex(1f).zOffset { 12.dp.toPx() }
                     .padding(bottom = 9.dp * navScale,end = 9.dp * navScale)
@@ -361,7 +370,8 @@ internal fun HomePage(account: Account, historyVersion: Int, navigation: HomeNav
                 } else HomeSection(section,feed,control,account,recent,inspect,navigation.playingClip?.title,showPlayer,
                     zone, { homeState.rankZone = it },
                     browse = { cards ->
-                        val first = feed.state.firstVisibleItemIndex.coerceIn(0,cards.lastIndex)
+                        val firstKey = feed.state.layoutInfo.visibleItemsInfo.firstOrNull { it.contentType == section }?.key
+                        val first = cards.indexOfFirst { it.key == firstKey }.coerceAtLeast(0)
                         val cursor = if (section == Channel.HOME) feed.recommendationIndex else feed.loaded + 1
                         browse(WatchFeed(section,account.revision,cursor,cards.drop(first),prefs))
                     }) {
@@ -511,7 +521,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 zone != null -> account.ranking(zone)
                 channel == Channel.HOME -> {
                     val manualRefresh = feed.page == 1 && feed.refresh > 0 && feed.cards.isNotEmpty()
-                    val result = if (manualRefresh) {
+                    val result = if (manualRefresh && account.keepHomeOnRefresh) {
                         fillHomeRefresh(feed.cards,account.hidden,account.feedback,account::homeCards)
                     } else {
                         account.homeCards(homeRequestIndex(feed.page,feed.recommendationIndex),feed.page > 1)
@@ -535,7 +545,11 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                 }
                 else -> Bili.catalog(account,channel,feed.page,feed.sort)
             }
-            val cards = mergePage(channel,feed.page,feed.cards,items,pageIndex)
+            val cards = if (channel == Channel.HOME && feed.page == 1) {
+                val refreshed = refreshHomeCards(feed.cards,items,feed.refresh == 0 || account.keepHomeOnRefresh)
+                feed.homeBoundary = refreshed.boundary
+                refreshed.cards
+            } else mergePage(channel,feed.page,feed.cards,items,pageIndex)
             feed.finished = zone != null || items.isEmpty() || (channel != Channel.HOME && feed.page > 1 && cards.size == feed.cards.size) ||
                 (live && (!followed || liveCount?.let { cards.size >= it } == true)) || (cinema && items.size < 24)
             feed.cards = cards
@@ -562,6 +576,10 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
     val cards = remember(feed.cards,hidden,feedback) {
         if (hidden.isEmpty() && feedback.isEmpty()) feed.cards
         else feed.cards.filterNot { it.hiddenFromFeed(hidden,feedback) }
+    }
+    val boundary = remember(feed,feed.homeBoundary,cards,hidden,feedback) {
+        feed.cards.take(feed.homeBoundary).count { !it.hiddenFromFeed(hidden,feedback) }
+            .takeIf { it in 1 until cards.size } ?: 0
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically,
@@ -623,6 +641,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                     Text(FEED_TITLE,color = tint,fontSize = 16.sp,fontWeight = FontWeight.Medium)
                 }
             }
+            if (channel == Channel.HOME) RecommendationSourceButton(account)
             RefreshButton(enabled = !feed.loading, onClick = control::refresh)
             if (showLogin) {
                 Button(onClick = { loggingIn = true }, shape = CircleShape,
@@ -683,7 +702,7 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                                 if (limit <= 0 || cards.isEmpty()) return@LaunchedEffect
                                 val first = cards.take(limit)
                                 val snapshot = HomeRecommendations(first,feed.recommendationIndex,feed.firstPageFromWeb)
-                                if (first == feed.savedHome?.cards && snapshot.fromWeb == feed.savedHome?.fromWeb) return@LaunchedEffect
+                                if (snapshot == feed.savedHome || (feed.page > 1 && first == feed.savedHome?.cards)) return@LaunchedEffect
                                 val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                                     snapshot.encode()
                                 }
@@ -705,7 +724,15 @@ private fun HomeSection(channel: Channel,feed: Feed,control: RefreshControl,acco
                             if (timetable && feed.days.isNotEmpty()) item(key = "calendar", span = { GridItemSpan(maxLineSpan) }) {
                                 SeriesCalendar(feed.days, feed.date, { feed.date = it }, open)
                             }
-                            items(cards, key = { it.key }, contentType = { channel }) { c ->
+                            if (boundary > 0) {
+                                items(cards.subList(0,boundary), key = { it.key }, contentType = { channel }) { c ->
+                                    CoverCard(c) { open(c) }
+                                }
+                                item(key = "home-last-read") {
+                                    LastReadCard(control::refresh)
+                                }
+                            }
+                            items(cards.subList(boundary,cards.size), key = { it.key }, contentType = { channel }) { c ->
                                 if (channel == Channel.HOT || (channel == Channel.RANK && c.season == 0L)) PopularCard(c) { open(c) }
                                 else CoverCard(c) { open(c) }
                             }
@@ -751,6 +778,31 @@ private val RankZone.logo: Int get() = when (this) {
     RankZone.MOVIE -> R.drawable.rank_movie
     RankZone.TV -> R.drawable.rank_tv
     RankZone.VARIETY -> R.drawable.rank_variety // 综艺 has no logo of its own. Use 放映厅.
+}
+
+@Composable
+private fun RecommendationSourceButton(account: Account) {
+    var expanded by remember { mutableStateOf(false) }
+    val source = account.recommendationSource
+    val label = "切换推荐来源，当前为${source.label}"
+    Box {
+        IconButton(onClick = { expanded = true },shape = CircleShape,
+            modifier = Modifier.clip(CircleShape).tooltip(text = label),
+            size = IconButtonDefaults.iconButtonSize(LocalHomeScale.current.control(38.dp)),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = primary.copy(.10f),contentColor = primary)) {
+            Icon(painterResource(R.drawable.ic_recommend_source),label,Modifier.size(21.dp))
+        }
+        if (expanded) PanelMenu({ expanded = false }) {
+            Column(Modifier.width(166.dp)) {
+                RecommendationSource.entries.forEach { option ->
+                    Choice(option.label,source == option) {
+                        expanded = false
+                        account.updateRecommendationSource(option)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -816,6 +868,21 @@ private fun VideoCardStats(c: Clip, modifier: Modifier) {
 }
 
 private val coverShadow = Brush.verticalGradient(0.48f to Color.Transparent, 1f to Color.Black.copy(0.72f))
+
+@Composable
+private fun LastReadCard(refresh: () -> Unit) {
+    val shape = RoundedCornerShape(15.dp)
+    Column(Modifier.fillMaxWidth().background(primary.copy(.045f),shape).target(shape,refresh),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f/9)
+            .background(pink.copy(.10f),RoundedCornerShape(13.dp)),contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_refresh),null,
+                Modifier.size(64.dp).background(pink.copy(.14f),CircleShape).padding(14.dp),tint = pink)
+        }
+        Text("上次看到这",Modifier.padding(top = 16.dp),color = primary,fontSize = 18.sp,fontWeight = FontWeight.Medium)
+        Text("点击刷新",Modifier.padding(top = 6.dp,bottom = 16.dp),color = pink,fontSize = 15.sp)
+    }
+}
 
 @Composable
 internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, deleteHistory: (() -> Unit)? = null,

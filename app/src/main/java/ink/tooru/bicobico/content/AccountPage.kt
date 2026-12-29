@@ -130,6 +130,9 @@ private fun QrLogin(account: Account, cancel: () -> Unit) {
 
 @Composable
 private fun HomePlaybackSettings(account: Account) {
+    DropdownSetting("首页推荐算法来源",account.recommendationSource,RecommendationSource.entries,{ it.label },
+        hint = "切换后重新加载首页。游客或移动授权不可用时使用网页推荐。",
+        change = account::updateRecommendationSource)
     Setting("打开播放器时隐藏主窗口",account.autoHideHome,
         hint = "关闭播放器后自动恢复主窗口",change = account::updateAutoHideHome)
     if (!account.autoHideHome) {
@@ -141,6 +144,9 @@ private fun HomePlaybackSettings(account: Account) {
     Setting("启动时自动刷新首页",account.refreshHomeOnStart,
         hint = if (account.refreshHomeOnStart) "启动时获取新推荐" else "启动时优先显示上次的推荐",
         change = account::updateRefreshHomeOnStart)
+    Setting("下拉刷新保留旧内容",account.keepHomeOnRefresh,
+        hint = "开启后，新推荐排在旧内容前面。关闭后，刷新将替换首页推荐，向下滚动继续加载。",
+        change = account::updateKeepHomeOnRefresh)
     Setting("我的页面默认打开播放历史",account.myPageHistory,
         hint = if (account.myPageHistory) "进入「我的」时先显示播放历史" else "进入「我的」时先显示个人空间",
         change = account::updateMyPageHistory)
@@ -219,6 +225,13 @@ internal fun MyPage(account: Account, recent: List<Clip>, feed: Boolean, open: (
                         maxLines = 1,overflow = TextOverflow.Ellipsis)
                     Text(if (user == null) "个人空间" else "UID ${user.id}",color = secondary,fontSize = 13.sp,maxLines = 1)
                 }
+            }
+            Box(Modifier.fillMaxWidth()) {
+                var expanded by remember { mutableStateOf(false) }
+                Action("切换账号",modifier = Modifier.fillMaxWidth(),trailingIcon = { DropdownArrow(expanded) }) {
+                    expanded = true
+                }
+                if (expanded) QuickAccountMenu(account,{ expanded = false }) { loggingIn = true }
             }
             if (user != null && account.needsLoginUpgrade(user.id)) {
                 Column(Modifier.fillMaxWidth().background(loginUpgradeColor.copy(.10f),RoundedCornerShape(18.dp))

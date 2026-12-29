@@ -170,6 +170,12 @@ internal class Account(
         refreshHomeOnStart = enabled
         preferences.edit().putBoolean("refreshHomeOnStart",enabled).apply()
     }
+    var keepHomeOnRefresh by mutableStateOf(preferences.getBoolean("keepHomeOnRefresh",true))
+        private set
+    fun updateKeepHomeOnRefresh(enabled: Boolean) {
+        keepHomeOnRefresh = enabled
+        preferences.edit().putBoolean("keepHomeOnRefresh",enabled).apply()
+    }
     // A restored login obeys the startup preference. An explicit change always gets a fresh first page.
     @Volatile private var changedLogin = false
     val refreshCachedHome get() = refreshHomeOnStart || changedLogin
@@ -230,14 +236,23 @@ internal class Account(
         MobileApi(it,http,now,device,EndpointLimits(elapsed))
     }
     val supportsMobile get() = mobile != null
-    var mobileFeed by mutableStateOf(supportsMobile && preferences.getBoolean("mobileFeed",true))
+    var recommendationSource by mutableStateOf(
+        RecommendationSource.entries.find { it.name == preferences.getString("recommendationSource",null) }
+            ?: if (supportsMobile && preferences.getBoolean("mobileFeed",true)) RecommendationSource.PHONE
+            else RecommendationSource.WEB
+    )
         private set
+    val mobileFeed get() = supportsMobile && recommendationSource != RecommendationSource.WEB
+    fun updateRecommendationSource(source: RecommendationSource) {
+        if (recommendationSource == source) return
+        recommendationSource = source
+        preferences.edit().putString("recommendationSource",source.name).apply()
+    }
     var mobileDm by mutableStateOf(supportsMobile && preferences.getBoolean("mobileDm",true))
         private set
     fun enableMobileFeed(enabled: Boolean) {
         if (!supportsMobile) return
-        mobileFeed = enabled
-        preferences.edit().putBoolean("mobileFeed",enabled).apply()
+        updateRecommendationSource(if (enabled) RecommendationSource.PHONE else RecommendationSource.WEB)
     }
     fun enableMobileDm(enabled: Boolean) {
         val client = mobile?.config ?: return
@@ -252,8 +267,12 @@ internal class Account(
     }
     fun matches(token: MobileToken) = token.audience == mobile?.config?.audience
     private val phoneClient get() = mobile?.config?.mobiApp == ANDROID_PHONE
-    val homeCacheKey get() = if (phoneClient && homeWeb.lease != null && mobileFeed)
-        "homeRecommendations_android" else "homeRecommendations"
+    val homeCacheKey get() = when {
+        !mobileFeed || homeWeb.lease == null -> "homeRecommendations"
+        recommendationSource == RecommendationSource.TABLET -> "homeRecommendations_tablet"
+        phoneClient -> "homeRecommendations_android"
+        else -> "homeRecommendations"
+    }
     private val base: WebRequests = WebRequests(http,null,expired = {
         withContext(Dispatchers.IO) { expire(it) }
     },now = now)
@@ -609,6 +628,7 @@ internal class Account(
     }
 
     suspend fun homeCards(index: Int, more: Boolean): HomeRecommendations {
+        val source = recommendationSource
         val owner = homeWeb
         val lease = owner.lease
         if (mobile != null && mobileFeed && lease != null) {
@@ -621,7 +641,7 @@ internal class Account(
                     if (owner.lease !== lease || token.mid != ownerId) throw CancellationException()
                 }
                 checkOwner()
-                val cards = mobile.feed(index,token,device,more,::checkOwner)
+                val cards = mobile.feed(index,token,device,more,tablet = source == RecommendationSource.TABLET,check = ::checkOwner)
                 checkOwner()
                 if (cards.isEmpty() && !more) throw ServiceError("暂时没有推荐内容")
                 Diagnostics.record(AppEvent.HOME_MOBILE)

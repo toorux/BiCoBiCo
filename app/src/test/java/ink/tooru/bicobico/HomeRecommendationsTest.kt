@@ -10,6 +10,18 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class HomeRecommendationsTest {
+    @Test fun retainedBoundaryUsesVideoIdAndReplacementPaginatesFromTheNewList() {
+        val previous = listOf(card(1),card(2))
+        val repeated = card(1).copy(cid = 0)
+        val incoming = listOf(card(3),repeated,card(3))
+        assertEquals(RefreshedHome(listOf(card(3),repeated,card(2)),1),refreshHomeCards(previous,incoming,true))
+        assertEquals(0,refreshHomeCards(previous,listOf(repeated),true).boundary)
+        assertEquals(0,refreshHomeCards(emptyList(),incoming,true).boundary)
+        val replacement = refreshHomeCards(previous,incoming,false)
+        assertEquals(RefreshedHome(listOf(card(3),repeated),0),replacement)
+        assertEquals(replacement.cards + card(4),mergePage(Channel.HOME,2,replacement.cards,listOf(card(1),card(4))))
+    }
+
     @Test fun refreshResetsBothFeedProtocolsButPaginationKeepsCachedCursor() {
         assertEquals(0,homeRequestIndex(1,0))
         assertEquals(0,homeRequestIndex(1,8))
