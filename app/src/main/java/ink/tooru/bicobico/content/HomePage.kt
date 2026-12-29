@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -773,9 +774,8 @@ private fun PopularCard(c: Clip, open: () -> Unit) = VideoCardWithMenu(c) { menu
                 Column(Modifier.weight(1f)) {
                     Text(c.author,Modifier.fillMaxWidth().videoCardStandalone(preview).cardAuthor(c.mid),fontSize = 14.sp,color = secondary,
                         maxLines = 1,overflow = TextOverflow.Ellipsis)
-                    Text(videoCounts(c),Modifier.fillMaxWidth().previewFocus(preview).videoCardTarget(RoundedCornerShape(7.dp), open)
-                        .padding(start = 5.dp,end = 5.dp,bottom = 5.dp),
-                        fontSize = 13.sp,color = secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                    VideoCardStats(c,Modifier.fillMaxWidth().previewFocus(preview).videoCardTarget(RoundedCornerShape(7.dp), open)
+                        .padding(start = 5.dp,end = 5.dp,bottom = 5.dp))
                 }
                 menuSlot()
             }
@@ -783,9 +783,36 @@ private fun PopularCard(c: Clip, open: () -> Unit) = VideoCardWithMenu(c) { menu
     }
 }
 
-private fun videoCounts(c: Clip) = buildString {
-    append(countLabel(c.views)).append(" 播放")
-    c.danmaku?.let { append("   ·   ").append(countLabel(it)).append(" 弹幕") }
+@Composable
+private fun VideoCardStats(c: Clip, modifier: Modifier) {
+    val published = if (!c.live && c.season == 0L && c.episode == 0L) c.published else 0L
+    var time by remember(published) { mutableStateOf(cardPublication(published,System.currentTimeMillis()/1000)) }
+    time?.nextChange?.let { next ->
+        LaunchedEffect(published,next) {
+            kotlinx.coroutines.delay(next * 1000 - System.currentTimeMillis())
+            time = cardPublication(published,System.currentTimeMillis()/1000)
+        }
+    }
+    val counts = c.views > 0 || c.danmaku != null
+    if (!counts && time == null) return
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (counts) {
+            val plays = "${countLabel(c.views)} 播放"
+            val full = c.danmaku?.let { "$plays · ${countLabel(it)} 弹幕" } ?: plays
+            val style = PicoTheme.typography.bodyMedium.copy(fontSize = 13.sp)
+            val left = Modifier.weight(1f)
+            if (time != null && c.danmaku != null) {
+                val meter = rememberTextMeasurer()
+                BoxWithConstraints(left) {
+                    val fits = meter.measure(full,style,softWrap = false).size.width <= constraints.maxWidth
+                    Text(if (fits) full else plays,style = style,color = secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                }
+            } else Text(full,left,style = style,color = secondary,maxLines = 1,overflow = TextOverflow.Ellipsis)
+        } else Spacer(Modifier.weight(1f))
+        time?.let {
+            Text(it.label,Modifier.padding(start = 6.dp),color = secondary,fontSize = 13.sp,maxLines = 1,softWrap = false)
+        }
+    }
 }
 
 private val coverShadow = Brush.verticalGradient(0.48f to Color.Transparent, 1f to Color.Black.copy(0.72f))
@@ -803,10 +830,7 @@ internal fun CoverCard(c: Clip, remove: (() -> Unit)? = null, deleteHistory: (()
             Text(c.title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = primary,
                 maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis,
                 modifier = text.padding(top = 6.dp).height(44.dp * LocalHomeScale.current.fontAdjustment))
-            if (!c.live && c.season == 0L && (c.views > 0 || c.danmaku != null)) {
-                Text(videoCounts(c), fontSize = 13.sp, color = secondary, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = text)
-            }
+            if (!c.live && c.season == 0L) VideoCardStats(c,text)
         }
         Row(Modifier.fillMaxWidth().videoCardStandalone(preview).padding(start = 8.dp,end = 4.dp,bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).cardAuthor(c.mid),

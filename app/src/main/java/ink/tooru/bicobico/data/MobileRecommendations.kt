@@ -130,6 +130,7 @@ private fun mobileCard(item: JSONObject, fallbackTrack: String): Clip? {
         cid = player?.opt("cid").nonNegativeLong() ?: item.opt("cid").nonNegativeLong() ?: 0L,
         duration = player?.opt("duration").nonNegativeLong() ?: item.opt("duration").nonNegativeLong() ?: 0L,
         views = views,
+        published = item.optLong("pubdate",args?.optLong("pubdate") ?: 0L),
         info = item.str("desc"),
         tag = args?.str("tname").orEmpty(),
         mid = args?.opt("up_id").positiveLong() ?: owner?.opt("mid").positiveLong() ?: 0L,

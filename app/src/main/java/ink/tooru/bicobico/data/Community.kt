@@ -166,8 +166,8 @@ internal suspend fun Account.submissions(mid: Long,page: Int,order: String): Lis
     return data.optJSONObject("list")?.optJSONArray("vlist").objects().mapNotNull { v ->
         val bv = v.str("bvid").takeIf { it.startsWith("BV") } ?: return@mapNotNull null
         val clip = Clip(v.str("title"),v.str("author"),v.str("pic").secureUrl(),bv,aid = v.optLong("aid"),mid = mid,
-            views = v.optLong("play"),danmaku = v.optLong("video_review"),
+            views = v.optLong("play"),danmaku = v.optLong("video_review"),published = v.optLong("created"),
             duration = v.str("length").split(':').fold(0L) { sum,n -> sum*60+(n.toLongOrNull() ?: 0L) })
-        Submission(clip,v.optLong("created"),v.str("description"),v.optLong("comment",-1).takeIf { it >= 0 })
+        Submission(clip,clip.published,v.str("description"),v.optLong("comment",-1).takeIf { it >= 0 })
     }
 }

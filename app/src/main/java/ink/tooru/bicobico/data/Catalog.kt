@@ -17,7 +17,8 @@ data class Clip(
     val viewedAt: Long = 0, val localHistory: Boolean = false,
     val linkTitles: Map<String,String> = emptyMap(),
     val videoAspect: Float? = null,
-    val panorama: Boolean = false
+    val panorama: Boolean = false,
+    val published: Long = 0 // Unix seconds, independent of viewing and collection times.
 ) {
     val live get() = room > 0
     val key = when {
@@ -52,7 +53,7 @@ internal fun creatorPlaylist(archive: JSONObject, current: Clip): CreatorPlaylis
                 arc.str("pic").ifBlank { season.str("cover") }.secureUrl(),bvid = bv,
                 aid = entry.optLong("aid",arc.optLong("aid")),cid = entry.optLong("cid"),
                 mid = author?.optLong("mid")?.takeIf { it > 0 } ?: current.mid,
-                views = stat?.optLong("view") ?: 0L,duration = arc.optLong("duration"),
+                views = stat?.optLong("view") ?: 0L,duration = arc.optLong("duration"), published = arc.optLong("pubdate"),
                 danmaku = stat?.optLong("danmaku",-1)?.takeIf { it >= 0 })
         }
     }.distinctBy { it.bvid }
@@ -303,7 +304,7 @@ internal fun video(j: JSONObject): Clip? {
         j.str("pic").secureUrl(), id, j.optLong("aid", j.optLong("id")), j.optLong("cid"),
         duration = j.optLong("duration"), views = j.optJSONObject("stat")?.optLong("view") ?: 0,
         info = j.str("desc"), linkTitles = j.linkTitles(), tag = j.str("tname"), mid = j.optJSONObject("owner")?.optLong("mid") ?: 0,
-        videoAspect = j.videoAspect(),
+        videoAspect = j.videoAspect(), published = j.optLong("pubdate"),
         panorama = j.markedPanorama(),
         danmaku = j.optJSONObject("stat")?.optLong("danmaku", -1)?.takeIf { it >= 0 })
 }
@@ -365,7 +366,7 @@ internal fun clipJson(c: Clip) = JSONObject().apply {
         put("title",c.title); put("author",c.author); put("cover",c.cover); put("bvid",c.bvid)
         put("aid",c.aid); put("cid",c.cid); put("room",c.room); put("episode",c.episode)
         put("mid",c.mid); put("danmaku",c.danmaku); put("season",c.season); put("cinema",c.cinema)
-        put("duration",c.duration); put("views",c.views)
+        put("duration",c.duration); put("views",c.views); put("pubdate",c.published)
         put("view_at",c.viewedAt); put("history_ms",c.historyMs); put("season_type",c.seasonType)
 }
 
@@ -377,7 +378,7 @@ internal fun readClip(it: JSONObject) =
         Clip(it.str("title"),it.str("author"),it.str("cover"),it.str("bvid"),it.optLong("aid"),
             it.optLong("cid"),it.optLong("room"),it.optLong("episode"),it.optLong("duration"),it.optLong("views"),
             mid = it.optLong("mid"), danmaku = it.optLong("danmaku", -1).takeIf { n -> n >= 0 }, season = it.optLong("season"), cinema = it.optBoolean("cinema"),
-            viewedAt = it.optLong("view_at"),seasonType = it.optInt("season_type"),historyMs = if (it.has("history_ms")) it.optLong("history_ms") else null)
+            published = it.optLong("pubdate"), viewedAt = it.optLong("view_at"),seasonType = it.optInt("season_type"),historyMs = if (it.has("history_ms")) it.optLong("history_ms") else null)
 
 
 internal fun validImages(images: JSONObject) = listOf("img_url","sub_url").all {

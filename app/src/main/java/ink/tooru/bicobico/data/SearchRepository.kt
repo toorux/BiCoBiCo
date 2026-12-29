@@ -33,7 +33,7 @@ internal fun searchResults(data: JSONObject,kind: SearchKind,page: Int): Results
                 if (!bv.startsWith("BV")) null else SearchHit(Clip(title,r.str("author").plain(),r.str("pic").secureUrl(),
                     bv,aid = r.optLong("aid"),mid = r.optLong("mid"),views = r.optLong("play"),
                     duration = r.str("duration").split(':').fold(0L) { sum,n -> sum*60+(n.toLongOrNull() ?: 0) },
-                    danmaku = r.optLong("video_review")))
+                    danmaku = r.optLong("video_review"),published = r.optLong("pubdate")))
             }
         }
     }.distinctBy { it.key }

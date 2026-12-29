@@ -30,6 +30,7 @@ internal fun archive(j: JSONObject): Entry? {
         bvid, aid = history?.optLong("oid") ?: j.optLong("aid", j.optLong("id")),
         season = if (business == "pgc") kid ?: 0L else 0L,
         viewedAt = if (history != null) j.optLong("view_at") else 0,
+        published = j.optLong("pubdate",j.optLong("pubtime")),
         explicitPart = history != null, historyMs = if (history != null && j.has("progress")) j.optLong("progress")*1000 else null,
         cid = history?.optLong("cid") ?: j.optLong("cid"), episode = episode, room = room,
         duration = j.optLong("duration"), views = j.optJSONObject("stat")?.optLong("view") ?: j.optJSONObject("cnt_info")?.optLong("play") ?: 0,
