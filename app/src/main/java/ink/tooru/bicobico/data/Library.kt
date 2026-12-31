@@ -62,9 +62,16 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
     val body = modules.optJSONObject("module_dynamic") ?: return null
     val major = body.optJSONObject("major")
     val by = author.str("name")
-    val archive = major?.optJSONObject("archive")
-    val video = archive?.takeIf { it.str("bvid").startsWith("BV") }?.let {
-        Clip(it.str("title"), by, it.str("cover").secureUrl(), it.str("bvid"), aid = it.optLong("aid"), mid = author.optLong("mid"))
+    val season = major?.optJSONObject("ugc_season")
+    val isCollection = season != null || j.str("type") == "DYNAMIC_TYPE_UGC_SEASON"
+    // A collection's module_author.mid can identify the collection, not a user.
+    val mid = if (isCollection && author.str("type") != "AUTHOR_TYPE_NORMAL") 0L else author.optLong("mid")
+    val archive = season ?: major?.optJSONObject("archive")
+    val video = archive?.let {
+        val aid = it.optLong("aid")
+        val bvid = it.str("bvid").takeIf { id -> id.startsWith("BV") && id.length > 2 }
+            ?: (if (isCollection) aidToBvid(aid) else null) ?: return@let null
+        Clip(it.str("title"), by, it.str("cover").secureUrl(), bvid, aid = aid, mid = mid)
     }
     val pgc = major?.optJSONObject("pgc")
     val episode = pgc?.takeIf { it.optLong("epid") > 0 }?.let {
@@ -90,7 +97,7 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
     return Post(id, by, author.str("face").secureUrl(), author.str("pub_time"), author.optLong("pub_ts"),
         author.str("pub_action"), caption, images, video ?: episode, archive?.str("duration_text").orEmpty(),
         article, original, metric("forward"), metric("comment"), metric("like"),
-        author.optLong("mid"), j.str("type"), major?.has("opus") == true,
+        mid, j.str("type"), major?.has("opus") == true,
         j.optJSONObject("basic")?.optLong("comment_id_str") ?: 0,
         j.optJSONObject("basic")?.optInt("comment_type") ?: 0,
         (body.optJSONObject("desc") ?: major?.optJSONObject("opus")?.optJSONObject("summary"))

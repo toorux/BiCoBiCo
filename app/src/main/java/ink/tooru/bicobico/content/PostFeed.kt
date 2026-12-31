@@ -317,7 +317,12 @@ private fun PostBody(post: Post, open: (Clip) -> Unit, pager: PagerState? = null
     }
     if (post.video == null && post.pictures.isEmpty() && post.article.isBlank() &&
         post.text.isBlank() && post.original == null) {
-        Text(if (detail) "原动态已删除或暂不可用" else "查看动态", color = secondary, fontSize = 18.sp)
+        val message = when {
+            post.type == "DYNAMIC_TYPE_UGC_SEASON" -> "合集视频暂不可用"
+            detail -> "原动态已删除或暂不可用"
+            else -> "查看动态"
+        }
+        Text(message, color = secondary, fontSize = 18.sp)
     }
 }
 

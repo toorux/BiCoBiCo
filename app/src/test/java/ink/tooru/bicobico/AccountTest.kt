@@ -86,6 +86,36 @@ class AccountTest {
         assertEquals("https://example.org/a", post.pictures.single().url)
     }
 
+    private fun collectionPost(ids: String) = JSONObject("""{
+        "id_str":"123","type":"DYNAMIC_TYPE_UGC_SEASON",
+        "basic":{"comment_id_str":"456","comment_type":17},
+        "modules":{"module_author":{"mid":88,"name":"订阅合集","type":"AUTHOR_TYPE_UGC_SEASON"},
+        "module_dynamic":{"major":{"type":"MAJOR_TYPE_UGC_SEASON","ugc_season":{
+            "title":"更新视频","cover":"//image.example/video","duration_text":"03:21",$ids}}}}}""")
+
+    @Test fun collectionUsesVideoAidAndKeepsCommentsSeparateFromCreator() {
+        val entry = requireNotNull(dynamic(collectionPost(""""aid":"170001"""")))
+        val post = requireNotNull(entry.post)
+        val video = requireNotNull(entry.clip)
+        assertEquals("BV17x411w7KC", video.bvid)
+        assertEquals(170001L, video.aid)
+        assertEquals("更新视频", video.title)
+        assertEquals("https://image.example/video", video.cover)
+        assertEquals("03:21", post.duration)
+        assertEquals(0L, post.mid)
+        assertEquals(0L, video.mid)
+        assertEquals(456L, post.commentId)
+        assertTrue(PostFilter.VIDEO.accepts(post))
+        assertFalse(PostFilter.SERIES.accepts(post))
+    }
+
+    @Test fun forwardedCollectionUsesExplicitBvidAndNeverPlaysCollectionId() {
+        val forward = JSONObject("""{"id_str":"789","modules":{"module_author":{},"module_dynamic":{}}}""")
+        forward.put("orig", collectionPost(""""bvid":"BV17x411w7KC""""))
+        assertEquals("BV17x411w7KC", dynamic(forward)?.post?.original?.video?.bvid)
+        assertNull(requireNotNull(dynamic(collectionPost(""""id":88"""))).clip)
+    }
+
     @Test fun seriesDynamicOpensEpisode() {
         val entry = dynamic(JSONObject("""{"id_str":"123","type":"DYNAMIC_TYPE_PGC",
           "modules":{"module_author":{"mid":88,"name":"更新"},
