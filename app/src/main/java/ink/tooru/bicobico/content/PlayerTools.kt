@@ -95,9 +95,9 @@ internal val LocalPlayerPopups = staticCompositionLocalOf<MutableList<PlayerPopu
 
 private const val PLAYER_MENU_SCALE = .88f
 private val LocalPlayerMenuDensity = staticCompositionLocalOf<Density?> { null }
+private val LocalBarWindowDensity = staticCompositionLocalOf<Density?> { null }
 
 // Measure text and controls together inside the popup. Anchors stay in window
-private val LocalBarWindowDensity = staticCompositionLocalOf<Density?> { null }
 // coordinates, and menus opened from focus settings reuse the same scale.
 @Composable
 private fun PlayerMenuContent(content: @Composable () -> Unit) {
