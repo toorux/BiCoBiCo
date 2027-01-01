@@ -32,17 +32,17 @@ class CommunityTest {
         assertNull(page.next)
     }
 
-    @Test fun dashShowsPlayableTracksAndSelectsAvcWithSeparateAudio() {
+    @Test fun dashShowsPlayableTracksAndSelectsHevcWithSeparateAudio() {
         val data = JSONObject("""{"accept_quality":[127,120,80,64,32],
           "dash":{"video":[{"id":120,"baseUrl":"https://cdn/4k","codecid":12},
-             {"id":80,"base_url":"//cdn/hevc","codecid":12},
+             {"id":80,"base_url":"//cdn/hevc","codecid":12,"width":1920,"height":1080},
              {"id":80,"baseUrl":"https://cdn/avc","codecid":7,"width":1920,"height":1080},
              {"id":64,"baseUrl":"//cdn/720"}],
             "audio":[{"bandwidth":20,"base_url":"//cdn/low"},{"bandwidth":100,"baseUrl":"//cdn/audio"}]}}""")
         val result = dashStream(data,80)!!
         assertEquals(80,result.quality)
         assertEquals(listOf(120,80,64),result.options)
-        assertEquals("https://cdn/avc",result.url)
+        assertEquals("https://cdn/hevc",result.url)
         assertEquals("https://cdn/audio",result.audio)
         assertEquals(1080,result.height)
         assertEquals(120,dashStream(data,127)?.quality)

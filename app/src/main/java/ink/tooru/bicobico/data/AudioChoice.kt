@@ -59,15 +59,7 @@ internal fun Stream.audioLabel(quality: AudioQuality): String {
     return if (bitrate >= 1000) "${quality.label} · ${bitrate/1000} kbps" else quality.label
 }
 
-internal fun Stream.audioStatus(preferred: AudioQuality, ready: Boolean): String {
-    val current = playingAudio ?: return "当前片源为合并音轨，不能单独切换"
-    val label = audioLabel(current)
-    if (!ready) return "正在加载音轨 · $label"
-    val reason = when {
-        preferred == AudioQuality.AUTO || preferred == current -> ""
-        preferred in unsupportedAudio -> "设备不支持${preferred.label}解码，"
-        preferred !in audioOptions -> "片源未提供${preferred.label}，"
-        else -> "已回退，"
-    }
-    return "${reason}当前音轨 · $label"
+internal fun Stream.audioStatus(ready: Boolean): String {
+    val label = playingAudio?.let { audioLabel(it) } ?: "合并音轨"
+    return if (ready) "当前音轨 · $label" else "正在加载音轨 · $label"
 }

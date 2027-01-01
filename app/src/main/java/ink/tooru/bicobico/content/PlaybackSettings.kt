@@ -680,7 +680,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     val qualityHint = when {
                         stream == null -> "正在获取音轨"
                         p?.error != null -> "音轨加载中断，等待恢复播放"
-                        else -> stream.audioStatus(opts.audioQuality,active)
+                        else -> stream.audioStatus(active)
                     }
                     if (stream != null && stream.audioTracks.isNotEmpty()) {
                         DropdownSetting("音频质量",stream.audioSelection(opts.audioQuality),

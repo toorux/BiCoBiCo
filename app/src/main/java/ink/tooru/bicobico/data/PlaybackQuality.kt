@@ -111,6 +111,22 @@ internal fun deviceSupports(track: JSONObject): Boolean {
     } catch (_: RuntimeException) { true } // Let the player decide when a vendor cannot report capabilities.
 }
 
+internal enum class VideoCodec(val id: Int, val label: String) {
+    HEVC(12,"HEVC"), AVC(7,"AVC"), AV1(13,"AV1");
+
+    companion object {
+        fun fromId(id: Int) = entries.firstOrNull { it.id == id }
+    }
+}
+
+// Keep DASH quality order (including HDR/Dolby exclusions) and exhaust each tier before downgrading.
+internal fun List<Stream>.preferCodec(preferred: VideoCodec?): List<Stream> {
+    if (preferred == null || size < 2) return this
+    return groupBy { it.quality }.values.flatMap { tier ->
+        tier.sortedBy { it.codecId != preferred.id }
+    }
+}
+
 internal fun dashChoices(data: JSONObject, requested: Int, extra: JSONObject? = null,
                          supported: (JSONObject) -> Boolean = { true }): List<Stream> {
     val sources = listOfNotNull(data,extra).filter { it.usableFormats() }
@@ -130,7 +146,7 @@ internal fun dashChoices(data: JSONObject, requested: Int, extra: JSONObject? = 
     }.filterValues { it.isNotBlank() }
     return order.flatMap { q ->
         videos.filter { it.optInt("id") == q }.sortedBy {
-            when (it.optInt("codecid")) { 7 -> 0; 12 -> 1; else -> 2 }
+            VideoCodec.fromId(it.optInt("codecid"))?.ordinal ?: Int.MAX_VALUE
         }.map { track ->
             Stream(track.mediaUrl(),q,options,0,audio.url,track.optInt("width"),track.optInt("height"),
                 labels,track.backups(),audio.backups,codecId = track.optInt("codecid"),

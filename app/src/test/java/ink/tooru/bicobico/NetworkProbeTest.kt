@@ -2,6 +2,7 @@ package ink.tooru.bicobico.platform
 
 import ink.tooru.bicobico.data.DiagnosticRow
 import ink.tooru.bicobico.data.Metric
+import ink.tooru.bicobico.data.VideoCodec
 import ink.tooru.bicobico.player.CdnSample
 import ink.tooru.bicobico.player.Mirror
 import java.io.ByteArrayOutputStream
@@ -22,10 +23,12 @@ class NetworkProbeTest {
             calls.add(it)
             if (it == "https://a.bilivideo.com/avc") CdnSample(403) else CdnSample(206,30,1200000)
         }
-        assertEquals(listOf<Long>(403,206,1,80,7,206,206,403,206,206,-1,206,-7),result.take(13))
+        assertEquals(listOf<Long>(206,-1,1,80,12,206,206,403,206,206,-1,206,-7),result.take(13))
         assertEquals(List(3) { listOf(-7L,-1L,-1L) }.flatten(),result.drop(13))
         assertEquals(6,calls.size)
         assertEquals(6,calls.distinct().size)
+        val manual = dashResults(data,80,VideoCodec.AVC) { CdnSample(206) }
+        assertEquals(7L,manual[4])
         val report = ProbeResult(DiagnosticRow(1,"PROBE",List(53) { -1L }+result))
         assertTrue(report.details.contains("音频轨" to "主 正常 · 备 正常"))
         assertTrue(report.details.contains("AVC" to "主 HTTP 403 · 备 正常"))

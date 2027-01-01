@@ -55,10 +55,12 @@ class AudioProcessingTest {
         assertEquals(listOf(AudioQuality.AUTO,AudioQuality.HIGH),stream.audioOptions)
         assertEquals(AudioQuality.AUTO,stream.audioSelection(AudioQuality.DOLBY))
         assertEquals(AudioQuality.HIGH,stream.audioSelection(AudioQuality.HIGH))
-        assertTrue(stream.audioStatus(AudioQuality.HI_RES,true).contains("片源未提供"))
-        assertTrue(stream.audioStatus(AudioQuality.DOLBY,true).contains("设备不支持"))
-        assertEquals("正在加载音轨 · 高品质 · 192 kbps",stream.audioStatus(AudioQuality.AUTO,false))
-        assertEquals("当前音轨 · 高品质 · 192 kbps",stream.audioStatus(AudioQuality.AUTO,true))
+        for (preference in AudioQuality.entries) {
+            val selected = stream.selectAudio(preference)
+            assertEquals("正在加载音轨 · 高品质 · 192 kbps",selected.audioStatus(false))
+            assertEquals("当前音轨 · 高品质 · 192 kbps",selected.audioStatus(true))
+        }
+        assertEquals("当前音轨 · 合并音轨",stream.copy(audio = null).audioStatus(true))
         assertEquals(stream.selectAudio(AudioQuality.HIGH),stream.selectAudio(AudioQuality.AUTO))
     }
 

@@ -82,6 +82,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
     val resolutionKey = if (source.live) "liveResolution" else "resolution"
     var quality by remember { mutableIntStateOf(prefs.getInt(resolutionKey,if (source.live) 10000 else 80)) }
     var trackOptions by remember { mutableStateOf(emptyList<Int>()) }
+    var preferredCodec by remember(prefs) { mutableStateOf(VideoCodec.fromId(prefs.getInt("videoCodec",0))) }
+    var videoTracks by remember { mutableStateOf(emptyList<Stream>()) }
     var remaining by remember { mutableStateOf(emptyList<Stream>()) }
     var previousMarks by remember { mutableStateOf(emptyList<VideoMark>()) }
     var previousQuality by remember { mutableIntStateOf(0) }
@@ -329,6 +331,19 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             fallback = true
         }
     }
+    fun switchCodec(next: VideoCodec?) {
+        if (input == null || input.audio == null || source.live) return
+        val choices = videoTracks.dropWhile { it.quality != input.quality }.preferCodec(next)
+        val target = choices.firstOrNull() ?: return
+        preferredCodec = next
+        prefs.edit().putInt("videoCodec",next?.id ?: 0).apply()
+        if (target.codecId == input.codecId) return
+        preservePlayback()
+        lastRefresh = null
+        remaining = choices.drop(1)
+        stream = target.copy(options = input.options)
+        qualityNotice = ""
+    }
     fun switchQuality(next: AudioQuality) {
         val selected = stream?.selectAudio(next)
         val target = selected?.playingAudio
@@ -463,11 +478,13 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             }
             session.recordAddressRefresh()
             try {
-                val choices = Bili.playback(clip,input.quality,account).tracks
+                val tracks = Bili.playback(clip,input.quality,account).tracks
+                val choices = tracks.preferCodec(preferredCodec)
                     .map { it.selectAudio(opts.audioQuality,standardOnly) }
                 val fresh = refreshedTrack(input,choices)
                 if (fresh != null) {
                     lastRefresh = android.os.SystemClock.elapsedRealtime()
+                    videoTracks = tracks
                     remaining = choices.dropWhile { it !== fresh }.drop(1)
                     stream = fresh.copy(options = (input.options + fresh.options).distinct())
                     refreshRevision++
@@ -537,6 +554,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         previousMarks = emptyList()
         previousQuality = 0
         trackOptions = emptyList()
+        videoTracks = emptyList()
         stream = null; progressive = false; fallback = source.live; quality = q; attempt++
         if (source.live && session?.error != null) detail = null
         if (detail == null) reload++
@@ -554,7 +572,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         streamError = null
         try {
             val sources = Bili.playback(c,change ?: quality,account,progressive,previousMarks)
-            val loaded = sources.tracks.first()
+            val choices = sources.tracks.preferCodec(preferredCodec)
+            val loaded = choices.first()
             if (change != null) {
                 pendingQuality = null
                 // Keep the old stream running until the new URL is available. Sample the
@@ -573,7 +592,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     qualityNotice = "已从 ${timeLabel(it/1000)} 继续播放"
                 }
             }
-            remaining = sources.tracks.drop(1)
+            videoTracks = sources.tracks
+            remaining = choices.drop(1)
             if (loaded.audio != null) trackOptions = loaded.options
             stream = loaded.copy(options = (loaded.options + trackOptions).distinct())
             if (c.live && attempt > 0 && loaded.quality != quality)
@@ -1152,6 +1172,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 },
                 settingsContent = settingsContent,subtitles = subtitles,navigation = navigationButtons,opts = opts,
                 input = input,qualityReady = pendingQuality == null,changeAudio = ::switchQuality,
+                videoTracks = videoTracks,preferredCodec = preferredCodec,changeCodec = ::switchCodec,
                 changeQuality = { q ->
                     if (immersive && !progressive) {
                         pendingQuality = q

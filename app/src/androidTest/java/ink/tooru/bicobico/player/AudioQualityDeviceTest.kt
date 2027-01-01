@@ -115,12 +115,12 @@ class AudioQualityDeviceTest {
         for (q in stream.audioOptions) {
             val selected = stream.selectAudio(q)
             assertEquals(q,selected.audioSelection(q))
-            assertTrue(selected.audioStatus(q,false).contains("正在加载"))
-            assertTrue(selected.audioStatus(q,true).contains("当前音轨"))
+            assertTrue(selected.audioStatus(false).startsWith("正在加载"))
+            assertTrue(selected.audioStatus(true).startsWith("当前音轨"))
         }
         for (q in stream.unsupportedAudio) {
             assertFalse(q in stream.audioOptions)
-            assertTrue(stream.selectAudio(q).audioStatus(q,true).contains("设备不支持"))
+            assertTrue(stream.selectAudio(q).audioStatus(true).startsWith("当前音轨"))
         }
         assertNotEquals(stream.selectAudio(AudioQuality.HIGH).audio,stream.selectAudio(AudioQuality.NORMAL).audio)
     }

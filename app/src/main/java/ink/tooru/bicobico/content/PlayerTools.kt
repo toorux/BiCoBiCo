@@ -20,6 +20,7 @@ import com.pico.spatial.ui.design.menu.Menu
 import com.pico.spatial.ui.design.menu.rememberMenuPositionProvider
 import com.pico.spatial.ui.design.windows.popup.*
 import ink.tooru.bicobico.data.Stream
+import ink.tooru.bicobico.data.VideoCodec
 import ink.tooru.bicobico.data.AudioQuality
 import ink.tooru.bicobico.data.audioOptions
 import ink.tooru.bicobico.data.audioSelection
@@ -228,6 +229,7 @@ internal fun PlayerTools(
     toggleSettings: () -> Unit, openShortcuts: () -> Unit, settingsContent: @Composable () -> Unit,
     subtitles: SubtitleState, navigation: PlayerNavigation?, opts: PlaybackOptions,
     input: Stream?, qualityReady: Boolean, changeAudio: (AudioQuality) -> Unit, changeQuality: (Int) -> Unit,
+    videoTracks: List<Stream>, preferredCodec: VideoCodec?, changeCodec: (VideoCodec?) -> Unit,
     stereo: Boolean, changeStereo: (Boolean) -> Unit, formatSelected: Boolean,
     formatMenu: @Composable (() -> Unit) -> Unit, videoSpeed: VideoSpeed,
     panorama: PanoramaControls?, loading: Boolean
@@ -273,7 +275,8 @@ internal fun PlayerTools(
             when (action) {
                 FORMAT -> formatMenu(dismiss)
                 PACKING -> PackingPopup(requireNotNull(panorama),dismiss)
-                QUALITY -> if (input != null) QualityPopup(input,active,live,opts.audioQuality,changeAudio,changeQuality,dismiss)
+                QUALITY -> if (input != null) QualityPopup(input,active,live,opts.audioQuality,changeAudio,changeQuality,
+                    videoTracks,preferredCodec,changeCodec,dismiss)
                 VOLUME -> if (p != null) VolumePopup(p,dismiss)
                 SPEED -> if (p != null) SpeedPopup(p,videoSpeed,dismiss)
                 STEREO -> StereoPopup(active,stereo,opts,layout.windowWidth < 432,dismiss,changeStereo)
@@ -748,7 +751,9 @@ internal fun qualityIcon(input: Stream?, live: Boolean = false): Int {
 
 @Composable
 private fun QualityPopup(input: Stream, active: Boolean, live: Boolean, preferredAudio: AudioQuality,
-                         changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit, dismiss: () -> Unit) {
+                         changeAudio: (AudioQuality) -> Unit, change: (Int) -> Unit,
+                         videoTracks: List<Stream>, preferredCodec: VideoCodec?,
+                         changeCodec: (VideoCodec?) -> Unit, dismiss: () -> Unit) {
     val quality = input.quality
     PlayerMenu(positionProvider = playerPopupPosition(),onDismissRequest = dismiss) {
         Row(Modifier.heightIn(max = 332.dp).height(IntrinsicSize.Min)) {
@@ -761,8 +766,31 @@ private fun QualityPopup(input: Stream, active: Boolean, live: Boolean, preferre
                 }
             }
             if (!live) {
-                Spacer(Modifier.padding(horizontal = 6.dp,vertical = 8.dp).width(1.dp)
-                    .fillMaxHeight().background(Color.White.copy(alpha = .16f)))
+                val codecs = videoTracks.filter { it.quality == quality }.mapNotNull { VideoCodec.fromId(it.codecId) }
+                if (input.audio != null && codecs.isNotEmpty()) {
+                    QualityDivider()
+                    QualityColumn("解码器",132) {
+                        Choice("自动",preferredCodec == null,compact = true) {
+                            dismiss()
+                            if (preferredCodec != null) changeCodec(null)
+                        }
+                        codecs.forEach { codec ->
+                            Choice(codec.label,codec == preferredCodec,compact = true) {
+                                dismiss()
+                                if (codec != preferredCodec || codec.id != input.codecId) changeCodec(codec)
+                            }
+                        }
+                        val current = VideoCodec.fromId(input.codecId)
+                        if (current != null) {
+                            Text("当前 · ${current.label}",Modifier.padding(10.dp,8.dp),color = secondary,fontSize = 13.sp)
+                        }
+                        if (preferredCodec != null && preferredCodec !in codecs) {
+                            Text("${preferredCodec.label} 此档不可用",Modifier.padding(horizontal = 10.dp),
+                                color = secondary,fontSize = 13.sp)
+                        }
+                    }
+                }
+                QualityDivider()
                 QualityColumn("音质") {
                     if (input.audioTracks.isNotEmpty()) {
                         val selected = input.audioSelection(preferredAudio)
@@ -773,7 +801,7 @@ private fun QualityPopup(input: Stream, active: Boolean, live: Boolean, preferre
                             }
                         }
                     }
-                    Text(input.audioStatus(preferredAudio,active),Modifier.padding(10.dp,8.dp),
+                    Text(input.audioStatus(active),Modifier.padding(10.dp,8.dp),
                         color = secondary,fontSize = 13.sp)
                 }
             }
@@ -782,8 +810,14 @@ private fun QualityPopup(input: Stream, active: Boolean, live: Boolean, preferre
 }
 
 @Composable
-private fun QualityColumn(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.width(176.dp)) {
+private fun QualityDivider() {
+    Spacer(Modifier.padding(horizontal = 6.dp,vertical = 8.dp).width(1.dp)
+        .fillMaxHeight().background(Color.White.copy(alpha = .16f)))
+}
+
+@Composable
+private fun QualityColumn(title: String, width: Int = 176, content: @Composable () -> Unit) {
+    Column(Modifier.width(width.dp)) {
         Text(title,Modifier.padding(10.dp,6.dp),color = secondary,fontSize = 14.sp,fontWeight = FontWeight.Bold)
         Column(Modifier.verticalScroll(rememberScrollState())) { content() }
     }

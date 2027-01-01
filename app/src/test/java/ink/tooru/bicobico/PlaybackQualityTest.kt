@@ -15,6 +15,18 @@ class PlaybackQualityTest {
 
     private fun account(status: Int) = profile(JSONObject("""{"mid":1,"isLogin":true,"vipStatus":$status}"""))
 
+    @Test fun codecPreferenceNeverTradesResolutionForCodec() {
+        val data = formats(120 to 7,120 to 12,80 to 13,80 to 7,80 to 12)
+        val tracks = dashChoices(data,120)
+        assertEquals(listOf(12,7,12,7,13),tracks.preferCodec(null).map { it.codecId })
+        assertEquals(listOf(7,12,7,12,13),tracks.preferCodec(VideoCodec.AVC).map { it.codecId })
+        val av1 = tracks.preferCodec(VideoCodec.AV1)
+        assertEquals(listOf(120,120,80,80,80),av1.map { it.quality })
+        assertEquals(listOf(12,7,13,12,7),av1.map { it.codecId })
+        val filtered = dashChoices(data,120) { it.optInt("codecid") != 12 }
+        assertEquals(listOf(7,7,13),filtered.preferCodec(VideoCodec.HEVC).map { it.codecId })
+    }
+
     @Test fun membershipOnlyRestrictsMissingTracks() {
         val data = formats(64 to 7)
         assertEquals(QualityReason.LOGIN,data.restriction(120,null))
