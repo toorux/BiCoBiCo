@@ -1,6 +1,9 @@
 package ink.tooru.bicobico.content
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.*
 import com.pico.spatial.ui.input.pointer.InteractionModality
 import com.pico.spatial.ui.platform.HandController
@@ -10,6 +13,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GestureWheelTest {
+    @Test fun teachingCardTracksThePanelAndFlipsAtWindowEdges() {
+        val area = IntSize(900,500)
+        val card = IntSize(320,110)
+        fun place(rect: Rect, side: Boolean) = guideCardPosition(area,rect,card,12,side)
+        assertEquals(IntOffset(562,195),place(Rect(350f,150f,550f,350f),true))
+        assertEquals(IntOffset(368,0),place(Rect(700f,0f,900f,100f),true))
+        assertEquals(IntOffset(290,288),place(Rect(314f,224f,586f,276f),false))
+        assertEquals(IntOffset(290,278),place(Rect(314f,400f,586f,490f),false))
+        assertEquals(IntOffset(0,412),guideCardPosition(IntSize(320,640),
+            Rect(60f,200f,260f,400f),card,12,true))
+    }
+
+    @Test fun teachingArrowsFollowAvailableChoicesThenSwitchToTheAdjustmentAxis() {
+        fun angles(action: WheelAction?, live: Boolean = false) =
+            guideDirections(action,live).map { it.angle }.toSet()
+        val horizontal = setOf(0f,180f)
+        val vertical = setOf(90f,270f)
+        assertEquals(horizontal + vertical,angles(null))
+        assertEquals(horizontal,angles(null,live = true))
+        assertEquals(vertical,angles(WheelAction.BRIGHTNESS))
+        assertEquals(vertical,angles(WheelAction.VOLUME,live = true))
+        assertEquals(horizontal,angles(WheelAction.SEEK))
+        assertEquals(horizontal,angles(WheelAction.SPEED))
+    }
+
+    @Test fun teachingUsesTheEntryDeviceAndCanSwitchDuringPractice() {
+        val input = GuideInput()
+        input.observe(InteractionModality.Controller)
+        val guide = WheelGuide(input)
+        input.observe(InteractionModality.Unknown)
+        input.observe(InteractionModality.Pointer)
+        assertTrue(guide.hint(false).contains("扳机"))
+        guide.opened()
+        guide.locked(WheelAction.VOLUME)
+        guide.adjusted()
+        assertTrue(guide.hint(false).contains("松开扳机"))
+        guide.released(false)
+        for (hand in listOf(InteractionModality.GazeHand,InteractionModality.HeadHand,InteractionModality.Hand)) {
+            input.observe(hand)
+            assertTrue(guide.hint(false).contains("捏住"))
+            input.observe(InteractionModality.Controller)
+            assertTrue(guide.hint(false).contains("扳机"))
+        }
+        assertEquals(GuideStep.HOLD,guide.step)
+    }
+
     @Test fun handPinchesAndFingerFallbackGetTheGuardButControllersAndMouseDoNot() {
         assertTrue(isHandPinch(InteractionModality.GazeHand,PointerType.Touch))
         assertTrue(isHandPinch(InteractionModality.HeadHand,PointerType.Unknown))
@@ -88,8 +137,7 @@ class GestureWheelTest {
         for (action in WheelAction.entries) {
             val guide = WheelGuide()
             assertEquals(GuideStep.HOLD,guide.step)
-            guide.opened(true)
-            assertTrue(guide.above)
+            guide.opened()
             assertEquals(GuideStep.DIRECTION,guide.step)
             guide.locked(action)
             assertEquals(GuideStep.ADJUST,guide.step)
@@ -103,9 +151,9 @@ class GestureWheelTest {
             assertEquals(GuideStep.RELEASE,guide.step)
             guide.released(true)
             assertEquals(GuideStep.PRACTICE,guide.step)
-            assertFalse(guide.above)
+            assertNull(guide.panelBounds)
             assertNull(guide.action)
-            guide.opened(false)
+            guide.opened()
             guide.released(false)
             assertEquals(GuideStep.PRACTICE,guide.step)
         }
@@ -113,16 +161,16 @@ class GestureWheelTest {
 
     @Test fun incompleteOrCancelledPracticeDoesNotCountAndLiveShowsOnlyAvailableDirections() {
         val guide = WheelGuide()
-        guide.opened(false)
+        guide.opened()
         assertTrue(guide.hint(true).contains("向左选亮度"))
         assertTrue(guide.hint(true).contains("向右选音量"))
         guide.released(true)
         assertEquals(GuideStep.HOLD,guide.step)
-        guide.opened(false)
+        guide.opened()
         guide.locked(WheelAction.VOLUME)
         guide.released(true)
         assertEquals(GuideStep.HOLD,guide.step)
-        guide.opened(false)
+        guide.opened()
         guide.locked(WheelAction.VOLUME)
         guide.adjusted()
         guide.released(false)

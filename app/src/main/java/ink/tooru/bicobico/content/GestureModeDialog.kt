@@ -34,9 +34,9 @@ import ink.tooru.bicobico.R
 internal enum class GestureGuidePage { CHOOSE, SETTINGS, PRACTICE }
 
 @Composable
-internal fun GestureModeDialog(page: GestureGuidePage, choose: (GestureMode) -> Unit, resume: () -> Unit) {
+internal fun GestureModeDialog(page: GestureGuidePage, input: GuideInput, choose: (GestureMode) -> Unit, resume: () -> Unit) {
     BasicAlertDialog(onDismissRequest = resume) {
-        BoxWithConstraints(Modifier.width(448.dp).themeSurface()) {
+        BoxWithConstraints(Modifier.width(448.dp).observeGuideInput(input).themeSurface()) {
             // Portrait video limits the dialog width even when the headset display is wide.
             val compact = maxWidth < 400.dp * LocalDensity.current.fontScale
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(

@@ -236,7 +236,7 @@ internal fun wheelOverlayStart(press: Float, extent: Int, diameter: Int, overlay
 }
 
 @Composable
-internal fun GestureWheel(delta: Offset, distance: WheelDistance, live: Boolean) {
+internal fun GestureWheel(delta: Offset, distance: WheelDistance, live: Boolean, teaching: Boolean) {
     val accent = pink
     val label = primary
     val highlight = if (delta != Offset.Zero)
@@ -259,7 +259,9 @@ internal fun GestureWheel(delta: Offset, distance: WheelDistance, live: Boolean)
                 drawCircle(accent,4.dp.toPx(),origin+delta*(11.dp.toPx()/maxOf(limit,length)))
             } else drawCircle(label.copy(alpha=.48f),3.dp.toPx(),origin)
         }
+        if (teaching) WheelDirectionArrows(live,highlight)
         for (item in WheelAction.entries) {
+            if (teaching && !item.available(live)) continue
             val d = 60.dp
             val x = when(item) { WheelAction.BRIGHTNESS -> -d; WheelAction.VOLUME -> d; else -> 0.dp }
             val y = when(item) { WheelAction.SPEED -> -d; WheelAction.SEEK -> d; else -> 0.dp }

@@ -805,9 +805,9 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
         detailPage = page
         if (focused) panels.focusSettings = open else panels.settingsOpen = open
     }
-    var guideToken by remember(session,opts) { mutableStateOf(WheelGuide()) }
+    var guideToken by remember(session,opts) { mutableStateOf(WheelGuide(opts.guideInput)) }
     fun practiceWheel() {
-        val next = WheelGuide()
+        val next = WheelGuide(opts.guideInput)
         if (session?.pauseForGuide(next,manual = true) == true) {
             guideToken = next
             if (opts.guidePage == GestureGuidePage.CHOOSE) opts.chooseGestureMode(GestureMode.WHEEL)
@@ -1092,7 +1092,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                     if (guide != null) {
                         val resume = { session.inputBlurred(guide) }
                         if (practice != null) WheelGuideMenu(practice,session.live,session.playRequested,resume)
-                        else GestureModeDialog(opts.guidePage,opts::chooseGestureMode,resume)
+                        else GestureModeDialog(opts.guidePage,guide.input,opts::chooseGestureMode,resume)
                     }
                 }
             }

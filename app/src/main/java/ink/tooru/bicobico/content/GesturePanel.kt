@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +90,7 @@ internal fun rememberVideoFrost(player: Playback): State<VideoFrost?> =
 @Composable
 internal fun GestureGlass(picture: Rect, press: Offset?, panel: GesturePanel,
                           distance: WheelDistance, live: Boolean, preview: Bitmap?, chapter: String?,
-                          frost: State<VideoFrost?>) {
+                          frost: State<VideoFrost?>, guide: WheelGuide?) {
     val playerView = LocalView.current
     val size = when (panel) {
         is GesturePanel.Wheel -> DpSize(wheelDiameter,wheelDiameter)
@@ -105,6 +106,13 @@ internal fun GestureGlass(picture: Rect, press: Offset?, panel: GesturePanel,
         val x = wheelOverlayStart(anchor.x,picture.width.roundToInt(),diameter,size.width.roundToPx())
         val y = wheelOverlayStart(anchor.y,picture.height.roundToInt(),diameter,size.height.roundToPx())
         IntOffset(x,y)
+    }
+    if (guide != null) {
+        // The video and the teaching overlay share a center, including in portrait windows.
+        val bounds = with(LocalDensity.current) {
+            Rect(Offset(origin.x-picture.width/2,origin.y-picture.height/2),size.toSize())
+        }
+        SideEffect { guide.panelBounds = bounds }
     }
     val offset = with(LocalDensity.current) {
         DpOffset3D((picture.left+origin.x).toDp(),(picture.top+origin.y).toDp(),24.dp)
@@ -129,7 +137,7 @@ internal fun GestureGlass(picture: Rect, press: Offset?, panel: GesturePanel,
             drawImage(frame.colors.asImageBitmap(),dstOffset = topLeft-origin,dstSize = IntSize(w,h),alpha = .53f)
         }.playerBarGlass(shape),contentAlignment = Alignment.Center) {
             when (panel) {
-                is GesturePanel.Wheel -> GestureWheel(panel.delta,distance,live)
+                is GesturePanel.Wheel -> GestureWheel(panel.delta,distance,live,guide != null)
                 is GesturePanel.Speed -> SpeedStops(panel.selected)
                 is GesturePanel.Level -> LevelMeter(panel)
                 is GesturePanel.Seek -> SeekMeter(panel,preview,chapter)

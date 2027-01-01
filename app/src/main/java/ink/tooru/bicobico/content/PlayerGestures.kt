@@ -104,6 +104,7 @@ internal data class DanmakuStyle(
 }
 
 internal class PlaybackOptions(private val prefs: android.content.SharedPreferences) {
+    val guideInput = GuideInput()
     var gestures by mutableStateOf(GestureSettings.read(prefs))
         private set
 
@@ -529,7 +530,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                             adjusting = true
                             panel = GesturePanel.Wheel(Offset.Zero)
                             wheelCenter = down.position
-                            guide?.opened(down.position.y >= size.height / 2f)
+                            guide?.opened()
                         }
                         return@launch
                     }
@@ -731,7 +732,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
             if (shown != null && !picture.isEmpty) {
                 val chapter = (shown as? GesturePanel.Seek)?.let { chapters.chapterAt(it.position)?.title }
                 GestureGlass(picture,if (timeline == null) wheelCenter else null,shown,settings.distance,p.live,
-                    if (target != null) preview else null,chapter,rememberVideoFrost(p))
+                    if (target != null) preview else null,chapter,rememberVideoFrost(p),guide = guide)
             } else if (feedback.isNotEmpty()) {
                 Text(feedback,Modifier.background(Color.Black.copy(.75f),RoundedCornerShape(17.dp)).padding(14.dp,9.dp),
                     color = Color.White,fontSize = 17.sp)

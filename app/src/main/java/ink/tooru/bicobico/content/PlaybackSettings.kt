@@ -788,7 +788,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     }) { opts.changeGestures(gestures.copy(distance = it)) }
                     if (practiceWheel != null) {
                         Separator()
-                        Row(Modifier.fillMaxWidth().height(49.dp).target(practiceWheel).padding(horizontal = 4.dp),
+                        Row(Modifier.fillMaxWidth().height(49.dp).observeGuideInput(opts.guideInput).target(practiceWheel).padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text("轮盘教学",Modifier.weight(1f),color = primary,fontSize = 16.sp)
                             Box(Modifier.rotate(-90f)) { DropdownArrow(false) }
