@@ -307,6 +307,27 @@ internal fun hoverOnly(changes: List<PointerInputChange>) =
 internal fun canvasReleased(type: PointerEventType, change: PointerInputChange) =
     type == PointerEventType.Release && change.changedToUp()
 
+// B3110 changes the trigger's finger stream to a mouse stream by sending
+// CANCEL followed by SCROLL. The original pointer won't receive an UP.
+internal class ControllerWheelStream {
+    private var deadline: Long? = null
+    var scrolling = false
+        private set
+    fun remaining(now: Long) = deadline?.let { (it - now).coerceAtLeast(0L) }
+
+    fun cancelled(controller: HandController, open: Boolean, now: Long): Boolean {
+        if (!open || !usesWheelHaptics(controller)) return false
+        deadline = now + 160L
+        return true
+    }
+
+    fun scroll(now: Long) {
+        if (deadline == null) return
+        scrolling = true
+        deadline = now + 3000L
+    }
+}
+
 internal fun isHandPinch(modality: InteractionModality, type: PointerType) = when (modality) {
     InteractionModality.GazeHand, InteractionModality.HeadHand, InteractionModality.Hand -> true
     // Some builds deliver gaze pinches as ordinary Android finger events.
@@ -314,12 +335,17 @@ internal fun isHandPinch(modality: InteractionModality, type: PointerType) = whe
     else -> false
 }
 
-internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean): PointerInputChange {
+internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean,
+        onScroll: (PointerInputChange) -> Unit = {}): PointerInputChange {
     // In practice the only interactive controls are outside this subtree. Capture
     // the initial pinch before SpatialView can consume it. Normally let links go first.
     val pass = if (practicing) PointerEventPass.Initial else PointerEventPass.Main
     while (true) {
         val event = awaitPointerEvent(pass)
+        if (event.type == PointerEventType.Scroll) {
+            event.changes.filterNot { it.isConsumed }.forEach(onScroll)
+            continue
+        }
         val down = canvasDown(event.changes) ?: continue
         if (down.type != PointerType.Mouse || !event.buttons.isSecondaryPressed) return down
     }
@@ -418,6 +444,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
     val haptics = LocalHandControllerHaptic.current
     val sounds = rememberWheelSound(wheelMode && !locked && !panorama)
     var adjusting by remember { mutableStateOf(false) }
+    val shortcuts = remember(p) { StickSteps() }
     var shots by remember(clip.cid) { mutableStateOf<Shots?>(null) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     val scope = rememberCoroutineScope()
@@ -469,25 +496,31 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
             role = Role.Button
             if (!locked) videoActions(p,bar)
         }
-        .pointerInput(p,locked,wheelMode) {
-            if (locked || wheelMode) return@pointerInput
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.type == PointerEventType.Scroll) event.changes.forEach { change ->
-                        val left = change.position.x < size.width/2
-                        adjust(left,(if (left) options.brightness else p.volume)-change.scrollDelta.y.coerceIn(-1f,1f)*.05f)
-                        change.consume()
-                    }
-                }
-            }
-        }
         .pointerInput(p,locked,bar,settings,clip.key,haptics,sounds,guide) {
             if (locked) return@pointerInput
             var lastTap = -1000L
             var lastPoint = androidx.compose.ui.geometry.Offset.Zero
             awaitEachGesture {
-                val down = awaitCanvasDown(guide != null)
+                val down = awaitCanvasDown(guide != null) { change ->
+                    val scroll = change.scrollDelta
+                    if (adjusting || panel is GesturePanel.Wheel) {
+                        shortcuts.suppressUntilIdle(change.uptimeMillis)
+                        change.consume()
+                    } else if (guide == null && scroll.isFinite) {
+                        val shortcut = shortcuts.read(scroll,change.uptimeMillis,300L)
+                        if (abs(scroll.x) > abs(scroll.y)) {
+                            if (!p.live && p.duration > 0 && p.previewMs == null && shortcut != null) {
+                                panel = null
+                                p.seek(p.position + if (scroll.x > 0) 10000L else -10000L)
+                            }
+                            change.consume()
+                        } else if (!wheelMode && scroll.y != 0f) {
+                            val left = change.position.x < size.width/2
+                            adjust(left,(if (left) options.brightness else p.volume)-scroll.y.coerceIn(-1f,1f)*.05f)
+                            change.consume()
+                        }
+                    }
+                }
                 panel = null
                 wheelCenter = null
                 feedback = ""
@@ -504,8 +537,9 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     PinchSeek(5.dp.toPx()) else null
                 val left = down.position.x < size.width/2
                 val base = if (left) options.brightness else p.volume
+                val controller = down.interactionKindExtra.toHandController()
+                val stream = ControllerWheelStream()
                 val wheel = if (wheelMode) {
-                    val controller = down.interactionKindExtra.toHandController()
                     WheelPress(maxOf(slop,12.dp.toPx()),settings.distance.dp.dp.toPx(),p.live,density) { cue ->
                         android.util.Log.i("WheelSound","cue=$cue controller=$controller")
                         if (usesWheelHaptics(controller)) {
@@ -550,17 +584,40 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                 }
                 try {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (hoverOnly(event.changes)) continue
-                        val step = event.changes.firstOrNull { it.id == activeDown.id && (it.pressed || it.previousPressed) } ?: break
-                        if (event.changes.any { it.id != activeDown.id && it.pressed }) {
-                            android.util.Log.d("BiCoBiCo","Video gesture cancelled: multiple pointers")
+                        val timeout = stream.remaining(android.os.SystemClock.uptimeMillis())
+                        val event = if (timeout == null) awaitPointerEvent(PointerEventPass.Initial)
+                            else withTimeoutOrNull(timeout) { awaitPointerEvent(PointerEventPass.Initial) }
+                        if (event == null || (stream.scrolling && event.type == PointerEventType.Enter)) {
+                            released = stream.scrolling
+                            val previewTarget = target
+                            if (released && wheel?.action == WheelAction.SEEK && previewTarget != null) {
+                                p.seek(previewTarget,origin = initial,
+                                    gestureMs = android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
+                            }
+                            break
+                        }
+                        val scroll = event.type == PointerEventType.Scroll
+                        val prior = wheel?.action
+                        val step = if (scroll) {
+                            val packet = event.changes.firstOrNull { !it.isConsumed } ?: continue
+                            stream.scroll(android.os.SystemClock.uptimeMillis())
+                            shortcuts.suppressUntilIdle(packet.uptimeMillis)
+                            packet.consume()
+                            packet
+                        } else {
+                            if (hoverOnly(event.changes)) continue
+                            event.changes.firstOrNull { it.id == activeDown.id && (it.pressed || it.previousPressed) } ?: break
+                        }
+                        if (scroll && wheel == null) continue
+                        if (!scroll && event.changes.any { it.id != activeDown.id && it.pressed }) {
+                            lastTap = -1000L
                             break
                         }
                         val delta = step.position - activeDown.position
-                        if (!step.pressed) {
+                        if (!scroll && !step.pressed) {
                             if (!canvasReleased(event.type,step)) {
                                 lastTap = -1000L
+                                if (stream.cancelled(controller,wheel?.open == true,android.os.SystemClock.uptimeMillis())) continue
                                 break
                             }
                             if (wheel?.action == WheelAction.SEEK && pinch != null && target != null &&
@@ -609,9 +666,10 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                         }
                         if (wheel != null) {
                             step.consume()
-                            if (!delta.isFinite) continue
-                            val prior = wheel.action
-                            val drag = wheel.move(delta)
+                            if (!scroll && (wheel.usingStick || !delta.isFinite)) continue
+                            val drag = if (scroll) {
+                                wheel.stick(step.scrollDelta,step.uptimeMillis,size.width,size.height) ?: continue
+                            } else wheel.move(delta)
                             if (wheel.cancelled) {
                                 press.cancel()
                                 lastTap = -1000L
@@ -633,9 +691,11 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                             when (action) {
                                 WheelAction.BRIGHTNESS, WheelAction.VOLUME -> {
                                     if (prior != null) {
-                                        adjust(action == WheelAction.BRIGHTNESS,level-drag.y/size.height*1.5f)
+                                        val brightness = action == WheelAction.BRIGHTNESS
+                                        adjust(brightness,level-drag.y/size.height*1.5f)
                                         val current = if (action == WheelAction.BRIGHTNESS) options.brightness else p.volume
                                         if (current != level) guide?.adjusted()
+                                        if (scroll) level = current + drag.y/size.height*1.5f
                                     } else panel = GesturePanel.Level(action,level)
                                 }
                                 WheelAction.SEEK -> if (p.duration > 0) {
@@ -685,7 +745,10 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     }
                 } finally {
                     press.cancel()
-                    if (wheel?.open == true) guide?.released(released)
+                    if (wheel?.open == true) {
+                        shortcuts.suppressUntilIdle(android.os.SystemClock.uptimeMillis())
+                        guide?.released(released)
+                    }
                     if (!released || panel is GesturePanel.Wheel || panel is GesturePanel.Speed) {
                         wheelCenter = null
                         panel = null

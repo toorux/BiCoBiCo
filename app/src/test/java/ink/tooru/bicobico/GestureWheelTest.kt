@@ -278,6 +278,89 @@ class GestureWheelTest {
 
     private fun press(live: Boolean = false) = WheelPress(10f,54f,live)
 
+    private fun WheelPress.stick(delta: Offset, now: Long) = stick(delta,now,1200,600)
+
+    @Test fun controllerCancelImmediatelyBeforeScrollKeepsTheOpenWheel() {
+        val wheel = press()
+        val stream = ControllerWheelStream()
+        assertFalse(stream.cancelled(HandController.Right,wheel.open,0))
+        wheel.hold()
+        assertFalse(stream.cancelled(HandController.Unknown,wheel.open,0))
+        assertNull(stream.remaining(0))
+        assertTrue(stream.cancelled(HandController.Right,wheel.open,1000))
+        assertFalse(stream.scrolling)
+        assertEquals(159L,stream.remaining(1001))
+        stream.scroll(1001)
+        assertTrue(stream.scrolling)
+        assertEquals(Offset.Zero,wheel.stick(Offset(1f,0f),1001))
+        assertEquals(WheelAction.VOLUME,wheel.action)
+        stream.scroll(1500)
+        assertEquals(Offset(0f,-20f),wheel.stick(Offset(0f,-1f),1500))
+        assertEquals(0L,stream.remaining(4500))
+    }
+
+    @Test fun stickSelectsOnceThenAdjustsWithoutMovingTheRay() {
+        val right = Offset(1f,0f)
+        val up = Offset(0f,-1f)
+        val wheel = press()
+        assertNull(wheel.stick(right,0))
+        wheel.hold()
+        assertEquals(Offset.Zero,wheel.stick(right,20))
+        assertEquals(WheelAction.VOLUME,wheel.action)
+        assertTrue(wheel.usingStick)
+        assertNull(wheel.stick(right,480))
+        assertEquals(Offset(0f,-20f),wheel.stick(up,500))
+        assertNull(wheel.stick(up,540))
+        assertEquals(Offset.Zero,wheel.stick(-up,560))
+        assertNull(wheel.stick(-right,600))
+        assertEquals(60000L,wheel.seekPosition(60000,180000,600f,1200))
+        assertEquals(WheelAction.VOLUME,wheel.action)
+        val live = press(true)
+        live.hold()
+        assertNull(live.stick(up,0))
+        assertNull(live.stick(-up,30))
+        assertNull(live.action)
+        assertEquals(Offset.Zero,live.stick(-right,60))
+        assertEquals(WheelAction.BRIGHTNESS,live.action)
+    }
+
+    @Test fun verticalStickSelectionDoesNotImmediatelyChangeSpeedOrSeek() {
+        val up = Offset(0f,-1f)
+        val speed = press()
+        speed.hold()
+        assertEquals(Offset.Zero,speed.stick(up,0))
+        assertEquals(WheelAction.SPEED,speed.action)
+        assertNull(speed.stick(up,20))
+        assertNull(speed.stick(up,250))
+        assertEquals(SpeedStop.TRIPLE,speed.selectSpeed(requireNotNull(speed.stick(Offset(1f,0f),300)).x))
+        val seek = press()
+        seek.hold()
+        assertEquals(Offset.Zero,seek.stick(-up,0))
+        assertEquals(WheelAction.SEEK,seek.action)
+        assertNull(seek.stick(up,100))
+        val hand = press()
+        hand.hold()
+        hand.move(Offset(0f,54f))
+        assertEquals(hand.move(Offset(-40f,54f)),seek.stick(Offset(-1f,0f),130))
+        val preview = seek.seekPosition(60000,180000,600f,1200)
+        assertEquals(hand.seekPosition(60000,180000,600f,1200),preview)
+        assertNotEquals(50000L,preview)
+    }
+
+    @Test fun repeatedScrollPacketsWaitBeforeRepeatingAndRearmAfterPause() {
+        val steps = StickSteps()
+        val right = Offset(1f,.1f)
+        assertNotNull(steps.read(right,0,300))
+        for (t in 50L..350L step 50L) assertNull(steps.read(right,t,300))
+        assertNotNull(steps.read(right,400,300))
+        assertNull(steps.read(right,500,300))
+        assertNotNull(steps.read(right,700,300))
+        assertNotNull(steps.read(-right,720,300))
+        steps.suppressUntilIdle(750)
+        for (t in 800L..1300L step 50L) assertNull(steps.read(right,t,300))
+        assertNotNull(steps.read(right,1500,300))
+    }
+
     @Test fun resumingAfterAnInterruptedSeekKeepsThePreviewAndDoesNotReopenTheWheel() {
         val cues = mutableListOf<WheelCue>()
         val wheel = WheelPress(10f,54f,false) { cues.add(it) }

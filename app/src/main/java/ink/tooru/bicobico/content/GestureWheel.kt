@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -59,6 +60,42 @@ internal fun wheelDirection(delta: Offset) = when {
 }
 
 internal enum class WheelCue { OPEN, LOCK, STEP }
+
+// Scroll packets have no guaranteed neutral event. A pause or a direction
+// change starts a new stroke. Holding repeats only after the initial delay.
+internal class StickSteps {
+    private var direction: WheelAction? = null
+    private var last = 0L
+    private var repeatAt = 0L
+    private var waitingForRelease = false
+
+    fun suppressUntilIdle(now: Long) {
+        waitingForRelease = true
+        last = now
+    }
+
+    fun read(delta: Offset, now: Long, interval: Long): WheelAction? {
+        if (!delta.isFinite) return null
+        if (delta == Offset.Zero) {
+            direction = null
+            waitingForRelease = false
+            return null
+        }
+        if (waitingForRelease) {
+            waitingForRelease = now - last < 180
+            last = now
+            if (waitingForRelease) return null
+            direction = null
+        }
+        val next = wheelDirection(delta)
+        val fresh = next != direction || now - last >= 180
+        last = now
+        direction = next
+        if (!fresh && now < repeatAt) return null
+        repeatAt = now + if (fresh) 400L else interval
+        return next
+    }
+}
 
 // Gaze-pinch tracking can report a normal UP in the middle of a stroke.
 // Count stillness from the last meaningful horizontal displacement, not
@@ -148,6 +185,52 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
         return fine + ((end - fine) * blend).toLong()
     }
 
+    var usingStick = false
+        private set
+    private val steps = StickSteps()
+
+    // Convert each stick stroke to a displacement from the same anchor as a hand drag.
+    fun stick(delta: Offset, now: Long, width: Int, height: Int): Offset? {
+        if (!open) return null
+        val direction = steps.read(delta,now,if (action == WheelAction.SPEED) 260L else 110L) ?: return null
+        val horizontal = direction == WheelAction.VOLUME || direction == WheelAction.BRIGHTNESS
+        val sign = if (direction == WheelAction.VOLUME || direction == WheelAction.SEEK) 1f else -1f
+        val displacement = when (action) {
+            null -> {
+                if (!direction.available(live)) return null
+                val reach = sign * maxOf(radius,13f*density)
+                if (horizontal) Offset(reach,0f) else Offset(0f,reach)
+            }
+            WheelAction.BRIGHTNESS, WheelAction.VOLUME -> {
+                if (horizontal) return null
+                anchor + Offset(0f,withDeadZone(filtered + sign*height/30f))
+            }
+            WheelAction.SEEK -> {
+                if (!horizontal) return null
+                anchor + Offset(withDeadZone(filtered + sign*width/40f),0f)
+            }
+            WheelAction.SPEED -> {
+                if (!horizontal) return null
+                val index = (stop.ordinal + sign.toInt()).coerceIn(0,SpeedStop.entries.lastIndex)
+                anchor + Offset((index - SpeedStop.DOUBLE.ordinal)*52f*density,0f)
+            }
+        }
+        usingStick = true
+        return move(displacement)
+    }
+
+    private fun withDeadZone(value: Float) = when {
+        value > 0f -> value + dead
+        value < 0f -> value - dead
+        else -> 0f
+    }
+
+    private fun lock(next: WheelAction, delta: Offset) {
+        action = next
+        anchor = delta
+        cue(WheelCue.LOCK)
+    }
+
     fun move(delta: Offset): Offset {
         if (!open) {
             if (delta.getDistance() > slop) cancelled = true
@@ -156,11 +239,7 @@ internal class WheelPress(private val slop: Float, private val radius: Float, pr
         if (action == null && delta.getDistance() <= 12f*density) return Offset.Zero
         if (action == null && delta.getDistance() >= radius) {
             val next = wheelDirection(delta)
-            if (next.available(live)) {
-                action = next
-                anchor = delta
-                cue(WheelCue.LOCK)
-            }
+            if (next.available(live)) lock(next,delta)
         }
         val drag = delta - anchor
         val vertical = when (action) {
