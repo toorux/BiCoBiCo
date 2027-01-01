@@ -49,9 +49,15 @@ internal data class Post(
     val duration: String, val article: String, val original: Post?,
     val shares: Long?, val comments: Long?, val likes: Long?,
     val mid: Long, val type: String, val opus: Boolean, val commentId: Long = 0, val commentType: Int = 0,
-    val emotes: Map<String,String> = emptyMap()
+    val emotes: Map<String,String> = emptyMap(),
+    val liked: Boolean = false
 ) {
     val submission get() = id.startsWith("upload:")
+    fun withLike(value: Boolean): Post {
+        val count = likes ?: return this
+        if (liked == value) return this
+        return copy(liked = value, likes = if (value) count + 1 else (count - 1).coerceAtLeast(0))
+    }
     val link get() = if (submission) video?.page.orEmpty() else "https://t.bilibili.com/$id"
 }
 
@@ -106,7 +112,7 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
                 val name = node.str("text").ifBlank { emote.str("text") }
                 val url = emote.str("icon_url").secureUrl()
                 if (name.isBlank() || url.isBlank()) null else name to url
-            }.toMap())
+            }.toMap(), liked = stats?.optJSONObject("like")?.optBoolean("status") == true)
 }
 
 internal enum class PostFilter(val label: String) {
@@ -141,6 +147,8 @@ internal suspend fun Account.postDetail(post: Post): Post {
     val item = readWithCsrf(dynamicDetailPath(post.id)).getJSONObject("item")
     val full = parsePost(item)?.takeIf { it.id == post.id } ?: return post
     return full.copy(
+        likes = full.likes ?: post.likes,
+        liked = if (full.likes == null) post.liked else full.liked,
         text = if (full.text.length >= post.text.length) full.text else post.text,
         pictures = if (full.pictures.size >= post.pictures.size) full.pictures else post.pictures,
         video = full.video ?: post.video, original = full.original ?: post.original,

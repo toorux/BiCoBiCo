@@ -24,6 +24,7 @@ import javax.crypto.SecretKey
 private const val ALIAS = "bicobico.session.v1"
 internal const val LOGIN_UNAVAILABLE = "移动客户端配置缺失或无效，无法新增登录。已有会话和访客访问仍可用。"
 private const val API = "https://api.bilibili.com"
+private const val DYNAMIC_THUMB = "/x/dynamic/feed/dyn/thumb"
 private const val LIVE_MESSAGE = "https://api.live.bilibili.com/msg/send"
 
 // OkHttp can otherwise replay a buffered POST on a 503 with Retry-After: 0.
@@ -327,9 +328,10 @@ internal class Account(
                                 upload: MultipartBody? = null, session: WebRequests = web) =
         withContext(Dispatchers.IO) {
             val chat = url.startsWith("$CHAT/") || upload != null
+            val thumb = url.startsWith("$API$DYNAMIC_THUMB?")
             val relation = url.startsWith("$API/x/relation/modify?")
             val deletingHistory = url == API + HISTORY_DELETE && fields != null
-            val desktop = chat || relation || "/heartbeat" in url || "/feedback/dislike" in url ||
+            val desktop = chat || thumb || relation || "/heartbeat" in url || "/feedback/dislike" in url ||
                 url.startsWith("$LIVE_API/") || "/space/wbi/" in url || url.startsWith("$API/x/polymer/web-dynamic/")
             val agent = if (desktop) Bili.WEB_UA else Bili.UA
             val request = Request.Builder().url(url).header("User-Agent", agent)
@@ -342,14 +344,21 @@ internal class Account(
                         "https://space.bilibili.com/${url.toHttpUrl().queryParameter("host_mid")}/dynamic"
                     "/space/wbi/arc/search?" in url ->
                         "https://space.bilibili.com/${url.toHttpUrl().queryParameter("mid")}"
-                    url.startsWith("$API/x/polymer/web-dynamic/") -> "https://t.bilibili.com/"
+                    thumb || url.startsWith("$API/x/polymer/web-dynamic/") -> "https://t.bilibili.com/"
                     else -> "https://www.bilibili.com/"
                 }).apply {
                     if (chat) header("Origin","https://message.bilibili.com")
+                    if (thumb) header("Origin","https://t.bilibili.com")
                     if (upload != null) post(oneShot(upload))
                     if (relation || "/feed/space?" in url || "/space/wbi/arc/search?" in url)
                         header("Origin","https://space.bilibili.com")
-                    fields?.let { params -> post(formBody(params)) }
+                    fields?.let { params ->
+                        if (thumb) {
+                            val json = JSONObject().put("dyn_id_str",params.getValue("dyn_id_str"))
+                                .put("up",params.getValue("up").toInt())
+                            post(oneShot(json.toString().toRequestBody("application/json".toMediaType())))
+                        } else post(formBody(params))
+                    }
                     if (auth != null) {
                         require(webTarget(url.toHttpUrl()))
                         require(url.startsWith("$API/") || url.startsWith("https://api.vc.bilibili.com/") ||
@@ -409,6 +418,8 @@ internal class Account(
                 trace(code,root.optJSONObject("data"))
                 val challenged = root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true
                 cooldowns.record(request.url,if (challenged) -352 else code,after,feed)
+                if (thumb && code == 0 && (challenged || (root.opt("code") as? Number)?.toDouble() != 0.0))
+                    throw ServiceError("点赞结果未知，请先刷新动态")
                 when (code) {
                     0 -> Unit
                     -101 -> throw SignedOut()
@@ -818,6 +829,17 @@ internal class Account(
             if (token.isNotEmpty()) addQueryParameter("csrf",token)
         }.build()
         return fetch(url.toString(),auth,owner = owner).first
+    }
+
+    suspend fun likePost(id: String, liked: Boolean) {
+        require(id.isNotEmpty() && id.all { it in '0'..'9' })
+        val owner = web
+        val auth = owner.auth ?: throw SignedOut()
+        val token = csrf(auth)
+        if (token.isBlank()) throw ServiceError("请重新登录后操作动态")
+        val url = (API + DYNAMIC_THUMB).toHttpUrl().newBuilder().addQueryParameter("csrf",token).build()
+        fetch(url.toString(),auth,mapOf("dyn_id_str" to id, "up" to if (liked) "1" else "2"),owner)
+        dynamicPages.updateLike(id,liked)
     }
 
     suspend fun read(path: String): JSONObject {

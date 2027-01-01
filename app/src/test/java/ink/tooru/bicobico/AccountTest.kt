@@ -47,6 +47,19 @@ class AccountTest {
         assertEquals("https://t.bilibili.com/123456789", dynamic(post)?.link)
     }
 
+    @Test fun dynamicLikeStatusIsIdempotentAndNeverGoesNegative() {
+        val post = requireNotNull(dynamic(JSONObject("""{"id_str":"123","modules":{
+            "module_author":{},"module_dynamic":{"desc":{"text":"动态"}},
+            "module_stat":{"like":{"count":3,"status":true}}}}"""))?.post)
+        assertTrue(post.liked)
+        assertEquals(post,post.withLike(true))
+        val removed = post.withLike(false)
+        assertFalse(removed.liked)
+        assertEquals(2L,removed.likes)
+        assertEquals(post,removed.withLike(true))
+        assertEquals(0L,post.copy(likes = 0).withLike(false).likes)
+    }
+
     @Test fun timelineKeepsTextAndMediaOnReposts() {
         val json = JSONObject("""{
             "id_str":"10000000000000000001",

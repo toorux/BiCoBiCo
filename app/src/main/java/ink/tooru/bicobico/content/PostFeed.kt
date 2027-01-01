@@ -33,6 +33,36 @@ import com.pico.spatial.ui.design.Text
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.data.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+
+// The feed stays composed while individual cards and detail pages come and go.
+private class PostLikes(private val account: Account, private val scope: CoroutineScope,
+                        private val error: (String) -> Unit) {
+    private data class Result(val liked: Boolean, val count: Long)
+    private val changes = mutableStateMapOf<String,Result>()
+    private val pending = mutableStateMapOf<String,Boolean>()
+
+    fun current(post: Post): Post {
+        val result = changes[post.id] ?: return post
+        return post.copy(liked = result.liked, likes = result.count)
+    }
+
+    fun busy(id: String) = id in pending
+
+    fun toggle(post: Post) {
+        if (busy(post.id) || post.submission || post.likes == null) return
+        val before = current(post)
+        val after = before.withLike(!before.liked)
+        pending[post.id] = true
+        scope.launch {
+            try {
+                account.likePost(post.id,after.liked)
+                changes[post.id] = Result(after.liked,requireNotNull(after.likes))
+            } catch (e: Exception) { error(e.readable()) }
+            finally { pending.remove(post.id) }
+        }
+    }
+}
 
 private data class Creator(val mid: Long, val name: String, val avatar: String)
 
@@ -130,13 +160,18 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
         }
     }
     val history = remember { mutableStateListOf<Post>() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val likes = remember(account,account.revision,refreshId) {
+        PostLikes(account,scope) { android.widget.Toast.makeText(context,it,android.widget.Toast.LENGTH_SHORT).show() }
+    }
     var selected by remember(filter) { mutableStateOf<Post?>(null) }
     val grid = key(filter) { rememberLazyStaggeredGridState() }
     val end = rememberFeedPageEnd(grid, posts.size, refreshId)
     val detail = selected
     if (detail != null) {
         key(detail.id) {
-            PostDetail(account, detail, open, { history.add(detail); selected = it }) {
+            PostDetail(account, detail, likes, open, { history.add(detail); selected = it }) {
                 selected = history.removeLastOrNull()
             }
         }
@@ -172,7 +207,7 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
                             PostBody(original, open)
                         }
                     }
-                    PostFooter(post)
+                    PostFooter(likes.current(post),likes)
                 }
             }
         }
@@ -189,7 +224,7 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
 }
 
 @Composable
-private fun PostDetail(account: Account, post: Post, open: (Clip) -> Unit, original: (Post) -> Unit, back: () -> Unit) {
+private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Clip) -> Unit, original: (Post) -> Unit, back: () -> Unit) {
     val owner = rememberCoroutineScope()
     val replies = remember(post.id) { Replies(owner) }
     val control = rememberRefreshControl()
@@ -242,7 +277,7 @@ private fun PostDetail(account: Account, post: Post, open: (Clip) -> Unit, origi
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current.pictures.size > 1) PictureStrip(current.pictures,pager)
                 if (quoted != null && quoted.pictures.size > 1) PictureStrip(quoted.pictures,quotedPager)
-                PostFooter(current)
+                PostFooter(likes.current(current),likes)
             }
         }
         Spacer(Modifier.fillMaxHeight().width(1.dp).background(primary.copy(.11f)))
@@ -372,7 +407,7 @@ internal fun Pictures(images: List<Picture>, detail: Boolean, comment: Boolean =
 }
 
 @Composable
-private fun PostFooter(post: Post) {
+private fun PostFooter(post: Post, likes: PostLikes) {
     var sharing by remember(post.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically) {
@@ -388,7 +423,17 @@ private fun PostFooter(post: Post) {
             }
         }
         post.comments?.let { PostCount(R.drawable.ic_message,"评论",it) }
-        post.likes?.let { PostCount(R.drawable.ic_thumb_up,"点赞",it) }
+        post.likes?.let { count ->
+            val busy = likes.busy(post.id)
+            val action = if (busy) "处理中" else if (post.liked) "取消点赞" else "点赞"
+            val color = if (post.liked) pink else secondary
+            Row(Modifier.heightIn(min = 44.dp).semantics { contentDescription = action }
+                .target { likes.toggle(post) }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(painterResource(R.drawable.ic_thumb_up),null,Modifier.size(20.dp),tint = color)
+                Text(if (busy) "…" else countLabel(count),color = color,fontSize = 16.sp)
+            }
+        }
     }
 }
 

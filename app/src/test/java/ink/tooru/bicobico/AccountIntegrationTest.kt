@@ -250,6 +250,47 @@ class AccountIntegrationTest {
         assertEquals(csrf(detail.header("Cookie")!!),detail.url.queryParameter("csrf"))
     }
 
+    @Test fun dynamicThumbSendsExplicitJsonActionsWithTheSessionCookie() = runBlocking {
+        val a = account()
+        val id = "10000000000000000001"
+        assertTrue(runCatching { a.likePost(id,true) }.exceptionOrNull() is SignedOut)
+        a.loginDual()
+        for (up in listOf(1,2)) {
+            a.likePost(id,up == 1)
+            val request = requests.last()
+            assertEquals("POST",request.method)
+            assertEquals("/x/dynamic/feed/dyn/thumb",request.url.encodedPath)
+            assertEquals(csrf(request.header("Cookie")!!),request.url.queryParameter("csrf"))
+            val body = requireNotNull(request.body)
+            assertTrue(body.isOneShot())
+            assertEquals("json",body.contentType()?.subtype)
+            val json = JSONObject(Buffer().also { body.writeTo(it) }.readUtf8())
+            assertEquals(id,json.get("dyn_id_str"))
+            assertEquals(up,json.get("up"))
+        }
+        assertEquals(2,requests.count { it.url.encodedPath == "/x/dynamic/feed/dyn/thumb" })
+    }
+
+    @Test fun onlyConfirmedLikesChangeCachedDynamicPages() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val target = Destination(Shelf.FEED)
+        val entry = requireNotNull(dynamic(JSONObject("""{"id_str":"123","modules":{
+            "module_author":{},"module_dynamic":{"desc":{"text":"动态"}},
+            "module_stat":{"like":{"count":8,"status":false}}}}""")))
+        a.dynamicPages.load(target,null,false) { Page(listOf(entry)) }
+        fun cached() = requireNotNull(a.dynamicPages.cached(target)?.entries?.single()?.post)
+        a.likePost("123",true)
+        assertTrue(cached().liked)
+        assertEquals(9L,cached().likes)
+        decorate = { path ->
+            if (path == "/x/dynamic/feed/dyn/thumb") body("""{"code":-111}""".toResponseBody())
+        }
+        assertTrue(runCatching { a.likePost("123",false) }.exceptionOrNull() is ServiceError)
+        assertTrue(cached().liked)
+        assertEquals(9L,cached().likes)
+    }
+
     @Test fun deletingHistoryUsesOneAuthenticatedPostEvenWithProgressSyncOff() = runBlocking {
         val a = account()
         a.loginDual()

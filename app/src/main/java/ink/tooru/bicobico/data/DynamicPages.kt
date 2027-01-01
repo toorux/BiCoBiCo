@@ -62,6 +62,20 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
     private fun key(target: Destination) = Destination(target.shelf,target.id)
     @Synchronized fun cached(target: Destination) = pages[key(target)]?.page
 
+    @Synchronized fun updateLike(id: String, liked: Boolean) {
+        pages.replaceAll { _, cached ->
+            val entries = cached.page.entries.map { entry ->
+                val post = entry.post ?: return@map entry
+                when {
+                    post.id == id -> entry.copy(post = post.withLike(liked))
+                    post.original?.id == id -> entry.copy(post = post.copy(original = post.original.withLike(liked)))
+                    else -> entry
+                }
+            }
+            cached.copy(page = cached.page.copy(entries = entries))
+        }
+    }
+
     private fun save(target: Destination,page: Page) {
         val key = key(target)
         pages.remove(key)
