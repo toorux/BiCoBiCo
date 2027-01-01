@@ -26,7 +26,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.draw.drawBehind
@@ -566,6 +571,28 @@ private data class PlacedBullet(
     val flight: BulletFlight, val overlay: String, val items: List<OverlayItem>, val linked: Boolean
 )
 
+// Isolate the mask within each depth plane so it cannot erase the video or other planes.
+private fun Modifier.featherBulletEdges() = graphicsLayer {
+    clip = true
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val band = size.width * .06f
+    val strip = Size(band, size.height)
+    val right = size.width - band
+    // Sample the same smoothstep curve as the stereo renderer.
+    val ramp = List(9) { i ->
+        val t = i / 8f
+        Color.White.copy(alpha = t * t * (3f - 2f * t))
+    }
+    val fadeIn = Brush.horizontalGradient(ramp, endX = band)
+    val fadeOut = Brush.horizontalGradient(ramp.asReversed(), startX = right, endX = size.width)
+    onDrawWithContent {
+        drawContent()
+        drawRect(fadeIn, size = strip, blendMode = BlendMode.DstIn)
+        drawRect(fadeOut, topLeft = Offset(right, 0f), size = strip, blendMode = BlendMode.DstIn)
+    }
+}
+
 @Composable
 internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Comment>,
                          opacity: Float, font: Float, lines: Int,travel: Int,windowFocused: Boolean,spatial: Boolean,
@@ -647,7 +674,7 @@ internal fun BulletLayer(player: Playback, bullets: List<Bullet>, chat: List<Com
         for ((index,entries) in planes.withIndex()) {
             if (entries.isNotEmpty()) key(index) {
                 Box(Modifier.fillMaxWidth().height(bandHeight)
-                    .zOffset { bulletDepthsDp[index].dp.toPx() }.clipToBounds()) {
+                    .zOffset { bulletDepthsDp[index].dp.toPx() }.featherBulletEdges()) {
                     for ((flight,overlay,items,linked) in entries) key(flight) {
                         val b = flight.bullet
                         val lane = flight.lane
