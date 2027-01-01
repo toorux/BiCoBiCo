@@ -233,7 +233,37 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
 }
 
 @Composable
-private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Clip) -> Unit, original: (Post) -> Unit, back: () -> Unit) {
+internal fun NoticePost(account: Account, id: Long, target: NoticeThread?, open: (Clip) -> Unit, back: () -> Unit) {
+    val stack = remember(id) { mutableStateListOf<Post>() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val likes = remember(account) {
+        PostLikes(account,scope) { android.widget.Toast.makeText(context,it,android.widget.Toast.LENGTH_SHORT).show() }
+    }
+    var retry by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(id,retry) {
+        error = ""
+        try {
+            val post = account.fetchPost(id.toString())
+            if (post == null) error = "动态暂不可用" else stack.add(post)
+        } catch (e: Exception) { error = e.readable() }
+    }
+    val post = stack.lastOrNull()
+    if (post == null) Column {
+        BackButton(back)
+        if (error.isEmpty()) Notice("正在加载动态…") else Notice(error) { retry++ }
+    } else key(post.id) {
+        PostDetail(account,post,likes,open,{ stack.add(it) },loaded = stack.size == 1,
+            target = target.takeIf { stack.size == 1 }) {
+            if (stack.size > 1) stack.removeAt(stack.lastIndex) else back()
+        }
+    }
+}
+
+@Composable
+private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Clip) -> Unit, original: (Post) -> Unit,
+                       loaded: Boolean = false, target: NoticeThread? = null, back: () -> Unit) {
     val owner = rememberCoroutineScope()
     val replies = remember(post.id) { Replies(owner) }
     val control = rememberRefreshControl()
@@ -241,6 +271,7 @@ private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Cl
     var unavailable by remember(post.id) { mutableStateOf(false) }
     var request by remember { mutableIntStateOf(0) }
     LaunchedEffect(post.id, request) {
+        if (loaded && request == 0) return@LaunchedEffect
         unavailable = false
         try { current = account.postDetail(post) }
         catch (e: Exception) { e.readable(); unavailable = true }
@@ -291,6 +322,11 @@ private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Cl
         }
         Spacer(Modifier.fillMaxHeight().width(1.dp).background(primary.copy(.11f)))
         Column(Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp)) {
+            var locating by remember(target) { mutableStateOf(target != null) }
+            if (locating && target != null) {
+                NoticeDiscussion(target,post = current) { locating = false }
+                return@Column
+            }
             val root = replies.thread
             Row(Modifier.fillMaxWidth().height(50.dp),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {

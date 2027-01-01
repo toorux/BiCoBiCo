@@ -122,17 +122,20 @@ internal fun grpcRequest(url: String, payload: ByteArray, info: DeviceInfo?, app
 }
 
 // google.rpc.Status.details contains Any messages wrapping Bilibili's business status.
-// Only expose numeric codes. Unknown details must never enable a fallback.
-private fun statusCode(data: Wire, nested: Boolean): Int {
+// Keep the business reason separate from the outer transport status and numeric diagnostics.
+private data class RpcStatus(val code: Int, val reason: String)
+private fun rpcStatus(data: Wire, nested: Boolean): RpcStatus {
     var code = 0
+    var reason = ""
     while (data.offset < data.limit) {
         when (val field = data.number().toInt()) {
             8 -> code = data.number().toInt()
+            18 -> reason = data.message().text()
             26 -> {
                 val any = data.message()
                 if (nested) while (any.offset < any.limit) {
                     when (val tag = any.number().toInt()) {
-                        18 -> statusCode(any.message(),false).takeIf { it != 0 }?.let { return it }
+                        18 -> rpcStatus(any.message(),false).takeIf { it.code != 0 }?.let { return it }
                         else -> any.skip(tag)
                     }
                 }
@@ -140,18 +143,22 @@ private fun statusCode(data: Wire, nested: Boolean): Int {
             else -> data.skip(field)
         }
     }
-    return code
+    return RpcStatus(code,reason)
 }
 
 internal fun checkGrpc(headers: Headers, trailers: Headers, service: String = "弹幕") {
     val details = trailers["grpc-status-details-bin"] ?: headers["grpc-status-details-bin"]
     val codes = headers.values("grpc-status") + trailers.values("grpc-status")
     if (details != null) {
-        val code = runCatching {
-            statusCode(Wire(requireNotNull(details.decodeBase64()).toByteArray()),true)
+        val detail = runCatching {
+            rpcStatus(Wire(requireNotNull(details.decodeBase64()).toByteArray()),true)
         }.getOrNull()
-        if (code != 0 || codes.any { it != "0" })
-            throw ServiceError("${service}请求被拒绝（${code ?: -1}）",code ?: -1)
+        val code = detail?.code ?: -1
+        if (code != 0 || codes.any { it != "0" }) {
+            val reason = detail?.reason.orEmpty().trim().filterNot { it.isISOControl() }.take(120)
+            val suffix = if (service == "私信" && reason.isNotBlank() && reason != "0") " · $reason" else ""
+            throw ServiceError("${service}请求被拒绝（$code）$suffix",code)
+        }
     }
     val status = codes.firstOrNull { it != "0" }
     if (status != null) {

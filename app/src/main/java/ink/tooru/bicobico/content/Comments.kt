@@ -153,7 +153,7 @@ internal val accent @Composable get() = if (primary.red > .5f) Color(0xFFAFC8FF)
 
 @Composable
 internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: PlayerPanels, tilt: Int, sideHeight: Int, live: Boolean,
-                          player: Playback?,
+                          player: Playback?, notice: NoticeThread? = null,
                           feedSettings: (@Composable () -> Unit)?, danmaku: @Composable () -> Unit) = with(state) {
     val floatingLive = live && feedSettings == null
     PlayerSideWindow(SubwindowPlacement.Right,tilt,sideHeight,transparent = floatingLive) {
@@ -168,6 +168,11 @@ internal fun CommentPanel(clip: Clip, count: Long?, state: Replies, panels: Play
         val swipe = if (parent == null) Modifier.panelSwipe(tabs,motion) else Modifier
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).then(swipe)) {
+                var locating by remember(notice) { mutableStateOf(notice != null) }
+                if (locating && notice != null && !live) {
+                    NoticeDiscussion(notice,clip = clip) { locating = false }
+                    return@Column
+                }
                 Row(Modifier.fillMaxWidth().height(48.dp).then(if (parent == null) Modifier.tabIndicator(motion) else Modifier), verticalAlignment = Alignment.CenterVertically) {
                     if (parent != null) {
                         BackButton { thread = null }
@@ -222,7 +227,7 @@ internal fun PlayerTab(label: String, selected: Boolean, motion: PanelMotion, in
 @Composable
 internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 1,
                        onRefresh: () -> Unit = {}, player: Playback? = null, clip: Clip? = null,
-                       post: Post? = null, sortChanged: (Boolean) -> Unit = {}) = with(state) {
+                       post: Post? = null, focusId: Long = 0, sortChanged: (Boolean) -> Unit = {}) = with(state) {
     val account = LocalAccount.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
@@ -270,6 +275,17 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
         } catch (e: Exception) { error = e.readable() }
         finally { loading = false }
     }
+    val locating = parent != null && focusId > 0 && focusId != parent.id
+    val index = if (locating) list.indexOfFirst { it.id == focusId } else -1
+    if (locating) {
+        LaunchedEffect(index) {
+            // The sort toolbar slot and the parent precede the replies.
+            if (index >= 0) scroll.scrollToItem(index + 2)
+        }
+        LaunchedEffect(done,index) {
+            if (index < 0 && done == page && more && page < 3 && error == null) page++
+        }
+    }
     var sharing by remember(aid) { mutableStateOf<Comment?>(null) }
     val onShare: ((Comment) -> Unit)? = if (clip == null && post == null) null else { comment ->
         sharing = comment.copy(likes = likes.rating(comment).count)
@@ -286,6 +302,8 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
     val end = rememberPageEnd(scroll, list.size, request)
     LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
         item {
+    if (locating && index < 0 && done == page && (!more || page >= 3))
+        Text(if (more) "已加载的回复中未找到目标，可继续加载" else "暂未找到对应回复",color = secondary,fontSize = 15.sp)
     if (parent == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(if (newest) "最新评论" else "最热评论", color = primary, fontWeight = FontWeight.Medium,
             fontSize = 17.sp, modifier = Modifier.weight(1f))
@@ -307,7 +325,8 @@ internal fun ReplyList(aid: Long, state: Replies, parent: Comment?, type: Int = 
         if (parent != null) item { Reply(parent, respond = { composeReply(parent) }, likes = likes, onLike = ::like,player = player,onShare = onShare,uploaderId = uploaderId) }
         itemsIndexed(list, key = { i, comment -> if (comment.id > 0) comment.id else "comment-$i" },
             contentType = { _, _ -> "comment" }) { _, comment ->
-            Reply(comment,player = player,likes = likes,onLike = ::like,onShare = onShare,uploaderId = uploaderId, respond = { composeReply(comment) }, open = if (parent == null && comment.id > 0)
+            Reply(comment,highlighted = locating && comment.id == focusId,
+                player = player,likes = likes,onLike = ::like,onShare = onShare,uploaderId = uploaderId, respond = { composeReply(comment) }, open = if (parent == null && comment.id > 0)
                 ({ thread = comment }) else null)
         }
         item(key = end.key) {
@@ -424,8 +443,10 @@ internal fun UploaderBadge() {
 @Composable
 internal fun Reply(comment: Comment, respond: (() -> Unit)? = null, open: (() -> Unit)? = null,
                    likes: CommentLikes? = null, onLike: ((Comment) -> Unit)? = null, player: Playback? = null,
-                   onShare: ((Comment) -> Unit)? = null, uploaderId: Long = 0L) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                   onShare: ((Comment) -> Unit)? = null, uploaderId: Long = 0L, highlighted: Boolean = false) {
+    val background = if (highlighted) Modifier.background(accent.copy(alpha = .10f),RoundedCornerShape(12.dp))
+        else Modifier
+    Row(Modifier.fillMaxWidth().then(background).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Avatar(comment.avatar, comment.author, Modifier.avatarTarget(comment.mid))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

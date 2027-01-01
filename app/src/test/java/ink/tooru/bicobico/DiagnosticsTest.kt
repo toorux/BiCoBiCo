@@ -74,6 +74,7 @@ class DiagnosticsTest {
             "$now START\n$now START https://example.com\n$now DEPTH 1 2 3\n" +
             "$now REQUEST 3 412 0 2\n$now REQUEST 5 200 -352 3\n$now REQUEST 6 200 0 0\n" +
             "$now REQUEST 7 200 token=secret 3\n" +
+            "$now GRPC 38 200 2 -400\n$now GRPC 38 200 2 token=secret\n" +
             "$now QUALITY 127 120 12 120 13 6 4001 1\n" +
             "$now CDN 1735689601000 0 2 0 1 320000 0\n" +
             "$now PLAY 1735689601000 2 0 80 1920 1080 300 2 410 3 4001 100\n" +
@@ -91,7 +92,9 @@ class DiagnosticsTest {
                 files[entry.name] = zip.readBytes().decodeToString()
             }
         }
-        assertEquals(14,files.size)
+        assertEquals(15,files.size)
+        assertTrue(files.getValue("grpc.csv").startsWith("utc,stage,httpCode,grpcStatus,businessCode"))
+        assertTrue(files.getValue("grpc.csv").contains("38,200,2,-400"))
         assertTrue(files.getValue("auth.csv").startsWith("utc,stage,category,businessCode"))
         assertTrue(files.getValue("request.csv").contains("3,412,0,2"))
         assertTrue(files.getValue("01-summary.txt").contains("首页推荐 · HTTP 412"))
@@ -111,6 +114,15 @@ class DiagnosticsTest {
         assertTrue(files.getValue("play.csv").contains("4001"))
         assertTrue(files.getValue("01-summary.txt").contains("P95 14 ms"))
         assertTrue(files.getValue("03-events.txt").contains("应用启动"))
+    }
+
+    @Test fun communityRequestsHaveDistinctNumericStages() {
+        assertEquals(RequestStage.UNFOLLOW,communityStage("/x/relation/modify","2"))
+        assertEquals(RequestStage.FOLLOW,communityStage("/x/relation/modify","1"))
+        assertNull(communityStage("/x/relation/modify","5"))
+        assertEquals(RequestStage.CREATOR,communityStage("/x/web-interface/card",null))
+        assertEquals(RequestStage.FEED,communityStage("/x/polymer/web-dynamic/v1/feed/all",null))
+        assertEquals(RequestStage.entries.size,RequestStage.entries.map { it.id }.distinct().size)
     }
 
     @Test fun mediaDetailsKeepStreamMetadataAndRejectUntrustedText() {

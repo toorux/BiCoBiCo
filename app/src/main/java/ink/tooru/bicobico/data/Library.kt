@@ -146,10 +146,14 @@ internal fun dynamicDetailPath(id: String): String {
     return url.encodedPath + "?" + url.encodedQuery
 }
 
+internal suspend fun Account.fetchPost(id: String): Post? {
+    val item = readWithCsrf(dynamicDetailPath(id)).getJSONObject("item")
+    return parsePost(item)?.takeIf { it.id == id }
+}
+
 internal suspend fun Account.postDetail(post: Post): Post {
     if (post.submission) return post
-    val item = readWithCsrf(dynamicDetailPath(post.id)).getJSONObject("item")
-    val full = parsePost(item)?.takeIf { it.id == post.id } ?: return post
+    val full = fetchPost(post.id) ?: return post
     return full.copy(
         likes = full.likes ?: post.likes,
         liked = if (full.likes == null) post.liked else full.liked,

@@ -40,7 +40,12 @@ internal enum class RequestStage(val id: Long, val label: String, val path: Stri
     PGC_HTML(26,"影视兼容媒体","/pgc/player/web/playurl/html5"),
     LIKE(27,"点赞","/x/web-interface/archive/like"),
     COIN(28,"投币","/x/web-interface/coin/add"),
-    FAVORITE(29,"收藏","/x/v3/fav/resource/batch-deal");
+    FAVORITE(29,"收藏","/x/v3/fav/resource/batch-deal"),
+    FOLLOW(30,"关注"), UNFOLLOW(31,"取消关注"), CREATOR(32,"用户资料"),
+    FEED(33,"关注动态"), SPACE(34,"主页动态"), FOLLOWING(35,"关注列表"),
+    WEB_SESSIONS(36,"网页私信列表"), WEB_HISTORY(37,"网页私信记录"),
+    IM_SESSIONS(38,"移动私信列表"), IM_HISTORY(39,"移动私信记录"), IM_SEND(40,"移动私信发送"),
+    WEB_SEND(41,"网页私信发送与撤回");
 
     val write get() = this == LIKE || this == COIN || this == FAVORITE || this == SEND
 
@@ -54,6 +59,22 @@ internal enum class RequestStage(val id: Long, val label: String, val path: Stri
         }
         Diagnostics.measure(Metric.REQUEST,id,http.coerceAtLeast(0).toLong(),code.toLong(),outcome)
     }
+}
+
+internal fun communityStage(path: String, act: String?) = when (path) {
+    "/x/relation/modify" -> when (act) {
+        "1" -> RequestStage.FOLLOW
+        "2" -> RequestStage.UNFOLLOW
+        else -> null
+    }
+    "/x/web-interface/card" -> RequestStage.CREATOR
+    "/x/polymer/web-dynamic/v1/feed/all" -> RequestStage.FEED
+    "/x/polymer/web-dynamic/v1/feed/space" -> RequestStage.SPACE
+    "/x/relation/followings" -> RequestStage.FOLLOWING
+    "/session_svr/v1/session_svr/get_sessions" -> RequestStage.WEB_SESSIONS
+    "/svr_sync/v1/svr_sync/fetch_session_msgs" -> RequestStage.WEB_HISTORY
+    "/web_im/v1/web_im/send_msg" -> RequestStage.WEB_SEND
+    else -> null
 }
 
 internal fun requestSummary(values: List<Long>): String {
@@ -133,6 +154,7 @@ internal class WebRequests(
             return user.cookies.header(navUrl,now())
         }
     @Volatile var lease: MobileLease? = null
+    @Volatile var mobileSendRejected = false
     @Volatile var dmApp: String? = null
     @Volatile var dmConfig: MobileClient? = null
     var deviceInfo: DeviceInfo? = null

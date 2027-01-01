@@ -7,10 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-internal enum class ImMethod(val path: String) {
-    SESSIONS("/bilibili.app.im.v1.im/SessionMain"),
-    HISTORY("/bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs"),
-    SEND("/bilibili.im.interface.v1.ImInterface/SendMsg")
+internal enum class ImMethod(val path: String, val stage: RequestStage) {
+    SESSIONS("/bilibili.app.im.v1.im/SessionMain",RequestStage.IM_SESSIONS),
+    HISTORY("/bilibili.im.interface.v1.ImInterface/SyncFetchSessionMsgs",RequestStage.IM_HISTORY),
+    SEND("/bilibili.im.interface.v1.ImInterface/SendMsg",RequestStage.IM_SEND)
 }
 
 // Field numbers follow PiliPlus grpc/bilibili/{app/im/v1,im/interfaces/v1,im/type}.pb.dart.
@@ -73,6 +73,7 @@ internal fun historyRequest(peer: Long, before: Long?) = imBytes {
 }
 
 internal fun sendRequest(sender: Long, peer: Long, action: ChatAction, content: String, seconds: Long) = imBytes {
+    require(sender > 0 && peer > 0)
     val type = when (action) {
         ChatAction.SEND -> 1L
         ChatAction.IMAGE -> 2L
@@ -84,7 +85,7 @@ internal fun sendRequest(sender: Long, peer: Long, action: ChatAction, content: 
         number(2,1)
         number(3,peer)
         number(5,type)
-        text(6,if (action == ChatAction.SEND) JSONObject().put("content",content).toString() else content)
+        text(6,messagePayload(action,content))
         number(8,seconds)
         number(12,0)
         number(16,1)
@@ -191,7 +192,11 @@ private fun Wire.session(): Message? {
                 info.fields infoField@{ field ->
                     when (field) {
                         10 -> name = info.message().text()
-                        26 -> avatar = info.message().avatarUrl()
+                        26 -> {
+                            // Avatar rendering metadata is optional and can vary by client.
+                            val image = info.message()
+                            avatar = try { image.avatarUrl() } catch (_: IllegalArgumentException) { "" }
+                        }
                         else -> return@infoField false
                     }
                     true
@@ -290,22 +295,44 @@ internal suspend fun Account.imCall(owner: WebRequests, method: ImMethod, payloa
     check()
     val config = requireNotNull(owner.dmConfig)
     val request = grpcRequest("https://app.bilibili.com"+method.path,payload,owner.deviceInfo,
-        config.mobiApp,token,config.buvid,config.channel,config.appId)
+        config.mobiApp,token,config.buvid ?: config.localId,config.channel,config.appId)
+    var httpCode = 0
+    var grpcStatus = -1
+    var businessCode = 0
+    fun verify(headers: Headers, end: Headers) {
+        grpcStatus = (end["grpc-status"] ?: headers["grpc-status"])?.toIntOrNull() ?: -1
+        try { checkGrpc(headers,end,"私信") }
+        catch (e: ServiceError) {
+            if (end["grpc-status-details-bin"] != null || headers["grpc-status-details-bin"] != null)
+                businessCode = e.status
+            throw e
+        }
+    }
     return try {
         imClient.newCall(request).consume { response ->
+            httpCode = response.code
             check()
             if (!response.isSuccessful) throw ServiceError("私信请求失败（HTTP ${response.code}）",response.code)
             if (response.header("grpc-status-details-bin") != null || response.headers.values("grpc-status").any { it != "0" })
-                checkGrpc(response.headers,Headers.Builder().build(),"私信")
+                verify(response.headers,Headers.Builder().build())
             val source = requireNotNull(response.body).source()
             require(!source.request(MAX_GRPC_BYTES + 6))
             val frame = Buffer().apply { writeAll(source) }
-            checkGrpc(response.headers,trailers(response),"私信")
+            verify(response.headers,trailers(response))
             grpcPayload(frame,response.header("grpc-encoding"))
-        }.also { check() }
+        }.also { check(); method.stage.record(httpCode) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: ServiceError) {
         check()
+        method.stage.record(httpCode,e.status)
         if (e.status in setOf(-101,16,401)) lease.reject(token)
         throw e
+    } catch (e: Exception) {
+        check()
+        method.stage.record(httpCode,invalid = httpCode > 0)
+        throw e
+    } finally {
+        if (httpCode > 0) Diagnostics.measure(Metric.GRPC,method.stage.id,httpCode.toLong(),grpcStatus.toLong(),businessCode.toLong())
     }
 }

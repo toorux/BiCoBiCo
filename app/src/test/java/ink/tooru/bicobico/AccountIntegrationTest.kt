@@ -946,30 +946,118 @@ class AccountIntegrationTest {
         assertTrue(a.unfollowed.isEmpty())
     }
 
-    @Test fun mobilePrivateCallsUseOnlyMainAndNeverReplayAsWeb() = runBlocking {
+    @Test fun privateChatReadsStayOnWebEvenWithMobileLogin() = runBlocking {
         val a = account()
         a.loginDual()
-        mid = 22
-        a.loginDual()
-        a.switchTo(22)
-        val main = a.web.lease!!.acquire()
-        decorate = { path -> if (path.startsWith("/bilibili.")) code(503) }
+        assertNotNull(a.web.lease)
         val start = requests.size
-        val peer = Message("peer",42,"","",0,conversation = 42)
-        assertEquals(503,(runCatching { a.inbox(Inbox.PRIVATE) }.exceptionOrNull() as ServiceError).status)
-        assertEquals(503,(runCatching { a.conversation(peer,null) }.exceptionOrNull() as ServiceError).status)
-        assertEquals(503,(runCatching { a.changeChat(42,ChatAction.SEND,content = "test") }.exceptionOrNull() as ServiceError).status)
+        decorate = { path ->
+            when {
+                path.endsWith("/get_sessions") -> body("""{"code":0,"data":{"session_list":[
+                    {"talker_id":42,"session_type":1,"session_ts":8000000}],"has_more":1}}""".toResponseBody())
+                path.endsWith("/fetch_session_msgs") -> body("""{"code":0,"data":{
+                    "messages":[{"sender_uid":42,"msg_type":1,"msg_seqno":17,"content":{"content":"hello"}}],
+                    "has_more":1}}""".toResponseBody())
+            }
+        }
+        val inbox = a.inbox(Inbox.PRIVATE)
+        val peer = inbox.items.single()
+        assertEquals(42L,peer.conversation)
+        a.inbox(Inbox.PRIVATE,inbox.next)
+        val sessions = requests.last { it.url.encodedPath.endsWith("/get_sessions") }
+        assertEquals("8000000",sessions.url.queryParameter("end_ts"))
+        val page = a.conversation(peer,null)
+        assertEquals("hello",page.items.single().text)
+        a.conversation(peer,page.next)
+        assertEquals("17",requests.last().url.queryParameter("end_seqno"))
+        assertEquals("42",requests.last().url.queryParameter("talker_id"))
         val sent = requests.drop(start)
-        assertEquals(ImMethod.entries.map { it.path },sent.map { it.url.encodedPath })
-        sent.forEach {
-            assertEquals("app.bilibili.com",it.url.host)
+        assertFalse(sent.any { it.url.encodedPath.startsWith("/bilibili.") })
+        sent.filter { it.url.host == "api.vc.bilibili.com" }.forEach {
+            assertNotNull(it.header("Cookie"))
+            assertNull(it.header("authorization"))
+        }
+    }
+
+    @Test fun rejectedMobileSendUsesWebOnlyOnNextExplicitSend() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val detail = imBytes {
+            number(1,2)
+            message(3) { message(2) { number(1,-663L) } }
+        }
+        decorate = { path -> when {
+            path == ImMethod.SEND.path -> {
+                header("grpc-status","2")
+                header("grpc-status-details-bin",java.util.Base64.getEncoder().encodeToString(detail))
+            }
+            path.endsWith("/send_msg") -> body("""{"code":0,"data":{"msg_key":"123"}}""".toResponseBody())
+        } }
+        val start = requests.size
+        val error = runCatching { a.changeChat(42,ChatAction.SEND,content = "test") }.exceptionOrNull()
+        assertEquals(-663,(error as ServiceError).status)
+        assertEquals(listOf(ImMethod.SEND.path),requests.drop(start).filter { it.method == "POST" }.map { it.url.encodedPath })
+        assertNotNull(a.web.lease)
+        assertEquals("123",a.changeChat(42,ChatAction.SEND,content = "test").getString("msg_key"))
+        assertEquals("/web_im/v1/web_im/send_msg",requests.last().url.encodedPath)
+        assertEquals(2,requests.drop(start).count { it.method == "POST" })
+    }
+
+    @Test fun mobileChatWritesUseMainAccountSendMsgOnceAndNeverReplayOnWeb() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val main = a.web.lease!!.acquire()
+        decorate = { path -> if (path == ImMethod.SEND.path) code(503) }
+        val start = requests.size
+        for (action in listOf(ChatAction.SEND,ChatAction.IMAGE,ChatAction.RECALL)) {
+            val error = runCatching { a.changeChat(42,action,content = "123") }.exceptionOrNull()
+            assertEquals(503,(error as ServiceError).status)
+        }
+        val writes = requests.drop(start)
+        assertEquals(3,writes.size)
+        writes.forEach {
+            assertEquals("https://app.bilibili.com/bilibili.im.interface.v1.ImInterface/SendMsg",it.url.toString())
+            assertEquals(config.localId,it.header("buvid"))
+            for (header in listOf("x-bili-device-bin","x-bili-metadata-bin")) {
+                val binary = java.util.Base64.getDecoder().decode(it.header(header))
+                assertTrue(binary.decodeToString().contains(config.localId))
+            }
             assertEquals("POST",it.method)
             assertEquals("application/grpc",it.body!!.contentType().toString())
-            assertNull(it.header("Cookie"))
-            assertNull(it.url.query)
             assertTrue(it.header("authorization") == "identify_v1 ${main.access}")
+            assertNull(it.header("Cookie"))
             assertTrue(it.body!!.isOneShot())
         }
+    }
+
+    @Test fun webOnlyChatWritesKeepServerReasonAndNeverReplay() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.web.lease = null
+        decorate = { path -> if (path.endsWith("/send_msg"))
+            body("""{"code":2,"message":"测试返回原因"}""".toResponseBody()) }
+        val start = requests.size
+        for (action in listOf(ChatAction.SEND,ChatAction.IMAGE,ChatAction.RECALL)) {
+            val error = runCatching { a.changeChat(42,action,content = "123") }.exceptionOrNull() as ServiceError
+            assertEquals(2,error.status)
+            assertTrue(error.message.orEmpty().contains("测试返回原因"))
+            val req = requests.last()
+            assertEquals("/web_im/v1/web_im/send_msg",req.url.encodedPath)
+            assertEquals("POST",req.method)
+            assertNotNull(req.url.queryParameter("w_rid"))
+        }
+        assertEquals(3,requests.drop(start).count { it.method == "POST" })
+    }
+
+    @Test fun webSendFailureNeverReplaysThroughMobile() = runBlocking {
+        val a = account()
+        a.loginDual()
+        a.web.lease = null
+        decorate = { path -> if (path.endsWith("/send_msg")) code(503) }
+        val start = requests.size
+        val failure = runCatching { a.changeChat(42,ChatAction.SEND,content = "test") }.exceptionOrNull()
+        assertEquals(503,(failure as ServiceError).status)
+        assertEquals(listOf("/web_im/v1/web_im/send_msg"),requests.drop(start).filter { it.method == "POST" }.map { it.url.encodedPath })
     }
 
     @Test fun mobileInteractionsAreSignedOnceByTheAssignedOwner() = runBlocking {

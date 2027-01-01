@@ -118,7 +118,9 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
             }
             next = page.next
             sync()
-        } catch (e: Exception) { error = e.readable() }
+        } catch (e: Exception) {
+            error = e.readable()
+        }
         finally { busy = false }
     }
     Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -146,11 +148,18 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                             val privateChat = item.conversation > 0
                             val unread = !privateChat && marks[kind]?.keys?.contains(item.noticeKey) == true
                             Row(Modifier.fillMaxWidth().background(primary.copy(.05f),shape)
-                                .semantics { contentDescription = if (privateChat) "查看私信会话" else "查看消息详情" }
+                                .semantics { contentDescription = when {
+                                    privateChat -> "查看私信会话"
+                                    item.destination?.thread != null -> "查看对应评论"
+                                    item.destination != null -> "打开对应内容"
+                                    else -> "查看消息详情"
+                                } }
                                 .target(shape) {
                                     if (changing == 0L) {
                                         if (unread) marks[kind] = marks.getValue(kind).open(item.noticeKey)
-                                        selected = item
+                                        val dest = item.destination
+                                        if (dest?.clip != null) open(dest.clip)
+                                        else selected = item
                                         actionError = ""
                                     }
                                 }.padding(16.dp,14.dp),
@@ -176,7 +185,9 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                                         val navigator = com.pico.spatial.ui.platform.containers.LocalSpatialNavigator.current
                                         FocusImage(item.pictures.first().url,"消息图片预览",
                                             Modifier.size(74.dp).clip(RoundedCornerShape(10.dp)).background(primary.copy(.04f))
-                                                .target { navigator.openGallery(item.pictures,0) },thumbnail = true)
+                                                .then(if (item.destination == null) Modifier.target {
+                                                    navigator.openGallery(item.pictures,0)
+                                                } else Modifier),thumbnail = true)
                                     }
                                 }
                                 if (privateChat) ChatMenu(item,changing == 0L && !busy) { manage(item,it) }
@@ -199,6 +210,11 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                             it.withPreview(latest,account.user?.id ?: 0) else it }
                     }) { selected = null }
                 }
+                current.destination != null -> key(current.noticeKey,account.revision) {
+                    val dest = current.destination
+                    if (dest.dynamicId != null) NoticePost(account,dest.dynamicId,dest.thread,open) { selected = null }
+                    else if (dest.thread != null) NoticeDiscussion(dest.thread) { selected = null }
+                }
                 else -> Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MessageHeader(current) { selected = null }
                     Column(Modifier.fillMaxWidth().verticalScroll(refreshScroll()).background(primary.copy(.05f),
@@ -208,6 +224,51 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun NoticeDiscussion(thread: NoticeThread,clip: Clip? = null,post: Post? = null,back: () -> Unit) {
+    val account = LocalAccount.current
+    val owner = rememberCoroutineScope()
+    val replies = remember { Replies(owner) }
+    var root by remember { mutableStateOf<Comment?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(thread,retry) {
+        if (root != null) return@LaunchedEffect
+        error = ""
+        try {
+            val data = account.threadData(thread.oid,thread.root,1,thread.type)
+            val parent = threadRoot(data,thread.root)
+            if (parent == null) {
+                error = "暂时无法查看这条评论"
+                return@LaunchedEffect
+            }
+            val first = commentPage(data,1,thread = true)
+            replies.apply {
+                revision = account.revision
+                list = first.items
+                likes.sync(list + parent)
+                total = first.total
+                more = first.more
+                done = 1
+            }
+            root = parent
+        } catch (e: Exception) { error = e.readable() }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(52.dp),verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BackButton(back)
+            Text("评论详情",Modifier.weight(1f),color = primary,fontSize = 20.sp,fontWeight = FontWeight.Bold)
+        }
+        val parent = root
+        when {
+            parent != null -> ReplyList(thread.oid,replies,parent,thread.type,clip = clip,post = post,focusId = thread.anchor)
+            error.isEmpty() -> Notice("正在加载评论…")
+            else -> Notice(error) { retry++ }
         }
     }
 }
@@ -287,7 +348,9 @@ internal fun Messages(account: Account, open: (Clip) -> Unit, refresh: Int, sync
                 val page = account.conversation(peer,before)
                 rows = mergeChat(rows,page.items)
                 next = page.next
-            } catch (e: Exception) { olderError = e.readable() }
+            } catch (e: Exception) {
+                olderError = e.readable()
+            }
             finally { loadingOlder = false }
         }
     }

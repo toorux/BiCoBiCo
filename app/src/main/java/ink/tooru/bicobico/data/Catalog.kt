@@ -19,7 +19,7 @@ data class Clip(
     val videoAspect: Float? = null,
     val panorama: Boolean = false,
     val published: Long = 0, // Unix seconds, independent of viewing and collection times.
-    val linkedPage: Int? = null
+    val linkedPage: Int? = null, val noticeThread: NoticeThread? = null
 ) {
     val live get() = room > 0
     val key = when {
@@ -85,6 +85,9 @@ data class Comment(
 }
 
 data class CommentPage(val items: List<Comment>, val total: Int?, val more: Boolean, val offset: String? = null)
+
+internal fun threadRoot(data: JSONObject, id: Long): Comment? =
+    data.optJSONObject("root")?.let { parseComment(it,false) }?.takeIf { it.id == id }
 
 private fun parseComment(j: JSONObject, preview: Boolean, root: JSONObject? = null): Comment? {
     val content = j.optJSONObject("content") ?: return null

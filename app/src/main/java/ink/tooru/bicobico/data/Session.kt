@@ -386,6 +386,7 @@ internal class Account(
                 resume -> resumeHttp
                 else -> http
             }
+            val community = communityStage(request.url.encodedPath,fields?.get("act"))
             calls.execute(client,request,session,fields = fields) {
                 session.checkSession()
                 if (auth != null && auth != session.auth) throw CancellationException()
@@ -409,6 +410,7 @@ internal class Account(
                 }
                 val after = response.header("Retry-After")
                 if (!response.isSuccessful) {
+                    community?.record(response.code)
                     trace(null,null)
                     cooldowns.record(request.url,response.code,after,feed)
                     if (request.method == "POST" && response.code >= 500)
@@ -417,6 +419,7 @@ internal class Account(
                 }
                 val root = try { JSONObject(response.body?.string() ?: throw IOException()) }
                 catch (e: org.json.JSONException) {
+                    community?.record(response.code,invalid = true)
                     if (request.method == "POST") throw ServiceError("操作结果未知，请先确认状态再重试")
                     throw e
                 }
@@ -428,9 +431,15 @@ internal class Account(
                     throw ServiceError("删除结果未知，请先刷新观看历史")
                 trace(code,root.optJSONObject("data"))
                 val challenged = root.optJSONObject("data")?.str("v_voucher")?.isNotBlank() == true
+                community?.record(response.code,if (challenged) -352 else code,!root.has("code"))
                 cooldowns.record(request.url,if (challenged) -352 else code,after,feed)
                 if (thumb && code == 0 && (challenged || (root.opt("code") as? Number)?.toDouble() != 0.0))
                     throw ServiceError("点赞结果未知，请先刷新动态")
+                if (community == RequestStage.WEB_SEND && code != 0 && code != -101) {
+                    val reason = root.str("message").ifBlank { root.str("msg") }.trim().take(120)
+                    val hint = reason.takeUnless { it.isBlank() || it == "0" } ?: "服务端未提供具体原因"
+                    throw ServiceError("私信操作失败（$code）· $hint",code)
+                }
                 when (code) {
                     0 -> Unit
                     -101 -> throw SignedOut()
@@ -901,9 +910,19 @@ internal class Account(
                            reportReason: Int = 0): JSONObject {
         val owner = web
         val me = user ?: throw SignedOut()
-        if (owner.lease != null && action in setOf(ChatAction.SEND,ChatAction.IMAGE,ChatAction.RECALL)) {
-            if (owner.identity?.id != me.id) throw CancellationException()
-            return sentMessageReply(imCall(owner,ImMethod.SEND,sendRequest(me.id,peer,action,content,now()/1000)))
+        if (owner.identity?.id != me.id) throw CancellationException()
+        // PiliPlus uses SendMsg for these three operations. Choose once, before any write.
+        if (owner.lease != null && !owner.mobileSendRejected &&
+            action in setOf(ChatAction.SEND,ChatAction.IMAGE,ChatAction.RECALL)) {
+            val payload = sendRequest(me.id,peer,action,content,now()/1000)
+            try {
+                return sentMessageReply(imCall(owner,ImMethod.SEND,payload))
+            } catch (e: ServiceError) {
+                // Never replay a write. Only a new user action in this session can use Web IM.
+                if (e.status != -663 || owner.auth.isNullOrBlank() || csrf(owner.auth.orEmpty()).isBlank()) throw e
+                owner.mobileSendRejected = true
+                throw ServiceError("${e.message}。再次操作将使用网页接口",e.status,e)
+            }
         }
         val auth = owner.auth ?: throw SignedOut()
         val csrf = csrf(auth)

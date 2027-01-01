@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobileImTest {
+    @Test fun privateMessageErrorsKeepTheSignedBusinessCodeAndMatchingReason() {
+        for (code in listOf(633,-633,-663)) {
+            val detail = imBytes {
+                number(1,2)
+                text(2,"UNKNOWN")
+                message(3) { message(2) { number(1,code.toLong()); text(2,"服务端提示") } }
+            }
+            val headers = okhttp3.Headers.Builder().add("grpc-status","2")
+                .add("grpc-status-details-bin",java.util.Base64.getEncoder().encodeToString(detail)).build()
+            val empty = okhttp3.Headers.Builder().build()
+            val error = assertThrows(ServiceError::class.java) { checkGrpc(empty,headers,"私信") }
+            assertEquals(code,error.status)
+            assertEquals("私信请求被拒绝（$code） · 服务端提示",error.message)
+            assertFalse(assertThrows(ServiceError::class.java) { checkGrpc(headers,empty) }
+                .message.orEmpty().contains("服务端提示"))
+        }
+    }
+
     @Test fun historyUsesTwentyAndExplicitZeroForOlderPages() {
         assertArrayEquals(byteArrayOf(8,42,16,1,40,20,58,1,49),historyRequest(42,null))
         assertArrayEquals(byteArrayOf(8,42,16,1,24,9,32,0,40,20,58,1,49),historyRequest(42,9))
@@ -79,6 +97,12 @@ class MobileImTest {
         assertEquals("ok",data.getString("msg_content"))
         assertEquals(8L,data.getLong("msg_seqno"))
         assertEquals(0,sentMessageReply(byteArrayOf()).length())
+    }
+
+    @Test fun invalidMobileMessagesAreRejectedBeforeSending() {
+        assertThrows(ServiceError::class.java) { sendRequest(11,42,ChatAction.SEND,"中".repeat(700),12345) }
+        assertThrows(IllegalArgumentException::class.java) { sendRequest(11,42,ChatAction.RECALL,"oops",12345) }
+        assertThrows(IllegalArgumentException::class.java) { sendRequest(11,0,ChatAction.SEND,"test",12345) }
     }
 
     @Test fun sendPayloadUsesTheReferenceMessageTypesAndFreshDeviceId() {

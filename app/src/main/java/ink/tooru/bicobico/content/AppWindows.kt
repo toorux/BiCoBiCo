@@ -756,7 +756,7 @@ internal class AppWindows {
                 }
             } else if (clip == null) {
                 LaunchedEffect(Unit) { navigator.closeWindowContainer() }
-            } else key(clip.key,clip.explicitPart,viewer,feed,anonymous) {
+            } else key(clip.key,clip.explicitPart,clip.noticeThread,viewer,feed,anonymous) {
                 CommunityScope(account, opener.loading, navigator::openCreator, { target, forceAnonymous ->
                     openSingle(openScope,account,target,anonymous || forceAnonymous)
                 }) {

@@ -18,6 +18,14 @@ internal val reportReasons = mapOf(1 to "色情低俗",2 to "政治敏感",3 to 
 
 internal data class ChatRequest(val path: String, val body: Map<String,String>, val query: Map<String,String>? = null)
 
+internal fun messagePayload(action: ChatAction, content: String): String {
+    require(content.isNotBlank())
+    if (action == ChatAction.RECALL) require(content.all { it in '0'..'9' })
+    val payload = if (action == ChatAction.SEND) JSONObject().put("content",content).toString() else content
+    if (payload.encodeToByteArray().size > 2000) throw ServiceError("私信过长，请分段发送")
+    return payload
+}
+
 internal fun chatRequest(me: Long, peer: Long, action: ChatAction, seq: Long, content: String,
                          csrf: String, device: String, now: Long, reportReason: Int = 0): ChatRequest {
     require(me > 0 && peer > 0 && csrf.isNotBlank())
@@ -42,10 +50,7 @@ internal fun chatRequest(me: Long, peer: Long, action: ChatAction, seq: Long, co
         }
         ChatAction.SEND, ChatAction.IMAGE, ChatAction.RECALL -> {
             val recall = action == ChatAction.RECALL
-            require(content.isNotBlank())
-            if (recall) require(content.all { it in '0'..'9' })
-            val payload = if (action == ChatAction.SEND) JSONObject().put("content",content).toString() else content
-            if (payload.encodeToByteArray().size > 2000) throw ServiceError("私信过长，请分段发送")
+            val payload = messagePayload(action,content)
             val query = mapOf("w_sender_uid" to me.toString(),"w_receiver_id" to peer.toString(),"w_dev_id" to device)
             return ChatRequest(action.path,common + mapOf(
                 "msg[sender_uid]" to me.toString(),"msg[receiver_id]" to peer.toString(),

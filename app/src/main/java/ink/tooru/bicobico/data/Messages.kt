@@ -15,7 +15,7 @@ internal data class Message(val author: String, val mid: Long, val avatar: Strin
     val episode: Long = 0, val room: Long = 0, val key: String = "",
     val cards: List<MessageCard> = emptyList(), val acknowledged: Long = 0,
     val pinned: Boolean = false, val muted: Boolean = false, val withdrawn: Boolean = false,
-    val noticeUnread: Boolean? = null)
+    val noticeUnread: Boolean? = null, val destination: NoticeDestination? = null)
 
 internal val Message.noticeKey get() = inboxKey ?: "message:$mid:$time:$text"
 
@@ -146,7 +146,8 @@ internal fun inboxItems(data: JSONObject, kind: Inbox): List<Message> {
             videoId.find(uri)?.value.orEmpty(),pictures = messagePictures(item,content,j),
             emotes = messageEmotes(data,j,item,content),quote = quote.takeUnless { it == text }.orEmpty(),
             key = j.str("id").ifEmpty { j.str("cursor") },
-            noticeUnread = j.flag("is_read")?.not() ?: j.flag("unread") ?: j.flag("is_unread"))
+            noticeUnread = j.flag("is_read")?.not() ?: j.flag("unread") ?: j.flag("is_unread"),
+            destination = item?.let { noticeDestination(it,kind) })
     }
 }
 
@@ -205,9 +206,8 @@ internal fun chatPage(data: JSONObject, peer: Message, me: Profile, before: Long
     return MessagePage(messages,next)
 }
 
-private suspend fun Account.chatData(path: String,fields: Map<String,String>): JSONObject {
+private suspend fun Account.chatData(path: String,fields: Map<String,String>,owner: WebRequests): JSONObject {
     val params = fields + mapOf("build" to "0","mobi_app" to "web")
-    val owner = web
     val query = owner.signedQuery(params)
     if (web !== owner) throw CancellationException()
     return messageData("$CHAT/$path?$query",owner)
@@ -218,12 +218,13 @@ internal suspend fun Account.conversation(peer: Message, before: Long?): Message
     require(peer.conversation > 0)
     val owner = web
     if (owner.identity?.id != me.id) throw CancellationException()
-    if (owner.lease != null) return historyReply(
-        imCall(owner,ImMethod.HISTORY,historyRequest(peer.conversation,before)),peer,me,before)
     val fields = mutableMapOf("talker_id" to peer.conversation.toString(),"session_type" to "1",
         "size" to "30","sender_device_id" to "1","web_location" to "333.1296")
     if (before != null) fields["end_seqno"] = before.toString()
-    return chatPage(chatData("svr_sync/v1/svr_sync/fetch_session_msgs",fields),peer,me,before)
+    val data = chatData("svr_sync/v1/svr_sync/fetch_session_msgs",fields,owner)
+    val page = chatPage(data,peer,me,before)
+    owner.checkSession()
+    return page
 }
 
 internal data class InboxCursor(val id: Long?, val time: Long? = null,
@@ -273,19 +274,17 @@ internal suspend fun Account.inbox(kind: Inbox, cursor: InboxCursor? = null): In
     val me = user ?: throw SignedOut()
     val owner = web
     if (owner.identity?.id != me.id) throw CancellationException()
-    if (owner.lease != null) return sessionReply(
-        imCall(owner,ImMethod.SESSIONS,sessionRequest(cursor?.offsets.orEmpty())),cursor)
     val fields = mutableMapOf("session_type" to "1","group_fold" to "1","unfollow_fold" to "0",
         "sort_rule" to "2","size" to "20")
     if (before != null) fields["end_ts"] = before.toString()
-    val data = chatData("session_svr/v1/session_svr/get_sessions",fields)
+    val data = chatData("session_svr/v1/session_svr/get_sessions",fields,owner)
     val sessions = data.optJSONArray("session_list").objects().filter {
         it.optLong("talker_id") > 0 && it.optInt("session_type",1) == 1
     }
     if (sessions.isEmpty()) return InboxPage(emptyList())
     val ids = sessions.joinToString(",") { it.optLong("talker_id").toString() }
     val people = try {
-        chatData("account/v1/user/cards",mapOf("uids" to ids)).optJSONArray("items")
+        chatData("account/v1/user/cards",mapOf("uids" to ids),owner).optJSONArray("items")
             .objects().associateBy { it.optLong("mid") }
     } catch (e: CancellationException) { throw e }
       catch (_: Exception) { emptyMap() }

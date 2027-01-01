@@ -915,6 +915,12 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
 
     val commentScope = rememberCoroutineScope()
     val commentState = remember { Replies(commentScope).apply { newest = panels.newest } }
+    LaunchedEffect(source.noticeThread) {
+        if (source.noticeThread != null) {
+            panels.right = 2
+            panels.focusHeight = null
+        }
+    }
     val seasons = detail?.seasons.orEmpty()
     var browseId by remember(clip.season,seasons) { mutableLongStateOf(clip.season) }
     val browsing = seasons.firstOrNull { it.season == browseId }
@@ -1187,7 +1193,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                 loading = (!active || session.recovering) && failure == null)
         }
     }
-    if (!focused && !immersive) CommentPanel(clip, detail?.info?.replies, commentState, panels,tilt = opts.panelTilt,
+    if (!focused && !immersive) CommentPanel(clip, detail?.info?.replies, commentState, panels,notice = source.noticeThread,tilt = opts.panelTilt,
         sideHeight = controls.commentHeight(sideHeight,panels.locked),
         live = source.live,player = session,feedSettings = if (feed == null) null else ({
             if (panels.locked) Notice("解锁播放控制后可调整设置")

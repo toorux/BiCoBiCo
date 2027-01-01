@@ -141,6 +141,7 @@ internal class DiagnosticReport(val time: Long, checks: List<CheckResult>, priva
                 appendLine("readyMs 为准备到就绪耗时。缓冲含拖动后的重新缓冲，非掉帧数。错误码 0 表示无具体代码。")
                 appendLine("DEPTH：0 CPU / 1 NPU 均衡 / 2 NPU 爆发 / 3 NPU 持续高性能。每组最多 300 次，耗时从读帧至深度上传，不含显示。")
                 appendLine("REQUEST 阶段 " + RequestStage.entries.joinToString { "${it.id} ${it.label}" })
+                appendLine("GRPC 阶段同 REQUEST，grpcStatus 为 -1 表示未收到状态，businessCode 为 0 表示未收到非零业务码。")
                 appendLine("outcome 0 成功 / 1 网络失败 / 2 HTTP 错误 / 3 业务错误 / 4 响应数据异常。")
                 appendLine("AUTH 阶段 " + AuthStage.entries.joinToString { "${it.code} ${it.label}" })
                 appendLine("AUTH 类别 " + AuthKind.entries.joinToString { "${it.code} ${it.label}" } +

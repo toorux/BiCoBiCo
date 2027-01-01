@@ -47,6 +47,9 @@ internal fun guestComments(data: JSONObject,page: Int,offset: String): CommentPa
         more = next != null,offset = next)
 }
 
+internal suspend fun Account.threadData(oid: Long, root: Long, page: Int, type: Int) =
+    readWithCsrf("/x/v2/reply/reply?oid=$oid&root=$root&pn=$page&type=$type&sort=1")
+
 internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, root: Long, type: Int,
                                       offset: String = ""): CommentPage {
     val reader = historyWeb
@@ -55,8 +58,7 @@ internal suspend fun Account.comments(oid: Long, page: Int, newest: Boolean, roo
         return guestComments(data,page,offset)
     }
     if (root != 0L) {
-        val path = "/x/v2/reply/reply?oid=$oid&root=$root&pn=$page&type=$type&sort=1"
-        return commentPage(readWithCsrf(path),page,thread = true)
+        return commentPage(threadData(oid,root,page,type),page,thread = true)
     }
     val sort = if (newest) 0 else 1
     return commentPage(read("/x/v2/reply?oid=$oid&type=$type&sort=$sort&pn=$page&ps=20"),page,thread = false)
