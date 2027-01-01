@@ -4,7 +4,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 
 internal enum class AudioMode(val label: String) {
-    OFF("普通模式"), AMBIENT("头部跟踪"), OBJECT("空间音频"), NATIVE("原生直通");
+    OFF("普通模式"), AMBIENT("头部跟踪"), OBJECT("空间音频"), NATIVE("原声直通");
 
     val spatial get() = this == AMBIENT || this == OBJECT
 
@@ -16,10 +16,11 @@ internal enum class AudioMode(val label: String) {
 
     companion object {
         const val MAX_VOLUME = 2f
+        val DEFAULT = NATIVE
 
-        fun restore(value: String?, legacyEnabled: Boolean): AudioMode {
-            if (value == null) return if (legacyEnabled) OBJECT else OFF
-            return entries.firstOrNull { it.name == value } ?: OFF
+        fun restore(value: String?, legacyEnabled: Boolean?): AudioMode {
+            if (value == null && legacyEnabled != null) return if (legacyEnabled) OBJECT else OFF
+            return entries.firstOrNull { it.name == value } ?: DEFAULT
         }
     }
 }

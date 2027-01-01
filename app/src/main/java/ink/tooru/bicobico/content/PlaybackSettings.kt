@@ -669,13 +669,6 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     Separator()
                 }
                 val modeSound = opts.sound
-                DropdownSetting("音量均衡",modeSound.balance,AudioBalance.entries,{ it.label },hint = when (opts.balance) {
-                    AudioBalance.OFF -> "超过 100% 时自动限幅，减少破音"
-                    AudioBalance.DYNAMIC -> "减小对白和响亮片段之间的音量差"
-                    AudioBalance.NORMALIZE -> if (stream?.measuredI != null) "按片源响度调整，目标 −16 LUFS"
-                        else "片源未提供响度，按播放时的平均音量缓慢调整"
-                }) { modeSound.balance = it }
-                Separator()
                 if (!live) {
                     val qualityHint = when {
                         stream == null -> "正在获取音轨"
@@ -691,7 +684,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     Separator()
                 }
                 val modeHint = when {
-                    opts.audioMode == AudioMode.NATIVE -> "空间化由系统决定。使用原声、关闭均衡且音量不超过 100% 时，保留解码后的原始音频。"
+                    opts.audioMode == AudioMode.NATIVE -> "空间化由系统决定。选择原声和保留动态，音量不超过 100% 时保留解码后的原始音频。"
                     !opts.audioMode.spatial -> null
                     p?.audioMode == AudioMode.OFF -> "当前使用普通音频，重新选择可重试。"
                     modeSound.cinema.enabled && p?.theater == false -> "当前设备未启用影院，已恢复原有音频模式。"
@@ -704,7 +697,8 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 key(opts.audioMode) {
                     DropdownSetting("音效预设",modeSound.preset,SoundPreset.entries,{ it.label },
                         modeSound.preset.hint,change = modeSound::select)
-                    SettingsLink(SettingsDetail.TUNING.title,"音色与均衡器") { openDetail(SettingsDetail.TUNING) }
+                    val summary = if (modeSound.balance == AudioBalance.OFF) "均衡已关" else modeSound.balance.label
+                    SettingsLink(SettingsDetail.TUNING.title,summary) { openDetail(SettingsDetail.TUNING) }
                     if (opts.audioMode.spatial) {
                         Separator()
                         val mix = modeSound.cinema
@@ -713,17 +707,19 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                             modeSound.cinema = modeSound.cinema.copy(enabled = it)
                         }
                         if (mix.enabled) {
-                            CinemaSliders(opts)
-                            Separator()
-                            Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱。") {
-                                modeSound.cinema = modeSound.cinema.copy(contrast = it)
+                            SoundSection("影院声场") {
+                                CinemaSliders(opts)
+                                Separator()
+                                Setting("前后定位增强",mix.contrast,hint = "转头时根据声源相对位置调整频谱。") {
+                                    modeSound.cinema = modeSound.cinema.copy(contrast = it)
+                                }
+                                Setting("影院低频增强",mix.bass,hint = "在调音基础上增强整个声场的低频。") {
+                                    modeSound.cinema = modeSound.cinema.copy(bass = it)
+                                }
+                                Setting("音量补偿",mix.compensate) { modeSound.cinema = modeSound.cinema.copy(compensate = it) }
+                                Separator()
+                                ResetCinema(modeSound)
                             }
-                            Setting("影院低频增强",mix.bass,hint = "在调音基础上增强整个声场的低频。") {
-                                modeSound.cinema = modeSound.cinema.copy(bass = it)
-                            }
-                            Setting("音量补偿",mix.compensate) { modeSound.cinema = modeSound.cinema.copy(compensate = it) }
-                            Separator()
-                            ResetCinema(modeSound)
                         }
                     }
                 }
@@ -829,8 +825,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                 framing.changeFit(PictureFit.FIT)
                 opts.brightness = 1f
                 opts.autoNext = false; opts.pauseOnInput = true; videoSpeed.reset(); p?.adjustVolume(1f)
-                if (!opts.cinema.enabled) preserveAudioPosition()
-                changeAudio(AudioMode.OBJECT)
+                changeAudio(AudioMode.DEFAULT)
                 opts.resetSounds()
                 if (!live) {
                     p?.changeSpeed(1f)

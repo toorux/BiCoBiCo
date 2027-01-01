@@ -145,6 +145,20 @@ class CinemaResponseTest {
         }
     }
 
+    @Test fun loudCinemaFrameDoesNotReduceTheNextSubwooferSample() {
+        fun nextFrame(peak: Int): Long {
+            val input = ByteBuffer.allocate(24)
+            repeat(6) { input.putShort(it*2,peak.toShort()) }
+            input.putShort(18,10000)
+            val out = ByteBuffer.allocate(16)
+            val cinema = Cinema(contrast = false,bass = false,room = 0f)
+            CinemaEncoder(48000,6).encode(input,out,cinema,CinemaDirection())
+            assertEquals(5916,out.getShort(8).toInt())
+            return out.getLong(8)
+        }
+        assertEquals(nextFrame(0),nextFrame(32767))
+    }
+
     @Test fun loudBassBoostPreservesSimultaneousSpeechBand() {
         val bass = CinemaBass(48000)
         val field = FloatArray(4)

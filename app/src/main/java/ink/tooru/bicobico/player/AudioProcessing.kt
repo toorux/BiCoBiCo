@@ -7,26 +7,26 @@ import java.nio.ByteBuffer
 import kotlin.math.*
 
 internal enum class AudioBalance(val label: String) {
-    OFF("关闭"), DYNAMIC("动态均衡"), NORMALIZE("响度归一化")
+    OFF("关闭"), DYNAMIC("动态均衡"), NORMALIZE("响度归一化"), PRESERVE("保留动态");
+
+    val adjustsLevel get() = this == DYNAMIC || this == NORMALIZE
 }
 
 // The playback thread owns all envelope state. Link channels to preserve the stereo image.
 internal class PcmGain(private val rate: Int, private val channels: Int, measuredI: Float?) {
     private val block = (rate / 50).coerceAtLeast(1)
-    private val release = 1.0 - exp(-1.0 / (rate * .12))
     private val slew = 1.0 - exp(-1.0 / (rate * .012))
     private val fixed = measuredI?.let { 10.0.pow((-16.0-it)/20).coerceIn(.25,4.0) }
     private val sound = SoundProcessor(rate,channels)
     private val frame = FloatArray(channels)
     private var detector: Biquad? = null
-    // Same decoded channel order as CinemaEncoder. Always include LFE in peak protection.
+    // Same decoded channel order as CinemaEncoder. Exclude LFE only from the level measurement.
     private val lfe = if (channels >= 6) 3 else -1
-    private var mode = AudioBalance.OFF
+    private var mode = AudioBalance.PRESERVE
     private var frames = 0
     private var energy = 0.0
     private var target = 1.0
     private var gain = 1.0
-    private var limit = 1.0
 
     fun process(input: ByteBuffer, output: ByteBuffer, volume: Float, balance: AudioBalance,
                 tuning: SoundTuning = SoundTuning.flat) {
@@ -41,16 +41,15 @@ internal class PcmGain(private val rate: Int, private val channels: Int, measure
             energy = 0.0
             target = if (mode == AudioBalance.NORMALIZE) fixed ?: 1.0 else 1.0
         }
-        if (balance == AudioBalance.OFF && boost == 1f && tuning == SoundTuning.flat) {
+        if (!balance.adjustsLevel && boost == 1f && tuning == SoundTuning.flat) {
             gain = 1.0
-            limit = 1.0
             output.put(input)
             return
         }
         val sidechain = detector
         val slowRms = mode == AudioBalance.NORMALIZE && fixed == null
         val measuredChannels = if (sidechain != null) min(2,channels) else channels
-        val ceiling = if (balance == AudioBalance.OFF) 32766.0 else 27570.0
+        val ceiling = if (balance.adjustsLevel) 27570.0 else 32766.0
         while (input.remaining() >= channels * 2) {
             for (ch in frame.indices) {
                 val sample = input.short.toFloat()
@@ -59,14 +58,9 @@ internal class PcmGain(private val rate: Int, private val channels: Int, measure
                 if (sidechain != null && ch != lfe) {
                     val weighted = sidechain.filter(ch,sample).toDouble()
                     energy += weighted*weighted
-                }
+                } else if (slowRms) energy += sample.toDouble()*sample
             }
             sound.process(frame,volume)
-            var peak = 0f
-            for (sample in frame) {
-                peak = max(peak,abs(sample))
-                if (slowRms) energy += sample.toDouble()*sample
-            }
             if ((sidechain != null || slowRms) && ++frames == block) {
                 val rms = sqrt(energy / (frames * measuredChannels)) / 32768
                 frames = 0
@@ -81,9 +75,11 @@ internal class PcmGain(private val rate: Int, private val channels: Int, measure
                 }
             }
             gain += (boost*target-gain)*slew
-            limit += (1-limit)*release
-            if (peak*gain*limit > ceiling) limit = ceiling/(peak*gain)
-            for (sample in frame) output.putShort((sample*gain*limit).roundToInt().toShort())
+            // Bound only this frame at PCM conversion. Never carry a peak's
+            // attenuation into the next frame or change the channel ratios.
+            val peak = frame.maxOf { abs(it) }
+            val frameGain = if (peak*gain > ceiling) ceiling/peak else gain
+            for (sample in frame) output.putShort((sample*frameGain).roundToInt().toShort())
         }
     }
 }
@@ -95,7 +91,7 @@ internal class PlayerAudioProcessor(private val measuredI: Float?, val theater: 
     private var scratch = ByteBuffer.allocateDirect(0)
     @Volatile var volume = 1f
     @Volatile var tuning = SoundTuning.flat
-    @Volatile var balance = AudioBalance.OFF
+    @Volatile var balance = AudioBalance.PRESERVE
     internal val decodedChannels get() = inputAudioFormat.channelCount
     private lateinit var dsp: PcmGain
 

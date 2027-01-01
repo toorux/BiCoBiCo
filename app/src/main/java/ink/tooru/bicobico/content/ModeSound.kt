@@ -8,13 +8,13 @@ import ink.tooru.bicobico.player.Cinema
 import ink.tooru.bicobico.player.SoundPreset
 import ink.tooru.bicobico.player.SoundTuning
 
-private val defaultPreset = SoundPreset.WARM
+private val defaultPreset = SoundPreset.ORIGINAL
+private val defaultBalance = AudioBalance.PRESERVE
 
 /** One set per output mode. Old shared balance and cinema values seed all modes. */
 internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) {
     private val prefix = "sound.${mode.name}."
     private val balanceName = prefs.getString(prefix+"balance",prefs.getString("audioBalance",null))
-    var balance by mutableStateOf(AudioBalance.entries.firstOrNull { it.name == balanceName } ?: AudioBalance.DYNAMIC)
     var cinema by mutableStateOf(readCinema(prefs))
     var preset by mutableStateOf(SoundPreset.entries.firstOrNull {
         it.name == prefs.getString(prefix+"preset",null)
@@ -22,7 +22,8 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
         private set
     private var custom by mutableStateOf(readCustom(prefs))
     val tuning get() = if (preset == SoundPreset.CUSTOM) custom ?: SoundTuning.flat else preset.tuning
-    val needsProcessing get() = balance != AudioBalance.OFF || tuning != SoundTuning.flat
+    var balance by mutableStateOf(AudioBalance.entries.firstOrNull { it.name == balanceName } ?: defaultBalance)
+    val needsProcessing get() = balance.adjustsLevel || tuning != SoundTuning.flat
 
     fun select(next: SoundPreset) {
         if (next == SoundPreset.CUSTOM && custom == null) custom = tuning
@@ -47,7 +48,7 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
 
     fun reset() {
         clearCustomTone(defaultPreset)
-        balance = AudioBalance.DYNAMIC
+        balance = defaultBalance
         cinema = Cinema()
     }
 
@@ -61,7 +62,8 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
             width = value("width",0..150,100), pan = value("pan",-100..100),
             virtualBass = value("virtualBass",0..100),
             dynamicBass = prefs.getBoolean(prefix+"dynamicBass",false),
-            eq = SoundTuning.frequencies.map { value("eq.$it",-12..12) }
+            eq = SoundTuning.frequencies.map { value("eq.$it",-12..12) },
+            dialogue = value("dialogue",-100..100), punch = value("punch",0..100)
         )
     }
 
@@ -80,6 +82,7 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
 
     fun save(editor: SharedPreferences.Editor) = with(editor) {
         putString(prefix+"balance",balance.name)
+        remove(prefix+"protectDynamics")
         putString(prefix+"preset",preset.name)
         putBoolean(prefix+"custom",custom != null)
         remove(prefix+"night")
@@ -92,6 +95,8 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
             putInt(prefix+"pan",t.pan)
             putInt(prefix+"virtualBass",t.virtualBass)
             putBoolean(prefix+"dynamicBass",t.dynamicBass)
+            putInt(prefix+"dialogue",t.dialogue)
+            putInt(prefix+"punch",t.punch)
             SoundTuning.frequencies.forEachIndexed { i,hz -> putInt(prefix+"eq.$hz",t.eq[i]) }
         }
         if (mode.spatial) {

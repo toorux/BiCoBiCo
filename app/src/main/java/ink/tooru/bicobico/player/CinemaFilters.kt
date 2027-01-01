@@ -55,9 +55,7 @@ internal class CinemaBass(rate: Int) {
     private var blend = 0f
     private var first = true
 
-    private val release = (1-exp(-1.0/(rate*.09))).toFloat()
     private val extra = FloatArray(4)
-    private var lift = 1f
 
     // Limit only the extra low shelf before the full-band safety limiter. Link
     // all four components so the low end keeps the same spatial orientation.
@@ -65,7 +63,7 @@ internal class CinemaBass(rate: Int) {
         val target = if (enabled) 1f else 0f
         blend = if (first) target else blend + (target-blend).coerceIn(-step,step)
         first = false
-        lift += (1f-lift)*release
+        var lift = 1f
         for (i in 0..3) {
             val x = field[i]
             val delta = blend*(shelf.filter(i,x)-x)

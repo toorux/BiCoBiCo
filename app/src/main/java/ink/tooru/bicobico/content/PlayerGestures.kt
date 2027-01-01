@@ -143,7 +143,8 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     }
     var convert by mutableStateOf(prefs.getBoolean("stereo",false))
     var audioMode by mutableStateOf(AudioMode.restore(
-        prefs.getString("audioMode",null), prefs.getBoolean("spatialAudio",true)))
+        prefs.getString("audioMode",null),
+        if (prefs.contains("spatialAudio")) prefs.getBoolean("spatialAudio",false) else null))
     var pauseOnInput by mutableStateOf(prefs.getBoolean("pauseOnInput",true))
     var quickSpeed by mutableFloatStateOf(prefs.getFloat("quickSpeed",prefs.getFloat("normalSpeed",1f))
         .takeUnless { it == 1f } ?: 2f)
@@ -161,7 +162,10 @@ internal class PlaybackOptions(private val prefs: android.content.SharedPreferen
     var balance: AudioBalance
         get() = sound.balance
         set(value) { sound.balance = value }
-    fun resetSounds() = sounds.values.forEach { it.reset() }
+    fun resetSounds() {
+        audioMode = AudioMode.DEFAULT
+        sounds.values.forEach { it.reset() }
+    }
     val volume = mutableFloatStateOf(prefs.getFloat("volume",1f).coerceIn(0f,AudioMode.MAX_VOLUME))
     val muted = mutableStateOf(prefs.getBoolean("muted",false))
     var brightness by mutableFloatStateOf(prefs.getFloat("brightness",1f))

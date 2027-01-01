@@ -35,6 +35,7 @@ class TimelineSettingsTest {
         return Proxy.newProxyInstance(javaClass.classLoader,arrayOf(SharedPreferences::class.java)) { _,method,args ->
             when {
                 method.name == "edit" -> editor
+                method.name == "contains" -> values.containsKey(args[0] as String)
                 method.name.startsWith("get") -> values[args[0] as String] ?: args[1]
                 else -> error(method.name)
             }
@@ -142,7 +143,12 @@ class TimelineSettingsTest {
         val prefs = preferences()
         val options = PlaybackOptions(prefs)
         assertEquals(AudioQuality.AUTO,options.audioQuality)
-        assertEquals(AudioMode.OBJECT,options.audioMode)
+        assertEquals(AudioMode.NATIVE,options.audioMode)
+        assertEquals(AudioBalance.PRESERVE,options.balance)
+        assertEquals(SoundPreset.ORIGINAL,options.sound.preset)
+        assertFalse(options.sound.needsProcessing)
+        prefs.edit().putBoolean("spatialAudio",true).apply()
+        assertEquals(AudioMode.OBJECT,PlaybackOptions(prefs).audioMode)
         prefs.edit().putBoolean("spatialAudio",false).apply()
         assertEquals(AudioMode.OFF,PlaybackOptions(prefs).audioMode)
         options.audioQuality = AudioQuality.HIGH
@@ -156,6 +162,7 @@ class TimelineSettingsTest {
     @Test fun cinemaSlidersWorkIndependentlyAndKeepTheirValuesAcrossReopens() {
         val prefs = preferences()
         val opts = PlaybackOptions(prefs)
+        opts.audioMode = AudioMode.OBJECT
         val sliders = FieldControl.entries.associateWith { it.sliderChange(opts) }
         val rear = sliders.getValue(FieldControl.REAR)
         rear(.84f)
@@ -199,7 +206,7 @@ class TimelineSettingsTest {
         val options = PlaybackOptions(prefs)
         assertEquals(AudioMode.NATIVE,options.audioMode)
         assertEquals(2f,options.volume.floatValue,0f)
-        assertEquals(AudioBalance.DYNAMIC,options.balance)
+        assertEquals(AudioBalance.PRESERVE,options.balance)
         options.volume.floatValue = 1.6f
         options.balance = AudioBalance.NORMALIZE
         options.save()
@@ -208,26 +215,37 @@ class TimelineSettingsTest {
         assertEquals(AudioBalance.NORMALIZE,restored.balance)
     }
 
-    @Test fun warmIsTheDefaultForEveryModeAndExplicitOriginalSurvivesReopen() {
+    @Test fun originalAndPreserveAreDefaultsAndResetTargetsForEveryMode() {
         val prefs = preferences()
+        fun verifyDefaults(options: PlaybackOptions) {
+            assertEquals(AudioMode.NATIVE,options.audioMode)
+            for (mode in AudioMode.entries) {
+                options.audioMode = mode
+                assertEquals(SoundPreset.ORIGINAL,options.sound.preset)
+                assertEquals(SoundTuning.flat,options.sound.tuning)
+                assertEquals(AudioBalance.PRESERVE,options.balance)
+                assertFalse(options.sound.needsProcessing)
+            }
+        }
         val opts = PlaybackOptions(prefs)
+        verifyDefaults(opts)
         for (mode in AudioMode.entries) {
             opts.audioMode = mode
-            assertEquals(SoundPreset.WARM,opts.sound.preset)
-            assertEquals(SoundPreset.WARM.tuning,opts.sound.tuning)
-            opts.sound.select(SoundPreset.ORIGINAL)
+            opts.sound.select(SoundPreset.WARM)
+            opts.balance = AudioBalance.DYNAMIC
         }
         opts.save()
         val restored = PlaybackOptions(prefs)
         for (mode in AudioMode.entries) {
             restored.audioMode = mode
-            assertEquals(SoundPreset.ORIGINAL,restored.sound.preset)
-        }
-        restored.resetSounds()
-        for (mode in AudioMode.entries) {
-            restored.audioMode = mode
             assertEquals(SoundPreset.WARM,restored.sound.preset)
+            assertEquals(AudioBalance.DYNAMIC,restored.balance)
         }
+        restored.audioMode = AudioMode.OBJECT
+        restored.resetSounds()
+        restored.save()
+        verifyDefaults(restored)
+        verifyDefaults(PlaybackOptions(prefs))
     }
 
     @Test fun retiredNightPresetFallsBackWithoutLosingCustomEq() {
@@ -236,11 +254,62 @@ class TimelineSettingsTest {
             .putBoolean("sound.OBJECT.custom",true).putInt("sound.OBJECT.eq.125",4).apply()
         val opts = PlaybackOptions(prefs)
         opts.audioMode = AudioMode.OBJECT
-        assertEquals(SoundPreset.WARM,opts.sound.preset)
+        assertEquals(SoundPreset.ORIGINAL,opts.sound.preset)
         opts.sound.select(SoundPreset.CUSTOM)
         assertEquals(4,opts.sound.tuning.eq[2])
         opts.save()
         assertFalse(prefs.getBoolean("sound.OBJECT.night",false))
+    }
+
+    @Test fun retiredProtectionIsIgnoredAndClearedInEveryModeWithoutChangingSavedChoices() {
+        for (mode in AudioMode.entries) for (balance in AudioBalance.entries) {
+            val prefs = preferences()
+            val prefix = "sound.${mode.name}."
+            prefs.edit().putString("audioMode",mode.name)
+                .putBoolean(prefix+"protectDynamics",true)
+                .putString(prefix+"balance",balance.name)
+                .putString(prefix+"preset","CUSTOM").putBoolean(prefix+"custom",true)
+                .putInt(prefix+"eq.125",3).apply()
+            val options = PlaybackOptions(prefs)
+            assertEquals(balance,options.balance)
+            assertEquals(3,options.sound.tuning.eq[2])
+            options.save()
+            assertFalse(prefs.contains(prefix+"protectDynamics"))
+            val reopened = PlaybackOptions(prefs)
+            assertEquals(mode,reopened.audioMode)
+            assertEquals(balance,reopened.balance)
+            assertEquals(3,reopened.sound.tuning.eq[2])
+        }
+    }
+
+    @Test fun manualDialogueAndDrumsStayWithTheirOutputModeAndResetWithoutLosingBalance() {
+        val prefs = preferences()
+        prefs.edit().putBoolean("sound.NATIVE.custom",true).putString("sound.NATIVE.preset","CUSTOM")
+            .putInt("sound.NATIVE.eq.125",2).apply()
+        val options = PlaybackOptions(prefs)
+        options.audioMode = AudioMode.NATIVE
+        val sound = options.sound
+        assertEquals(0,sound.tuning.dialogue)
+        assertEquals(0,sound.tuning.punch)
+        sound.balance = AudioBalance.OFF
+        sound.edit { it.copy(dialogue = -37) }
+        sound.edit { it.copy(punch = 61) }
+        sound.select(SoundPreset.REFERENCE)
+        assertEquals(20,sound.tuning.dialogue)
+        assertEquals(15,sound.tuning.punch)
+        options.audioMode = AudioMode.OBJECT
+        assertEquals(0,options.sound.tuning.punch)
+        options.save()
+        val restored = PlaybackOptions(prefs)
+        restored.audioMode = AudioMode.NATIVE
+        assertEquals(SoundPreset.REFERENCE,restored.sound.preset)
+        restored.sound.select(SoundPreset.CUSTOM)
+        assertEquals(2,restored.sound.tuning.eq[2])
+        assertEquals(-37,restored.sound.tuning.dialogue)
+        assertEquals(61,restored.sound.tuning.punch)
+        restored.sound.resetTone()
+        assertEquals(AudioBalance.OFF,restored.balance)
+        assertEquals(SoundTuning.flat,restored.sound.tuning)
     }
 
     @Test fun resetSingleBandPreservesOtherBandsAndToneAfterReopen() {
@@ -278,7 +347,7 @@ class TimelineSettingsTest {
         assertEquals(custom,native.tuning)
         native.select(SoundPreset.CLEAR)
         opts.audioMode = AudioMode.OFF
-        assertEquals(SoundPreset.WARM.tuning,opts.sound.tuning)
+        assertEquals(SoundTuning.flat,opts.sound.tuning)
         opts.sound.select(SoundPreset.CINEMA)
         opts.audioMode = AudioMode.AMBIENT
         opts.sound.select(SoundPreset.MUSIC)
@@ -290,7 +359,7 @@ class TimelineSettingsTest {
                 AudioMode.AMBIENT to SoundPreset.MUSIC,AudioMode.OBJECT to SoundPreset.ANIME)) {
             reopened.audioMode = mode
             assertEquals(preset,reopened.sound.preset)
-            assertEquals(if (mode == AudioMode.NATIVE) AudioBalance.OFF else AudioBalance.DYNAMIC,reopened.balance)
+            assertEquals(if (mode == AudioMode.NATIVE) AudioBalance.OFF else AudioBalance.PRESERVE,reopened.balance)
         }
         reopened.audioMode = AudioMode.NATIVE
         reopened.sound.select(SoundPreset.CUSTOM)
@@ -332,16 +401,16 @@ class TimelineSettingsTest {
         val reset = PlaybackOptions(prefs)
         for (mode in AudioMode.entries) {
             reset.audioMode = mode
-            assertEquals(AudioBalance.DYNAMIC,reset.balance)
+            assertEquals(AudioBalance.PRESERVE,reset.balance)
             if (mode.spatial) assertEquals(Cinema(),reset.cinema)
         }
     }
 
-    @Test fun dynamicBalanceIsTheDefaultAndSavedChoicesTakePriority() {
+    @Test fun preserveIsTheDefaultAndSavedChoicesTakePriority() {
         val prefs = preferences()
-        assertEquals(AudioBalance.DYNAMIC,PlaybackOptions(prefs).balance)
+        assertEquals(AudioBalance.PRESERVE,PlaybackOptions(prefs).balance)
         prefs.edit().putString("audioBalance","unknown").apply()
-        assertEquals(AudioBalance.DYNAMIC,PlaybackOptions(prefs).balance)
+        assertEquals(AudioBalance.PRESERVE,PlaybackOptions(prefs).balance)
         for (mode in AudioBalance.entries) {
             val options = PlaybackOptions(prefs)
             options.balance = mode

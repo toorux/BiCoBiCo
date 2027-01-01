@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -50,7 +51,7 @@ class CinemaSettingsDeviceTest {
                             Column(Modifier.height(180.dp).verticalScroll(scroll)
                                 .onGloballyPositioned { ready.countDown() }) {
                                 Spacer(Modifier.height(80.dp))
-                                SliderSetting("亮度",.5f,0f..1f) { changes.add(it) }
+                                SliderSetting("亮度",.5f,0f..1f,default = .5f) { changes.add(it) }
                                 Spacer(Modifier.height(320.dp))
                             }
                         }
@@ -103,7 +104,7 @@ class CinemaSettingsDeviceTest {
                     setContent {
                         PicoTheme {
                             SettingsSlider("测试",.5f,0f..1f,"50%",
-                                Modifier.height(38.dp).onGloballyPositioned { ready.countDown() }) { edits++ }
+                                Modifier.height(38.dp).onGloballyPositioned { ready.countDown() },default = .5f) { edits++ }
                         }
                     }
                 }
@@ -146,7 +147,7 @@ class CinemaSettingsDeviceTest {
         }
     }
 
-    @Test fun manualTuningOpensWithAllToneAndEqControlsVisible() {
+    @Test fun manualTuningShowsCommonControlsAndExpandsAdvancedSectionsIndependently() {
         val ready = CountDownLatch(1)
         lateinit var panel: ComposeView
         ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
@@ -158,7 +159,7 @@ class CinemaSettingsDeviceTest {
                         PicoTheme {
                             Column(Modifier.height(240.dp).verticalScroll(rememberScrollState())
                                 .onGloballyPositioned { ready.countDown() }) {
-                                ManualTuning(opts.sound)
+                                ManualTuning(opts.sound,hasLoudness = false)
                             }
                         }
                     }
@@ -167,19 +168,40 @@ class CinemaSettingsDeviceTest {
                 activity.addContentView(panel,ViewGroup.LayoutParams(width,ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             assertTrue("Manual tuning did not lay out",ready.await(8,TimeUnit.SECONDS))
-            scenario.onActivity {
-                val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
+            val basic = listOf("人声与背景","鼓点冲击力","低音","高频明亮度")
+            val advanced = listOf("厚度","人声清晰度","立体声宽度","左右平衡","虚拟低音")
+            val bands = listOf("超低音","低音","鼓点力度","中低音","人声厚度","中音","人声清晰","中高音","高音","空气感")
+            fun checkSliders(expected: List<String>, toggle: String? = null) {
+                val deadline = SystemClock.uptimeMillis()+3000
                 val names = mutableListOf<String>()
-                fun collect(node: SemanticsNode) {
-                    if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null) {
-                        names.add(node.config[SemanticsProperties.ContentDescription].single())
+                do {
+                    scenario.onActivity {
+                        names.clear()
+                        val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
+                        var button: SemanticsNode? = null
+                        fun collect(node: SemanticsNode, parent: SemanticsNode?) {
+                            val action = if (node.config.getOrNull(SemanticsActions.OnClick) != null) node else parent
+                            if (node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == toggle } == true) button = action
+                            if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null) {
+                                names.add(node.config[SemanticsProperties.ContentDescription].single())
+                            }
+                            node.children.forEach { collect(it,action) }
+                        }
+                        collect(root,null)
+                        if (names == expected && toggle != null) {
+                            assertTrue(requireNotNull(button).config[SemanticsActions.OnClick].action?.invoke() == true)
+                        }
                     }
-                    node.children.forEach(::collect)
-                }
-                collect(root)
-                assertEquals(listOf("低音","厚度","人声清晰度","高频明亮度","立体声宽度","左右平衡","虚拟低音",
-                    "超低音","低音","鼓点力度","中低音","人声厚度","中音","人声清晰","中高音","高音","空气感"),names)
+                    if (names == expected) return
+                    SystemClock.sleep(32)
+                } while (SystemClock.uptimeMillis() < deadline)
+                assertEquals(expected,names)
             }
+            checkSliders(basic,"更多调音")
+            checkSliders(basic+advanced,"十段均衡器")
+            checkSliders(basic+advanced+bands,"更多调音")
+            checkSliders(basic+bands,"十段均衡器")
+            checkSliders(basic)
         }
     }
 
@@ -207,7 +229,7 @@ class CinemaSettingsDeviceTest {
                 val root = (panel.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
                 val sliders = mutableListOf<SemanticsNode>()
                 fun collect(node: SemanticsNode) {
-                    if (node.config.getOrNull(SemanticsProperties.ContentDescription) != null) sliders.add(node)
+                    if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null) sliders.add(node)
                     node.children.forEach(::collect)
                 }
                 collect(root)

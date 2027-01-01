@@ -77,10 +77,7 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
     private var cursor = 0
     private val bassShelf = CinemaBass(rate)
     private val field = FloatArray(4)
-    private var subGain = 1f
     private var bassEnabled = false
-    private val release = (1-exp(-1.0/(rate*.12))).toFloat()
-    private var limiter = 1f
     private val sample = FloatArray(8)
     private val count = CinemaSpeaker.entries.size
     private val speakers = FloatArray(count)
@@ -152,19 +149,17 @@ internal class CinemaEncoder(private val rate: Int, private val channels: Int) {
         val ceiling = 30000f/level
         // The discrete LFE goes to W only. When it coincides with a large
         // foreground peak, trim the sub first instead of ducking dialogue.
-        subGain += (1f-subGain)*release
-        if (bass != 0f && sum*bass >= 0f && abs(sum+subGain*bass) > ceiling) {
-            subGain = min(subGain,max(0f,ceiling-abs(sum))/abs(bass))
-        }
-        field[0] = sum+bass*subGain
+        val sub = if (sum*bass > 0f) {
+            val space = max(0f,ceiling-abs(sum))
+            bass.coerceIn(-space,space)
+        } else bass
+        field[0] = sum+sub
         field[1] = mix(count)
         field[2] = mix(2*count)
         field[3] = mix(0)
         bassShelf.process(field,bassEnabled,ceiling)
         val peak = max(max(abs(field[0]),abs(field[1])),max(abs(field[2]),abs(field[3])))
-        limiter += (1f-limiter)*release
-        if (peak*limiter > ceiling) limiter = ceiling/peak
-        val gain = level*limiter
+        val gain = if (peak > ceiling) level*ceiling/peak else level
         for (i in 0..3) out.putShort((field[i]*gain).roundToInt().toShort())
     }
 

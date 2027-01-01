@@ -269,7 +269,8 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
             muted = session.muted
         }
     }
-    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.sound.preset,opts.sound.tuning,opts.cinema,opts.quickSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
+    LaunchedEffect(opts.convert,opts.audioMode,opts.audioQuality,opts.balance,opts.sound.preset,opts.sound.tuning,
+        opts.cinema,opts.quickSpeed,opts.pauseOnInput,opts.tuning,opts.flip,opts.edgeBlur,opts.edgeFeather,opts.holdSpeed,opts.depthMode,
         opts.stereoDanmaku,opts.danDuration,opts.spatialDan,opts.danStyle,opts.autoNext,opts.tiltEnabled,opts.tiltDegrees,opts.playerBarTiltDegrees,
         opts.brightness,volume,muted,dan,alpha,size,rows,opts.timeline) {
         delay(140)
@@ -867,7 +868,7 @@ internal fun WindowContainerScope.WatchPage(source: Clip, storage: String, panel
                             ShortcutEditor(edit.mode,edit.order,preview,edit::save)
                         }
                         SettingsDetail.SOURCES -> CommunitySettings(opts)
-                        SettingsDetail.TUNING -> key(opts.audioMode) { ManualTuning(opts.sound) }
+                        SettingsDetail.TUNING -> key(opts.audioMode) { ManualTuning(opts.sound,input?.measuredI != null) }
                         SettingsDetail.SPEED -> key(input,ordinary) {
                             CdnSettings(session,input,ordinary,selectedLine,::selectLine)
                         }
@@ -1274,5 +1275,5 @@ private fun FollowSeason(account: Account, season: Long, cinema: Boolean) {
 }
 
 internal enum class SettingsDetail(val title: String) {
-    SOURCES("来源与类型"), SPEED("线路测速"), TUNING("手动调音"), SHORTCUTS("自定义快捷按钮")
+    SOURCES("来源与类型"), SPEED("线路测速"), TUNING("声音调节"), SHORTCUTS("自定义快捷按钮")
 }

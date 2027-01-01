@@ -253,7 +253,7 @@ internal class SeekFeedback(private val now: () -> Long = { System.nanoTime() / 
 /** One session owns one video entity. Layout changes only resize the mesh. */
 internal class Playback(private val context: Context, val live: Boolean, val fallback: Boolean,
                         stereo: Boolean = false, private var autoplay: Boolean = true,
-                        val audioMode: AudioMode = AudioMode.OFF, format: VideoFormat = VideoFormat(),
+                        val audioMode: AudioMode = AudioMode.DEFAULT, format: VideoFormat = VideoFormat(),
                         viewState: MutableState<ViewAngle> = mutableStateOf(ViewAngle()),
                         private val routes: StreamRoutes = StreamRoutes(), private val cdnPreference: Int = CDN_AUTO,
                         val theater: Boolean = false) : PanoramaPlayer {
@@ -448,7 +448,7 @@ internal class Playback(private val context: Context, val live: Boolean, val fal
             field = value
             processor?.tuning = value
         }
-    var balance = AudioBalance.OFF
+    var balance = AudioBalance.PRESERVE
         set(value) {
             field = value
             processor?.balance = value

@@ -35,6 +35,47 @@ class SoundTuningTest {
         return sqrt(2*sum/rate)
     }
 
+    @Test fun preserveKeepsTheLevelStepAndQuietTailAfterBoostedBass() {
+        // 20 dB step at 125 Hz. Leave room for the full EQ boost.
+        val input = ShortArray(rate*3) { i ->
+            val amplitude = if (i in rate until 2*rate) 6000 else 600
+            (amplitude*sin(2*PI*125*i/rate)).roundToInt().toShort()
+        }
+        val boosted = SoundTuning(eq = SoundTuning.frequencies.map { if (it == 125) 6 else 0 })
+        for (tone in listOf(boosted,SoundPreset.WARM.tuning,SoundTuning(bass = 90,warmth = 45))) {
+            for (volume in listOf(.5f,1f)) {
+                val dsp = PcmGain(rate,1,-28f)
+                val split = rate+183
+                val output = dsp.render(input.copyOfRange(0,split),tone,volume,AudioBalance.PRESERVE) +
+                    dsp.render(input.copyOfRange(split,input.size),tone,volume,AudioBalance.PRESERVE)
+                fun level(start: Int): Double {
+                    var power = 0.0
+                    for (i in start until start+rate/25) power += output[i].toDouble()*output[i]
+                    return 10*log10(power)
+                }
+                val quiet = level(rate/2)
+                assertEquals(20.0,level(rate+rate/2)-quiet,.08)
+                assertEquals(0.0,level(2*rate+rate/25)-quiet,.08)
+                assertTrue(output.maxOf { abs(it.toInt()) } < 32766)
+            }
+        }
+    }
+
+    @Test fun preserveAppliesEqWithoutAttenuatingOtherBandsAndReturnsFlatPcmUnchanged() {
+        val tone = SoundTuning(eq = SoundTuning.frequencies.map { if (it == 125) 6 else 0 })
+        fun gain(hz: Int): Double {
+            val input = signal(hz,SoundTuning.flat)
+            val output = PcmGain(rate,1,null).render(input,tone,balance = AudioBalance.PRESERVE)
+            return 20*log10(rms(output)/rms(input))
+        }
+        assertEquals(6.0,gain(125),.12)
+        assertEquals(0.0,gain(4000),.12)
+        val dsp = PcmGain(rate,2,null)
+        val full = shortArrayOf(Short.MIN_VALUE,Short.MAX_VALUE,1234,-1234)
+        dsp.render(full,tone,2f,AudioBalance.DYNAMIC)
+        assertArrayEquals(full,dsp.render(full,SoundTuning.flat,1f,AudioBalance.PRESERVE))
+    }
+
     @Test fun strongBassKeepsTheBackgroundSteadyAcrossPresetsAndBufferBoundaries() {
         // The last 50 ms of the burst and the reference contain whole cycles of both tones.
         val input = ShortArray(3*rate*2) { i ->
@@ -66,7 +107,7 @@ class SoundTuningTest {
         }
     }
 
-    @Test fun lfeDoesNotDriveLevelTrackingButStillTriggersPeakProtection() {
+    @Test fun lfeDoesNotDriveLevelTrackingButStillFitsPcmRange() {
         for (channels in 6..8) {
             fun play(bass: Int): ShortArray {
                 val input = ShortArray(rate*channels) { i ->
@@ -135,6 +176,9 @@ class SoundTuningTest {
         val dynamic = SoundTuning(dynamicBass = true)
         assertTrue(rms(signal(80,dynamic,volume = .3f)) > rms(plain)*1.4)
         assertArrayEquals(plain,signal(80,dynamic))
+        val quiet = rms(signal(80,dynamic,amplitude = 1000,volume = .3f))
+        val loud = rms(signal(80,dynamic,amplitude = 10000,volume = .3f))
+        assertEquals(10.0,loud/quiet,.01)
     }
 
     @Test fun widthIsStereoOnlyAndPanLeavesCenterAndLfeAlone() {
@@ -148,7 +192,7 @@ class SoundTuningTest {
         assertEquals(listOf(1,0,3,4,5,0,7,0),tail(SoundTuning(pan = -100),1,2,3,4,5,6,7,8))
     }
 
-    @Test fun peakProtectionAndImmediateBypassHoldAcrossFormats() {
+    @Test fun pcmBoundsAndImmediateBypassHoldAcrossFormats() {
         val tone = SoundTuning(100,50,100,50,150,0,100,true,List(10) { 12 })
         for (sampleRate in listOf(8000,44100,48000,96000)) for (channels in 1..8) {
             val dsp = PcmGain(sampleRate,channels,null)

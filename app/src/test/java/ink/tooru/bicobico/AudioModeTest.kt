@@ -18,14 +18,15 @@ class AudioModeTest {
     }
 
     @Test fun migrateLegacySwitch() {
+        assertEquals(AudioMode.NATIVE, AudioMode.restore(null, null))
         assertEquals(AudioMode.OFF, AudioMode.restore(null, false))
         assertEquals(AudioMode.OBJECT, AudioMode.restore(null, true))
     }
 
-    @Test fun savedModeTakesPriorityAndUnknownValuesDisableProcessing() {
+    @Test fun savedModeTakesPriorityAndUnknownValuesUseNative() {
         for (mode in AudioMode.entries) {
             assertEquals(mode, AudioMode.restore(mode.name, mode != AudioMode.OBJECT))
         }
-        assertEquals(AudioMode.OFF, AudioMode.restore("unknown", true))
+        assertEquals(AudioMode.NATIVE, AudioMode.restore("unknown", true))
     }
 }
