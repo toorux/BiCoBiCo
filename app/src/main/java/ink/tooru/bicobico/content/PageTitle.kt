@@ -59,6 +59,13 @@ internal suspend fun pageTitle(url: String): String? {
     }
 }
 
+internal suspend fun shortLinkLocation(url: okhttp3.HttpUrl): String? {
+    val request = Request.Builder().url(url).build()
+    return previewClient.newCall(request).consume { response ->
+        response.header("Location")?.takeIf { response.isRedirect }
+    }
+}
+
 private suspend fun fetchTitle(url: String): String? {
     var target = url.toHttpUrl()
     repeat(4) {

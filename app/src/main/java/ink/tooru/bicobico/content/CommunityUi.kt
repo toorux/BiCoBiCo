@@ -33,15 +33,15 @@ internal val LocalAccount = staticCompositionLocalOf<Account> { error("Missing a
 internal val LocalSpaceOwner = compositionLocalOf { 0L }
 internal fun canVisitCreator(mid: Long, owner: Long) = mid > 0L && mid != owner
 internal val LocalCreator = staticCompositionLocalOf<(Long) -> Unit> { error("Missing navigation") }
-private val LocalAnonymousPlayback = staticCompositionLocalOf<(Clip) -> Unit> { error("Missing navigation") }
+internal val LocalCommunityPlay = staticCompositionLocalOf<(Clip, Boolean) -> Unit> { error("Missing navigation") }
 
 internal val LocalOpening = staticCompositionLocalOf<androidx.compose.runtime.State<String?>> { error("Missing navigation") }
 
 @Composable
 internal fun CommunityScope(account: Account, opening: androidx.compose.runtime.State<String?>, visit: (Long) -> Unit,
-                            playAnonymously: (Clip) -> Unit, content: @Composable () -> Unit) {
+                            play: (Clip, Boolean) -> Unit, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalOpening provides opening, LocalAccount provides account, LocalCreator provides visit,
-        LocalAnonymousPlayback provides playAnonymously, content = content)
+        LocalCommunityPlay provides play, content = content)
 }
 
 @Composable
@@ -119,7 +119,7 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
                         remove: (() -> Unit)?, deleteHistory: (() -> Unit)?, post: Post?) {
     val account = LocalAccount.current
     val owner = LocalSpaceOwner.current
-    val playAnonymously = LocalAnonymousPlayback.current
+    val play = LocalCommunityPlay.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -159,7 +159,7 @@ private fun MenuActions(clip: Clip?, mid: Long, close: () -> Unit,
                 }
                 if (clip != null && !clip.live) PopupAction("匿名播放",R.drawable.ic_lock) {
                     close()
-                    playAnonymously(clip)
+                    play(clip,true)
                 }
                 if (deleteHistory != null) PopupAction(if (account.historyId == 0L) "删除本机记录" else "删除观看记录",R.drawable.ic_minus_circle) {
                     close()

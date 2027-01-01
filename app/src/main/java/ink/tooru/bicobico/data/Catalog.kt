@@ -18,13 +18,16 @@ data class Clip(
     val linkTitles: Map<String,String> = emptyMap(),
     val videoAspect: Float? = null,
     val panorama: Boolean = false,
-    val published: Long = 0 // Unix seconds, independent of viewing and collection times.
+    val published: Long = 0, // Unix seconds, independent of viewing and collection times.
+    val linkedPage: Int? = null
 ) {
     val live get() = room > 0
     val key = when {
         live -> "room:$room"
         episode > 0 -> "ep:$episode"
         season > 0 -> "ss:$season"
+        linkedPage != null -> "${bvid.ifEmpty { "av$aid" }}:p$linkedPage"
+        bvid.isEmpty() && aid > 0 -> "av$aid:$cid"
         else -> "$bvid:$cid"
     }
     val page get() = when {

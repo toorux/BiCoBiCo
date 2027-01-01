@@ -4,6 +4,58 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebLinksTest {
+    @Test fun tapOpensInternalTargetsImmediatelyAndOnlyPromptsForExternalPages() = kotlinx.coroutines.runBlocking {
+        val actions = mutableListOf<String>()
+        val links = webLinks("space.bilibili.com/123 www.bilibili.com/video/av42 b23.tv/abc example.org")
+        for (link in links) {
+            link.follow({ actions.add("space:$it") }, { actions.add("video:${it.aid}") },
+                { actions.add("menu") }) { "https://www.bilibili.com/video/av99" }
+        }
+        assertEquals(listOf("space:123","video:42","video:99","menu"),actions)
+    }
+
+    @Test fun videoDescriptionRoutesEachCreatorLinkToItsOwnSpace() = kotlinx.coroutines.runBlocking {
+        // BV1J1SuzTEdT has two profile links on consecutive lines.
+        val description = "鸡哥咕咕der：https://space.bilibili.com/3411466\n村头卡师傅：https://space.bilibili.com/2789543"
+        val targets = webLinks(description).map { link ->
+            biliDestination(link.url) { error("Direct profile links need no redirect") }
+        }
+        assertEquals(listOf(BiliDestination.Creator(3411466), BiliDestination.Creator(2789543)), targets)
+    }
+
+    @Test fun videoLinksSelectTheRequestedPart() = kotlinx.coroutines.runBlocking {
+        val url = webLinks("www.bilibili.com/video/BV1xx411c7mD/?p=2&share_source=copy").single().url
+        val clip = (biliDestination(url) as BiliDestination.Video).clip
+        assertEquals("BV1xx411c7mD",clip.bvid)
+        assertTrue(clip.explicitPart)
+        val detail = ink.tooru.bicobico.data.ordinaryDetail(clip,org.json.JSONObject(
+            """{"bvid":"BV1xx411c7mD","cid":12,"pages":[{"cid":12},{"cid":35}]}"""))
+        assertEquals(35L,detail.clip.cid)
+        val av = (biliDestination("https://m.bilibili.com/video/av123") as BiliDestination.Video).clip
+        assertEquals(123L,av.aid)
+        assertFalse(av.explicitPart)
+    }
+
+    @Test fun shortLinksResolveToInAppDestinations() = kotlinx.coroutines.runBlocking {
+        val space = biliDestination("http://b23.tv/abc") {
+            assertEquals("https://b23.tv/abc",it.toString())
+            "https://space.bilibili.com/123/video?from=share"
+        }
+        assertEquals(BiliDestination.Creator(123),space)
+        assertEquals(space,biliDestination("https://m.bilibili.com/space/123"))
+        val video = biliDestination("https://b23.tv/abc") { "//www.bilibili.com/video/av42" }
+        assertEquals(42L,(video as BiliDestination.Video).clip.aid)
+        assertNull(biliDestination("https://b23.tv/abc") { "/abc" })
+    }
+
+    @Test fun unrelatedOrInvalidLinksStayExternal() = kotlinx.coroutines.runBlocking {
+        for (url in listOf("https://space.bilibili.com.example.org/123","https://example.org/video/av42",
+            "https://www.bilibili.com/video/av0","https://www.bilibili.com/read/cv1",
+            "https://space.bilibili.com/123abc","https://b23.tv.example.org/foo")) {
+            assertNull(biliDestination(url) { error("unexpected network request") })
+        }
+    }
+
     @Test fun shareUsesCommentTitlesAndPreservesSurroundingText() = kotlinx.coroutines.runBlocking {
         val calls = mutableListOf<String>()
         val text = commentCardText("看 b23.tv/abc，example.org！\nexample.org 或 example.net。",

@@ -216,7 +216,7 @@ internal fun ordinaryDetail(source: Clip, j: JSONObject): Detail {
             panorama = base.panorama || ep.markedPanorama(),
             videoAspect = ep.videoAspect() ?: base.videoAspect.takeIf { ep.optLong("cid") == base.cid })
     }
-    val selected = parts.find { it.cid == source.cid }
+    val selected = source.linkedPage?.let { parts.getOrNull(it - 1) } ?: parts.find { it.cid == source.cid }
     val cid = base.cid.takeIf { it > 0 } ?: parts.firstOrNull()?.cid ?: throw ServiceError("视频缺少分 P 信息")
     val first = parts.firstOrNull { it.cid == cid }
     val main = base.copy(cid = cid,videoAspect = first?.videoAspect ?: base.videoAspect,

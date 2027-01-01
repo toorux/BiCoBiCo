@@ -623,7 +623,7 @@ internal class AppWindows {
                 fun play(clip: Clip, anonymous: Boolean) = openSingle(openScope,account,clip,anonymous) {
                     navigator.openWindowContainer(PLAYER_WINDOW,"active")
                 }
-                if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator, { play(it,true) }) {
+                if (!localHidden) CommunityScope(account, opener.loading, navigator::openCreator, ::play) {
                     HomePage(account, account.historyVersion, navigation, hidden = false,
                         showPlayer = { navigator.openWindowContainer(PLAYER_WINDOW, "active") },
                         browse = { feed ->
@@ -658,7 +658,7 @@ internal class AppWindows {
             }
             CommunityScope(account, opener.loading, { other ->
                 if (canVisitCreator(other,mid)) navigator.openCreator(other)
-            }, { play(it,true) }) {
+            }, ::play) {
                 key(mid,account.revision) {
                     CreatorPage(account,mid,back = { navigator.closeWindowContainer() }) { clip ->
                         play(clip,false)
@@ -757,7 +757,9 @@ internal class AppWindows {
             } else if (clip == null) {
                 LaunchedEffect(Unit) { navigator.closeWindowContainer() }
             } else key(clip.key,clip.explicitPart,viewer,feed,anonymous) {
-                CommunityScope(account, opener.loading, navigator::openCreator, { openSingle(openScope,account,it,true) }) {
+                CommunityScope(account, opener.loading, navigator::openCreator, { target, forceAnonymous ->
+                    openSingle(openScope,account,target,anonymous || forceAnonymous)
+                }) {
                     // Part changes, related videos and autoplay inherit only this player's mode.
                     WatchPage(clip, storage, panels, options, navigation, feed, singlePreview, anonymous,
                         open = { openSingle(openScope,account,it,anonymous) }, record = { item ->

@@ -2,10 +2,16 @@ package ink.tooru.bicobico.content
 
 import androidx.compose.foundation.text.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import kotlinx.coroutines.launch
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.LocalContext
@@ -226,9 +232,36 @@ private val LinkGap = 3.dp
 private fun WebLinkTarget(label: String, link: WebLink, style: TextStyle, iconSize: androidx.compose.ui.unit.Dp) {
     val url = link.url
     val context = LocalContext.current
+    val play = LocalCommunityPlay.current
+    val visit = LocalCreator.current
+    val scope = rememberCoroutineScope()
     var expanded by remember(url) { mutableStateOf(false) }
     fun notifyUser(message: String) = Toast.makeText(context,message,Toast.LENGTH_SHORT).show()
-    Box(Modifier.fillMaxSize().semantics { contentDescription = url }.textTarget { expanded = true },
+    fun copyLink() {
+        try {
+            val clipboard = requireNotNull(context.getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newPlainText("链接",link.original))
+            notifyUser("已复制链接")
+        } catch (_: Exception) { notifyUser("系统剪贴板不可用") }
+    }
+    var resolving by remember(url) { mutableStateOf(false) }
+    fun openLink() {
+        if (resolving) return
+        scope.launch {
+            resolving = true
+            try {
+                link.follow(visit, { play(it,false) }, { expanded = true })
+            } catch (_: java.io.IOException) {
+                notifyUser("短链接解析失败，请重试或长按复制链接")
+            } finally {
+                resolving = false
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().semantics { contentDescription = url }
+        .clip(RoundedCornerShape(7.dp)).spatialHoverEffect()
+        .combinedClickable(role = Role.Button,onLongClickLabel = "复制链接",
+            onLongClick = ::copyLink,onClick = ::openLink).padding(horizontal = 5.dp),
         contentAlignment = Alignment.CenterStart) {
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(LinkGap)) {
             Icon(painterResource(R.drawable.ic_link),null,Modifier.size(iconSize),tint = accent)
@@ -242,7 +275,6 @@ private fun WebLinkTarget(label: String, link: WebLink, style: TextStyle, iconSi
                     expanded = false
                     try {
                         val uri = Uri.parse(url).normalizeScheme()
-                        // Resolve a generic web address so verified app links still go to the browser.
                         context.startActivity(Intent(Intent.ACTION_VIEW,uri).apply {
                             selector = Intent(Intent.ACTION_VIEW,Uri.parse("${uri.scheme}:"))
                                 .addCategory(Intent.CATEGORY_BROWSABLE)
@@ -252,11 +284,7 @@ private fun WebLinkTarget(label: String, link: WebLink, style: TextStyle, iconSi
                 }
                 PopupAction("复制链接",R.drawable.ic_copy) {
                     expanded = false
-                    try {
-                        val clipboard = requireNotNull(context.getSystemService(ClipboardManager::class.java))
-                        clipboard.setPrimaryClip(ClipData.newPlainText("链接",link.original))
-                        notifyUser("已复制链接")
-                    } catch (_: Exception) { notifyUser("系统剪贴板不可用") }
+                    copyLink()
                 }
             }
         }
