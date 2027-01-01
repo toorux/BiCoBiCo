@@ -34,6 +34,10 @@ internal class ModeSound(private val mode: AudioMode, prefs: SharedPreferences) 
         preset = SoundPreset.CUSTOM
     }
 
+    fun setBand(index: Int, gain: Int) = edit { tone ->
+        tone.copy(eq = tone.eq.toMutableList().apply { set(index,gain) })
+    }
+
     fun resetTone() = clearCustomTone(SoundPreset.ORIGINAL)
 
     private fun clearCustomTone(target: SoundPreset) {

@@ -555,7 +555,9 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                             change.consume()
                         } else if (!wheelMode && scroll.y != 0f) {
                             val left = change.position.x < size.width/2
-                            adjust(left,(if (left) options.brightness else p.volume)-scroll.y.coerceIn(-1f,1f)*.05f)
+                            val current = if (left) options.brightness else p.volume
+                            val next = current-scroll.y.coerceIn(-1f,1f)*.05f
+                            adjust(left,if ((current-1f)*(next-1f) < 0f) 1f else next)
                             change.consume()
                         }
                     }
@@ -581,6 +583,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     PinchSeek(5.dp.toPx()) else null
                 val left = down.position.x < size.width/2
                 val base = if (left) options.brightness else p.volume
+                val levelSnap = DefaultSnap(1f,size.height/density,1.5f)
                 val controller = down.interactionKindExtra.toHandController()
                 val stream = ControllerWheelStream()
                 val wheel = if (wheelMode) {
@@ -738,10 +741,12 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                                 WheelAction.BRIGHTNESS, WheelAction.VOLUME -> {
                                     if (prior != null) {
                                         val brightness = action == WheelAction.BRIGHTNESS
-                                        adjust(brightness,level-drag.y/size.height*1.5f)
+                                        val raw = level-drag.y/size.height*1.5f
+                                        val snapped = levelSnap.apply(raw)
+                                        adjust(brightness,snapped)
                                         val current = if (action == WheelAction.BRIGHTNESS) options.brightness else p.volume
                                         if (current != level) guide?.adjusted()
-                                        if (scroll) level = current + drag.y/size.height*1.5f
+                                        if (scroll && current != snapped) level = current + drag.y/size.height*1.5f
                                     } else panel = GesturePanel.Level(action,level)
                                 }
                                 WheelAction.SEEK -> if (p.duration > 0) {
@@ -785,7 +790,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                             panel = GesturePanel.Seek(initial,position,p.duration)
                         } else if (gesture == VideoGesture.LEVEL) {
                             adjusting = true
-                            adjust(left,base-delta.y/size.height*1.5f)
+                            adjust(left,levelSnap.apply(base-delta.y/size.height*1.5f))
                         }
                         step.consume()
                     }

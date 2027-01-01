@@ -11,6 +11,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.tooltip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,6 +41,30 @@ import kotlin.math.abs
 
 internal enum class SliderIntent { PENDING, SCROLL, ADJUST }
 
+// Measure in dp along the usable track. Cap the release zone so adjacent EQ steps stay reachable.
+internal class DefaultSnap(private val default: Float, trackDp: Float, span: Float) {
+    private val radius = span * (5f / trackDp.coerceAtLeast(1f)).coerceAtMost(.02f)
+    private var held = false
+
+    fun apply(raw: Float): Float {
+        held = abs(raw - default) <= radius * (if (held) 1.5f else 1f)
+        return if (held) default else raw
+    }
+}
+
+@Composable
+internal fun SliderReading(name: String, label: String, value: Float, default: Float, defaultLabel: String,
+                           modifier: Modifier, centered: Boolean = false, reset: (Float) -> Unit) {
+    val hint = "恢复默认值 $defaultLabel"
+    val target = if (value == default) Modifier else Modifier.tooltip(text = hint)
+        .semantics { contentDescription = "$name，$label，$hint" }.target { reset(default) }
+    Box(modifier.height(38.dp).then(target),
+        contentAlignment = if (centered) Alignment.Center else Alignment.CenterEnd) {
+        Text(label,fontSize = if (centered) 14.sp else 13.sp,color = if (centered) primary else secondary,
+            textAlign = if (centered) TextAlign.Center else TextAlign.End,maxLines = 1)
+    }
+}
+
 // Decide once, using displacement from the original pinch, not individual noisy samples.
 internal fun sliderIntent(dx: Float, dy: Float, slop: Float): SliderIntent = when {
     maxOf(abs(dx),abs(dy)) < slop -> SliderIntent.PENDING
@@ -45,17 +74,19 @@ internal fun sliderIntent(dx: Float, dy: Float, slop: Float): SliderIntent = whe
 
 @Composable
 internal fun SettingsSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float>,
-                            label: String, modifier: Modifier, change: (Float) -> Unit) {
+                            label: String, modifier: Modifier, default: Float, change: (Float) -> Unit) {
     val latestValue by rememberUpdatedState(value)
     val latestChange by rememberUpdatedState(change)
     val thumbArea = 32.dp
     val span = range.endInclusive - range.start
-    val fraction = ((value-range.start)/span).coerceIn(0f,1f)
+    val home = (default-range.start)/span
     val spatial = remember { SpatialBuild.isSpatialPlatform() }
     val group = remember { SpatialHoverEffectGroup.obtain() }
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     var dragging by remember { mutableStateOf(false) }
+    val fraction by animateFloatAsState(((value-range.start)/span).coerceIn(0f,1f),
+        tween(if (!dragging && value == default) 150 else 0),label = "恢复默认值")
     val expanded = hovered || dragging
     val scale by animateFloatAsState(if (expanded) 1.5f else 1f,tween(130),label = "滑块放大")
     // Gaze is composited by PICO even when it sends no pointer events to Compose.
@@ -78,6 +109,8 @@ internal fun SettingsSlider(name: String, value: Float, range: ClosedFloatingPoi
         val start = Offset(radius-half,center.y-half)
         drawRoundRect(colors.fillTertiary,start,Size(size.width-2*start.x,2*half),CornerRadius(half))
         drawRoundRect(colors.fillSecondary,start,Size(centerX-radius+2*half,2*half),CornerRadius(half))
+        val x = timelineThumbCenter(home,size.width,radius)
+        drawLine(colors.labelPrimaryLight,Offset(x,center.y-half),Offset(x,center.y+half),2.dp.toPx())
     },contentAlignment = BiasAlignment(2*fraction-1,0f)) {
         // The fixed area keeps the thumb centered at both ends while it grows.
         Box(Modifier.size(thumbArea),contentAlignment = Alignment.Center) {
@@ -95,13 +128,14 @@ internal fun SettingsSlider(name: String, value: Float, range: ClosedFloatingPoi
                     true
                 }
             }
-        }.pointerInput(name,range) {
+        }.pointerInput(name,range,default) {
             val slop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val initial = (latestValue-range.start)/span
                 val width = size.width.toFloat()
                 val radius = (thumbArea.toPx()/2).coerceAtMost(width/4)
+                val snap = DefaultSnap(default,(width-2*radius)/density,span)
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -118,7 +152,7 @@ internal fun SettingsSlider(name: String, value: Float, range: ClosedFloatingPoi
                         }
                         point.consume()
                         val next = timelineRatio(point.position.x,down.position.x,initial,width,radius)
-                        latestChange(range.start+span*next)
+                        latestChange(snap.apply(range.start+span*next))
                         if (!point.pressed) break
                     }
                 } finally {

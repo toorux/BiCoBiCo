@@ -33,6 +33,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -534,19 +536,28 @@ private fun VolumePopup(p: Playback, dismiss: () -> Unit) {
     PlayerSpatialPopup(playerPopupPosition(),dismiss,disableMaterialBackground = true) {
         val level = if (p.muted) 0f else p.volume
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${(level*100).roundToInt()}%",color = primary,fontSize = 14.sp)
             val maximum = AudioMode.MAX_VOLUME
-            VerticalControl(level/maximum,"音量控制",180.dp) { p.adjustVolume(it*maximum) }
+            SliderReading("音量","${(level*100).roundToInt()}%",level,1f,"100%",Modifier.width(56.dp),true,p::adjustVolume)
+            VerticalControl(level/maximum,"音量控制",180.dp,default = 1f/maximum) { p.adjustVolume(it*maximum) }
         }
     }
 }
 
 @Composable
-internal fun VerticalControl(level: Float,label: String,height: androidx.compose.ui.unit.Dp,width: androidx.compose.ui.unit.Dp=52.dp,change: (Float)->Unit) {
+internal fun VerticalControl(level: Float,label: String,height: Dp,width: Dp=52.dp,default: Float,change: (Float)->Unit) {
+    val snap = remember(default,height,width) { DefaultSnap(default,(height-width).value,1f) }
+    val display by animateFloatAsState(level,tween(if (level == default) 130 else 0),label = "恢复默认值")
     val track = if (primary.red > .5f) Color.DarkGray else Color(0xFFC1BFBF) // design-style: fixed-figma-color PICO system player reference 4, volume track
     // Give the native slider horizontal constraints. Its outer slot and pointer transform are vertical.
-    Slider(value = level,onValueChange = change,
+    Slider(value = display,onValueChange = { change(snap.apply(it)) },
         modifier = Modifier.size(width,height).clip(CircleShape)
+            .drawWithContent {
+                drawContent()
+                val y = size.width/2 + (size.height-size.width)*(1f-default)
+                if (kotlin.math.abs(display-default)*(size.height-size.width) > size.width/2-7.dp.toPx()) {
+                    drawLine(Color.White,Offset(center.x-6.dp.toPx(),y),Offset(center.x+6.dp.toPx(),y),2.dp.toPx())
+                }
+            }
             .semantics { contentDescription = label }
             .layout { measurable, bounds ->
                 val child = measurable.measure(Constraints.fixed(bounds.maxHeight,bounds.maxWidth))

@@ -243,6 +243,19 @@ class TimelineSettingsTest {
         assertFalse(prefs.getBoolean("sound.OBJECT.night",false))
     }
 
+    @Test fun resetSingleBandPreservesOtherBandsAndToneAfterReopen() {
+        val prefs = preferences()
+        val opts = PlaybackOptions(prefs)
+        val sound = opts.sound
+        val before = SoundPreset.WARM.tuning.copy(eq = List(10) { it+1 },width = 127,pan = -9)
+        sound.edit { before }
+        sound.setBand(4,SoundTuning.flatEq[4])
+        val expected = before.copy(eq = listOf(1,2,3,4,0,6,7,8,9,10))
+        assertEquals(expected,sound.tuning)
+        opts.save()
+        assertEquals(expected,PlaybackOptions(prefs).sound.tuning)
+    }
+
     @Test fun presetsAndSuccessiveManualEditsSurviveModeSwitchAndReopen() {
         val prefs = preferences()
         val opts = PlaybackOptions(prefs)

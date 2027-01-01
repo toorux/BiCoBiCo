@@ -94,7 +94,7 @@ internal fun FormatPopup(format: VideoFormat, player: Playback?, portrait: Boole
                 }
             }
             if (format.vr) {
-                FormatSlider("画面远近",view.zoom,.6f..2f) { adjust(view.copy(zoom = it)) }
+                FormatSlider("画面远近",view.zoom,.6f..2f,default = 1f) { adjust(view.copy(zoom = it)) }
                 val horizontal = if (immersive) view.heading else (view.yaw + 540f) % 360f - 180f
                 val vertical = if (immersive) view.elevation else view.pitch
                 if (immersive) {
@@ -120,17 +120,16 @@ internal fun FormatPopup(format: VideoFormat, player: Playback?, portrait: Boole
 }
 
 @Composable
-private fun FormatSlider(label: String,value: Float,range: ClosedFloatingPointRange<Float>,change: (Float) -> Unit) {
+private fun FormatSlider(label: String,value: Float,range: ClosedFloatingPointRange<Float>,default: Float = 0f,change: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
         Text(label,color = secondary,fontSize = 14.sp,modifier = Modifier.width(92.dp))
-        Slider(value = value,valueRange = range,onValueChange = change,
-            modifier = Modifier.weight(1f).height(40.dp).semantics { contentDescription = label })
-        val reading = when {
-            range.start >= 0f -> "${(value*100).roundToInt()}%"
-            range.endInclusive < 1f -> "${(value*1000).roundToInt()}‰"
-            else -> "${value.roundToInt()}°"
+        fun reading(v: Float) = when {
+            range.start >= 0f -> "${(v*100).roundToInt()}%"
+            range.endInclusive < 1f -> "${(v*1000).roundToInt()}‰"
+            else -> "${v.roundToInt()}°"
         }
-        Text(reading,Modifier.width(48.dp),color = primary,fontSize = 13.sp,textAlign = TextAlign.End)
+        SettingsSlider(label,value,range,reading(value),Modifier.weight(1f).height(40.dp),default,change)
+        SliderReading(label,reading(value),value,default,reading(default),Modifier.width(48.dp),reset = change)
     }
 }
 

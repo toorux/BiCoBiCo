@@ -72,7 +72,7 @@ internal fun PhotoActions(state: PhotoExport,url: String,number: Int) {
                         prefs.getFloat("depth",1f),prefs.getFloat("pop",0f))) }
                     Column(Modifier.width(352.dp).padding(12.dp)) {
                         Text("空间照片 · 左右并排",color=primary,fontSize=16.sp)
-                        StereoSliders(tuningState)
+                        StereoSliders(tuningState,defaults = defaults)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                             Tool(R.drawable.ic_refresh,"恢复照片默认值") { tuningState.value=defaults }
                             Tool(R.drawable.ic_cross,"取消") { editing=false }

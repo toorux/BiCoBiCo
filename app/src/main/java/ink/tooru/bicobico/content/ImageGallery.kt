@@ -137,9 +137,10 @@ private fun ZoomControl(view: PhotoView,width: Dp) {
         awaitEachGesture {
             val down=awaitFirstDown(pass=PointerEventPass.Initial)
             val start=view.level
+            val snap = DefaultSnap(view.fitLevel,(height-width).value,1f)
             val downY=down.position.y
             fun update(y: Float) {
-                val level=zoomTrackLevel(y,downY,start,size.height.toFloat(),size.width.toFloat())
+                val level=snap.apply(zoomTrackLevel(y,downY,start,size.height.toFloat(),size.width.toFloat()))
                 if (level != view.level) view.slide(level)
             }
             down.consume()
@@ -154,7 +155,7 @@ private fun ZoomControl(view: PhotoView,width: Dp) {
             }
         }
     }) {
-        VerticalControl(view.level,"图片缩放",height,width) { view.slide(it) }
+        VerticalControl(view.level,"图片缩放",height,width,view.fitLevel) { view.slide(it) }
     }
 }
 
@@ -202,7 +203,9 @@ internal class PhotoView {
     val minimum get() = min(1f,nativeZoom)
     val limit get() = maxOf(8f,nativeZoom,if (tall) frame.width/base.width else 1f)
     val level get() = (ln(zoom/minimum)/ln(limit/minimum)).coerceIn(0f,1f)
+    val fitLevel get() = ln(1f/minimum)/ln(limit/minimum)
     fun slide(value: Float) {
+        if (value == fitLevel) return fit()
         val target=when {
             value<=0f -> minimum
             value>=1f -> limit
@@ -312,7 +315,7 @@ private fun MiniMap(url: String,v: PhotoView) {
                 }
             }
         }
-        Text("${(v.zoom*100).roundToInt()}%",Modifier.padding(top=5.dp),color=primary,fontSize=13.sp)
+        SliderReading("图片缩放","${(v.zoom*100).roundToInt()}%",v.zoom,1f,"100%",Modifier.width(60.dp),true) { v.fit() }
     }
 }
 

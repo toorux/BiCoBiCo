@@ -42,9 +42,11 @@ internal enum class FieldControl(
 internal fun CinemaSliders(opts: PlaybackOptions) {
     val sound = opts.sound
     val mix = sound.cinema
+    val defaults = remember(mix.enabled) { mix.defaultField() }
     for (control in FieldControl.entries) {
         val change = remember(opts,sound,control) { control.sliderChange(opts) }
-        SliderSetting(control.title,control.value(mix),0f..1f,control.label(mix),nameWidth = 88.dp,hint = control.hint,change = change)
+        SliderSetting(control.title,control.value(mix),0f..1f,control.label(mix),nameWidth = 88.dp,hint = control.hint,
+            default = control.value(defaults),defaultLabel = control.label(defaults),change = change)
     }
 }
 

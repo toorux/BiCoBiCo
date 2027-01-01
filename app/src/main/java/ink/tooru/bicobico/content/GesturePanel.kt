@@ -162,13 +162,10 @@ private fun LevelMeter(level: GesturePanel.Level) {
             val thumb = Offset(center.x,size.height * (1f - level.fraction.coerceIn(0f,1f)))
             drawLine(ink.copy(alpha = .14f),bottom,top,width,StrokeCap.Round)
             if (level.fraction > 0f) drawLine(accent,bottom,thumb,width,StrokeCap.Round)
-            if (volume) {
-                // Unity gain sits halfway up the current 0–200% scale.
-                val y = size.height * (1f - 1f / AudioMode.MAX_VOLUME)
-                for (side in -1..1 step 2) {
-                    drawLine(ink.copy(alpha = .78f),Offset(center.x + side * 8.dp.toPx(),y),
-                        Offset(center.x + side * 13.dp.toPx(),y),2.dp.toPx(),StrokeCap.Round)
-                }
+            val y = if (volume) size.height * (1f - 1f / AudioMode.MAX_VOLUME) else 0f
+            for (side in -1..1 step 2) {
+                drawLine(ink.copy(alpha = .78f),Offset(center.x + side * 8.dp.toPx(),y),
+                    Offset(center.x + side * 13.dp.toPx(),y),2.dp.toPx(),StrokeCap.Round)
             }
         }
         Text("${(level.value*100).roundToInt()}%",color = ink,fontSize = 16.sp,fontWeight = FontWeight.Bold,maxLines = 1)

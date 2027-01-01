@@ -24,7 +24,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import ink.tooru.bicobico.player.StereoTuning
@@ -223,12 +222,13 @@ internal fun StereoDanmakuSelector(opts: PlaybackOptions, compact: Boolean) {
 @Composable
 internal fun SliderSetting(name: String,value: Float,range: ClosedFloatingPointRange<Float>,
                           label: String = "${(value*100).roundToInt()}%",nameWidth: Dp = 46.dp,
-                          labelWidth: Dp = 48.dp,hint: String? = null,change: (Float) -> Unit) {
+                          labelWidth: Dp = 48.dp,hint: String? = null,default: Float,
+                          defaultLabel: String = "${(default*100).roundToInt()}%",change: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth().height(50.dp),verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingLabel(name,hint,Modifier.width(nameWidth))
-        SettingsSlider(name,value,range,label,Modifier.weight(1f).height(38.dp),change)
-        Text(label,Modifier.width(labelWidth),fontSize = 14.sp,color = secondary,textAlign = TextAlign.End,maxLines = 1)
+        SettingsSlider(name,value,range,label,Modifier.weight(1f).height(38.dp),default,change)
+        SliderReading(name,label,value,default,defaultLabel,Modifier.width(labelWidth),reset = change)
     }
 }
 
@@ -655,7 +655,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
                     }
                 }
                 Separator()
-                SliderSetting("亮度",opts.brightness,MIN_BRIGHTNESS..1f) { opts.brightness = it }
+                SliderSetting("亮度",opts.brightness,MIN_BRIGHTNESS..1f,default = 1f) { opts.brightness = it }
                 Separator()
                 Setting("评论和弹幕输入时自动暂停",opts.pauseOnInput) { opts.pauseOnInput = it }
                 if (!live && feed == null) {
@@ -665,7 +665,7 @@ internal fun PlaybackSettings(panels: PlayerPanels,category: Int,framing: VideoF
             }
             Group("音量与音效") {
                 if (p != null) {
-                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..AudioMode.MAX_VOLUME) { p.adjustVolume(it) }
+                    SliderSetting("音量",if (p.muted) 0f else p.volume,0f..AudioMode.MAX_VOLUME,default = 1f) { p.adjustVolume(it) }
                     Separator()
                 }
                 val modeSound = opts.sound
@@ -879,13 +879,14 @@ internal fun StereoControlRow(title: String, compact: Boolean, content: @Composa
 }
 
 @Composable
-internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOptions? = null, compact: Boolean = false) {
+internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOptions? = null, compact: Boolean = false,
+                           defaults: StereoTuning = StereoTuning()) {
     val edits = remember(state) { StereoEdits(state) }
     val tuning by state
     val panel = video != null && !compact
     @Composable
     fun control(title: String, value: Float, range: ClosedFloatingPointRange<Float>, label: String,
-                first: Boolean = false, update: (Float) -> Unit) {
+                default: Float, defaultLabel: String, first: Boolean = false, update: (Float) -> Unit) {
         if (panel) {
             if (!first) Separator()
             val hint = when (title) {
@@ -895,18 +896,12 @@ internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOpt
                 else -> null
             }
             SliderSetting(title,value,range,label,nameWidth = if (hint == null) 68.dp else 88.dp,
-                labelWidth = 84.dp,hint = hint,change = update)
+                labelWidth = 84.dp,hint = hint,default = default,defaultLabel = defaultLabel,change = update)
             return
         }
         StereoControlRow(title,compact) {
-            if (video != null) {
-                SettingsSlider(title,value,range,label,Modifier.weight(1f).height(38.dp),update)
-            } else {
-                Slider(value = value,valueRange = range,onValueChange = update,
-                    modifier = Modifier.weight(1f).height(38.dp).semantics { contentDescription = title })
-            }
-            Text(label,Modifier.width(if (compact) 78.dp else 90.dp),fontSize = 13.sp,
-                color = secondary,textAlign = TextAlign.End)
+            SettingsSlider(title,value,range,label,Modifier.weight(1f).height(38.dp),default,update)
+            SliderReading(title,label,value,default,defaultLabel,Modifier.width(if (compact) 78.dp else 90.dp),reset = update)
         }
     }
     val strength = (tuning.disparity * 10000).roundToInt()
@@ -919,10 +914,12 @@ internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOpt
         else -> "极强"
     }
     Column {
-        control("立体强度",strength.toFloat(),0f..200f,"$level ${strength/100}.${(strength/10)%10}${strength%10}%",first = true) {
+        val original = (defaults.disparity*10000).roundToInt()
+        control("立体强度",strength.toFloat(),0f..200f,"$level ${strength/100}.${(strength/10)%10}${strength%10}%",
+            original.toFloat(),"${original/100f}%",first = true) {
             edits.strength(it)
         }
-        control("景深",tuning.depth,0f..2f,"${(tuning.depth*100).roundToInt()}%") {
+        control("景深",tuning.depth,0f..2f,"${(tuning.depth*100).roundToInt()}%",defaults.depth,"100%") {
             edits.depth(it)
         }
         val pop = (tuning.pop*100).roundToInt()
@@ -930,13 +927,13 @@ internal fun StereoSliders(state: MutableState<StereoTuning>, video: PlaybackOpt
             pop > 0 -> "向外 $pop%"
             pop < 0 -> "向内 ${-pop}%"
             else -> "居中"
-        }) { edits.pop(it) }
+        },defaults.pop,"居中") { edits.pop(it) }
         if (video != null) {
             fun percent(value: Float) = if (value == 0f) "关闭" else "${(value*100).roundToInt()}%"
-            control("边缘虚化",video.edgeBlur,0f..1f,percent(video.edgeBlur)) {
+            control("边缘虚化",video.edgeBlur,0f..1f,percent(video.edgeBlur),.5f,"50%") {
                 video.edgeBlur = (it*100).roundToInt()/100f
             }
-            control("边缘羽化",video.edgeFeather,0f..1f,percent(video.edgeFeather)) {
+            control("边缘羽化",video.edgeFeather,0f..1f,percent(video.edgeFeather),.5f,"50%") {
                 video.edgeFeather = (it*100).roundToInt()/100f
             }
         }
