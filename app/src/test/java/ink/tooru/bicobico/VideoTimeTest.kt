@@ -134,6 +134,22 @@ class VideoTimeTest {
         }
     }
 
+    @Test fun lateProgressSamplesDoNotFreezeMovingBullets() {
+        for (speed in listOf(1f,2f)) {
+            val clock = BulletClock(0,0)
+            var previous = 0L
+            for (frame in 10L..1440L step 10L) {
+                val poll = frame / 240 * 240
+                // A stale position at every other poll, followed by a fresh one.
+                val sample = if (poll % 480L == 0L) poll else poll - 160L
+                val now = clock.advance(frame,(sample * speed).toLong(),speed)
+                assertTrue("frame=$frame speed=$speed step=${now-previous}",
+                    now - previous in (8 * speed).toLong()..(12 * speed).toLong())
+                previous = now
+            }
+        }
+    }
+
     @Test fun clockTracksSpeedAndStopsWhenSamplesStall() {
         val timer = BulletClock(5000,100)
         assertEquals(5960L,timer.advance(580,5000,2f))
