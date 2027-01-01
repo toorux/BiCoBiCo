@@ -132,7 +132,7 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
     val history = remember { mutableStateListOf<Post>() }
     var selected by remember(filter) { mutableStateOf<Post?>(null) }
     val grid = key(filter) { rememberLazyStaggeredGridState() }
-    val end = rememberPageEnd(grid, posts.size, refreshId)
+    val end = rememberFeedPageEnd(grid, posts.size, refreshId)
     val detail = selected
     if (detail != null) {
         key(detail.id) {
@@ -148,7 +148,7 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
     RefreshViewport(grid)
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(if (space && LocalSpaceOwner.current != account.user?.id) 2 else 3), state = grid,
-        modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().then(end.scrollModifier), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalItemSpacing = 12.dp, contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         items(posts, key = { it.id }, contentType = { it.type }) { post ->

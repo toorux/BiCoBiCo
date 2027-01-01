@@ -544,8 +544,10 @@ internal fun LibraryContent(account: Account, target: Destination, videosOnly: B
         }
     }
     val grid = refreshGrid()
-    val end = rememberPageEnd(grid, visible.size, refreshId)
-    LazyVerticalGrid(GridCells.Adaptive(if (target.shelf == Shelf.SERIES) 156.dp else 232.dp), state = grid, verticalArrangement = Arrangement.spacedBy(18.dp),
+    val end = if (dynamic) rememberFeedPageEnd(grid, visible.size, refreshId)
+        else rememberPageEnd(grid, visible.size, refreshId)
+    LazyVerticalGrid(GridCells.Adaptive(if (target.shelf == Shelf.SERIES) 156.dp else 232.dp), state = grid,
+        modifier = if (dynamic) end.scrollModifier else Modifier, verticalArrangement = Arrangement.spacedBy(18.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         if (target.shelf == Shelf.LATER) item(span = { GridItemSpan(maxLineSpan) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
