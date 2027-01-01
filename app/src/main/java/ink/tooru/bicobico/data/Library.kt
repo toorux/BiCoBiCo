@@ -61,6 +61,21 @@ internal data class Post(
     val link get() = if (submission) video?.page.orEmpty() else "https://t.bilibili.com/$id"
 }
 
+private fun livePostClip(major: JSONObject, author: String, mid: Long): Clip? {
+    val content = major.optJSONObject("live_rcmd")?.opt("content")
+    val payload = when (content) {
+        is JSONObject -> content
+        is String -> try { JSONObject(content) } catch (_: org.json.JSONException) { null }
+        else -> null
+    }
+    val room = payload?.optJSONObject("live_play_info") ?: major.optJSONObject("live") ?: return null
+    val id = room.optLong("room_id", room.optLong("roomid", room.optLong("id")))
+    if (id <= 0) return null
+    return Clip(room.str("title").ifBlank { "${author}的直播间" }, author,
+        room.str("cover").ifBlank { room.str("keyframe") }.secureUrl(),
+        room = id, mid = room.optLong("uid", mid))
+}
+
 private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
     val id = j.str("id_str").takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } } ?: return null
     val modules = j.optJSONObject("modules") ?: return null
@@ -83,6 +98,7 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
             ?: (if (isCollection) aidToBvid(aid) else null) ?: return@let null
         Clip(it.str("title"), by, it.str("cover").secureUrl(), bvid, aid = aid, mid = mid)
     }
+    val live = major?.let { livePostClip(it, by, mid) }
     val pgc = major?.optJSONObject("pgc")
     val episode = pgc?.takeIf { it.optLong("epid") > 0 }?.let {
         Clip(it.str("title"), by, it.str("cover").secureUrl(), episode = it.optLong("epid"))
@@ -105,7 +121,8 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
         }
     }
     return Post(id, by, author.str("face").secureUrl(), author.str("pub_time"), author.optLong("pub_ts"),
-        author.str("pub_action"), caption, images, video ?: episode, archive?.str("duration_text").orEmpty(),
+        author.str("pub_action"), caption, images, video ?: episode ?: live,
+        if (live != null) "直播间" else archive?.str("duration_text").orEmpty(),
         article, original, metric("forward"), metric("comment"), metric("like"),
         mid, j.str("type"), major?.has("opus") == true,
         j.optJSONObject("basic")?.optLong("comment_id_str") ?: 0,

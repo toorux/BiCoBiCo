@@ -197,6 +197,7 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
     ) {
         items(posts, key = { it.id }, contentType = { it.type }) { post ->
             val label = when {
+                post.video?.live == true -> "进入直播间"
                 post.pictures.isNotEmpty() -> "打开图文动态"
                 post.video != null -> "打开视频动态"
                 else -> "打开动态详情"
@@ -206,12 +207,12 @@ private fun PostFeedContent(account: Account, entries: List<Entry>, loading: Boo
             Column(Modifier.fillMaxWidth().background(primary.copy(alpha = .045f),RoundedCornerShape(22.dp))) {
                 PostHeader(post,Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp))
                 Column(Modifier.fillMaxWidth().semantics { contentDescription = label }
-                    .target(RoundedCornerShape(18.dp)) { selected = post }
+                    .target(RoundedCornerShape(18.dp)) { post.openCard(open) { selected = it } }
                     .padding(14.dp,10.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PostBody(post, open)
                     post.original?.let { original ->
                         Column(Modifier.fillMaxWidth().background(primary.copy(alpha = .06f), RoundedCornerShape(14.dp))
-                            .target(RoundedCornerShape(14.dp)) { selected = original }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            .target(RoundedCornerShape(14.dp)) { original.openCard(open) { selected = it } }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("@${original.author}", Modifier.author(original.mid), color = pink, fontSize = 17.sp)
                             PostBody(original, open)
                         }
@@ -296,7 +297,7 @@ private fun PostDetail(account: Account, post: Post, likes: PostLikes, open: (Cl
                         PostBody(current,open,pager)
                         quoted?.let { source ->
                             Column(Modifier.fillMaxWidth().background(primary.copy(.06f),RoundedCornerShape(18.dp))
-                                .target(RoundedCornerShape(18.dp)) { original(source) }.padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                .target(RoundedCornerShape(18.dp)) { source.openCard(open, original) }.padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 PostHeader(source)
                                 PostBody(source,open,quotedPager)
                             }
@@ -362,6 +363,10 @@ private fun PostHeader(post: Post, modifier: Modifier = Modifier) {
     }
 }
 
+private fun Post.openCard(open: (Clip) -> Unit, detail: (Post) -> Unit) {
+    if (video?.live == true) open(video) else detail(this)
+}
+
 @Composable
 private fun PostBody(post: Post, open: (Clip) -> Unit, pager: PagerState? = null) {
     val detail = pager != null
@@ -385,7 +390,7 @@ private fun PostBody(post: Post, open: (Clip) -> Unit, pager: PagerState? = null
                 Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(42.dp)
                     .background(Color.White.copy(alpha = .85f), RoundedCornerShape(13.dp)),
                     contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_player_play), "播放视频", Modifier.size(24.dp), tint = Color.Black)
+                    Icon(painterResource(R.drawable.ic_player_play), if (video.live) "进入直播间" else "播放视频", Modifier.size(24.dp), tint = Color.Black)
                 }
                 if (post.duration.isNotBlank()) Text(post.duration, color = Color.White, fontSize = 15.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
@@ -398,6 +403,7 @@ private fun PostBody(post: Post, open: (Clip) -> Unit, pager: PagerState? = null
     if (post.video == null && post.pictures.isEmpty() && post.article.isBlank() &&
         post.text.isBlank() && post.original == null) {
         val message = when {
+            post.type == "DYNAMIC_TYPE_LIVE_RCMD" || post.type == "DYNAMIC_TYPE_LIVE" -> "直播间暂不可用"
             post.type == "DYNAMIC_TYPE_UGC_SEASON" -> "合集视频暂不可用"
             detail -> "原动态已删除或暂不可用"
             else -> "查看动态"

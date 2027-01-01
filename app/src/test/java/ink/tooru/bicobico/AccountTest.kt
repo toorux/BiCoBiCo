@@ -5,6 +5,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AccountTest {
+    @Test fun liveDynamicUsesRoomInsteadOfAuthorOrPostId() {
+        val item = JSONObject("""{"id_str":"123","type":"DYNAMIC_TYPE_LIVE_RCMD","modules":{
+            "module_author":{"name":"主播","type":"AUTHOR_TYPE_NORMAL","mid":42},
+            "module_dynamic":{"major":{"live_rcmd":{}}}}}""")
+        val major = item.getJSONObject("modules").getJSONObject("module_dynamic").getJSONObject("major")
+        val recommendation = major.getJSONObject("live_rcmd")
+        val content = JSONObject("""{"live_play_info":{"room_id":"567","title":"开播啦","cover":"//img.example/live"}}""")
+        for (value in listOf(content.toString(), content)) {
+            recommendation.put("content", value)
+            val clip = requireNotNull(dynamic(item)?.clip)
+            assertEquals("room:567", clip.key)
+            assertEquals("开播啦", clip.title)
+            assertEquals("https://img.example/live", clip.cover)
+            assertEquals(42L, clip.mid)
+        }
+        recommendation.put("content", "bad json")
+        assertNull(requireNotNull(dynamic(item)).clip)
+        major.remove("live_rcmd")
+        major.put("live", JSONObject("""{"id":789}"""))
+        assertEquals(789L, dynamic(item)?.clip?.room)
+    }
+
     @Test fun separateViewingDataForGuestAndAccounts() {
         assertEquals("local_viewing", viewingPreferences(0))
         assertNotEquals(viewingPreferences(0), viewingPreferences(7))
