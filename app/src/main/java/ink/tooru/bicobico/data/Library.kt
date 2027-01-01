@@ -71,7 +71,11 @@ private fun parsePost(j: JSONObject, quoted: Boolean = false): Post? {
     val season = major?.optJSONObject("ugc_season")
     val isCollection = season != null || j.str("type") == "DYNAMIC_TYPE_UGC_SEASON"
     // A collection's module_author.mid can identify the collection, not a user.
-    val mid = if (isCollection && author.str("type") != "AUTHOR_TYPE_NORMAL") 0L else author.optLong("mid")
+    val mid = when (author.str("type")) {
+        "AUTHOR_TYPE_NORMAL" -> author.optLong("mid")
+        "" -> if (isCollection) 0L else author.optLong("mid") // Older feeds omit the author type.
+        else -> 0L
+    }
     val archive = season ?: major?.optJSONObject("archive")
     val video = archive?.let {
         val aid = it.optLong("aid")
@@ -242,14 +246,16 @@ internal suspend fun Account.library(target: Destination, cursor: String?, later
             val blocked = target.shelf == Shelf.BLOCKED
             val data = if (blocked) readWithCsrf(path,requireLogin = true) else get(path)
             val people = data.optJSONArray("list").objects()
-            Page(people.map { person ->
+            Page(people.filterNot { target.shelf == Shelf.FOLLOWING && it.optLong("mid") in unfollowed }.map { person ->
                 val name = person.str("uname")
                 Entry(name, person.str("sign").ifBlank { "暂无签名" },
                     person.str("face").secureUrl(), destination = Destination(Shelf.SPACE, person.getLong("mid"), name))
             }, (page+1).toString().takeIf { people.size >= (if (blocked) 50 else 20) })
         }
         Shelf.SPACE -> spaceFeed(target.id.takeIf { it > 0 } ?: me.id,cursor,target)
-        Shelf.FEED -> followingPosts(target.id,cursor.orEmpty())
+        Shelf.FEED -> followingPosts(target.id,cursor.orEmpty()).let { result ->
+            result.copy(entries = result.entries.filterNot { it.post?.mid in unfollowed })
+        }
         Shelf.LOCAL, Shelf.MESSAGES, Shelf.SETTINGS, Shelf.PROFILE -> Page(emptyList())
     }
 }

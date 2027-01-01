@@ -131,6 +131,17 @@ internal class Account(
         context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     )
     val dynamicPages = DynamicPages()
+    var followRevision by mutableIntStateOf(0)
+        private set
+    var unfollowed by mutableStateOf(emptySet<Long>())
+        private set
+
+    internal fun followChanged(mid: Long, following: Boolean, expected: Int) = synchronized(vault) {
+        if (revision != expected) throw CancellationException()
+        unfollowed = if (following) unfollowed - mid else unfollowed + mid
+        dynamicPages.invalidateFeed()
+        followRevision++
+    }
     val livePreference get() = preferences.getString("livePreference",null)
     fun rememberLine(line: LiveLine) {
         preferences.edit().putString("livePreference",line.preference).apply()
@@ -588,6 +599,7 @@ internal class Account(
         activeSms = null
         sessions.values.forEach { it.invalidate() }
         dynamicPages.clear()
+        unfollowed = emptySet()
         receipts.clear()
         noticeMarks.clear()
         changedLogin = interactiveLogin || (!restoring && accounts.activeId != next.activeId)

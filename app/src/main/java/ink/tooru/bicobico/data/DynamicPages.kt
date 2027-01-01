@@ -53,6 +53,11 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
     }
     private val pending = mutableMapOf<Destination,Pending>()
     private var generation = 0
+    // Detach in-flight feed readers without discarding profile pages or server cooldowns.
+    @Synchronized fun invalidateFeed() {
+        pages.keys.removeAll { it.shelf == Shelf.FEED }
+        pending.keys.removeAll { it.shelf == Shelf.FEED }
+    }
     @Synchronized fun clear() {
         generation++
         pending.clear()
@@ -94,7 +99,7 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
             return slot.mutex.withLock {
                 val throttle = cooldownKey(target,cursor)
                 val prior = synchronized(this) {
-                    if (session != generation) throw CancellationException()
+                    if (session != generation || pending[key] !== slot) throw CancellationException()
                     val now = clock()
                     val entry = pages[key]
                     if (cursor == null && entry != null && now - entry.loaded <
@@ -118,6 +123,7 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
                         val until = now.coerceAtMost(Long.MAX_VALUE-wait)+wait
                         if (wait > 0 && until > (limits[scope]?.until ?: Long.MIN_VALUE))
                             limits[scope] = Cooldown(until,limited.code)
+                        if (pending[key] !== slot) throw CancellationException()
                         if (cursor == null && limited.preview != null) save(target,limited.preview)
                         wait
                     }
@@ -126,7 +132,7 @@ internal class DynamicPages(private val clock: () -> Long = { System.nanoTime() 
                     throw FeedLimited(delay,limited.code,serverDelay = limited.serverDelay)
                 }
                 synchronized(this) {
-                    if (generation != session) throw CancellationException()
+                    if (generation != session || pending[key] !== slot) throw CancellationException()
                     if (limits[throttle] == prior) limits.remove(throttle)
                     if (cursor == null) save(target,result)
                 }

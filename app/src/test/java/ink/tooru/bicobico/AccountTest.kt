@@ -129,6 +129,17 @@ class AccountTest {
         assertNull(requireNotNull(dynamic(collectionPost(""""id":88"""))).clip)
     }
 
+    @Test fun onlyNormalAuthorsExposeProfileLinksOnTypedCards() {
+        fun post(type: String) = requireNotNull(dynamic(JSONObject("""{
+            "id_str":"345","type":"DYNAMIC_TYPE_PGC","modules":{
+              "module_author":{"name":"更新","mid":88,"type":"$type"},
+              "module_dynamic":{"major":{"pgc":{"epid":52,"title":"第七集"}}}}}"""))?.post)
+        assertEquals(0L,post("AUTHOR_TYPE_PGC").mid)
+        assertEquals(0L,post("AUTHOR_TYPE_UNKNOWN").mid)
+        assertEquals(88L,post("AUTHOR_TYPE_NORMAL").mid)
+        assertEquals(52L,post("AUTHOR_TYPE_PGC").video?.episode)
+    }
+
     @Test fun seriesDynamicOpensEpisode() {
         val entry = dynamic(JSONObject("""{"id_str":"123","type":"DYNAMIC_TYPE_PGC",
           "modules":{"module_author":{"mid":88,"name":"更新"},

@@ -29,6 +29,21 @@ class FeedTimelineTest {
     private val space = Destination(Shelf.SPACE,42)
     private val cached = Page(emptyList(),"next")
 
+    @Test fun staleFeedCannotRefillCacheAfterUnfollow() = runBlocking {
+        val pages = DynamicPages { 100L }
+        pages.load(space,null,false) { cached }
+        val old = async(start = CoroutineStart.UNDISPATCHED) {
+            pages.load(feed,null,false) { yield(); cached }
+        }
+        pages.invalidateFeed()
+        val fresh = Page(emptyList())
+        pages.load(feed,null,false) { fresh }
+        old.join()
+        assertTrue(old.isCancelled)
+        assertSame(fresh,pages.cached(feed))
+        assertSame(cached,pages.cached(space))
+    }
+
     @Test fun refreshRateAndPaginationAreIndependent() = runBlocking {
         var time = 100L
         val pages = DynamicPages { time }

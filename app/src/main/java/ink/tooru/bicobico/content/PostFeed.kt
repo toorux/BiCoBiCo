@@ -68,6 +68,11 @@ private data class Creator(val mid: Long, val name: String, val avatar: String)
 
 @Composable
 internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) {
+    key(account.revision,account.followRevision) { DynamicFeed(account,user,open) }
+}
+
+@Composable
+private fun DynamicFeed(account: Account, user: Profile, open: (Clip) -> Unit) {
     var filter by remember { mutableStateOf(PostFilter.ALL) }
     var selected by remember(account.revision) { mutableLongStateOf(0L) }
     val control = rememberRefreshControl()
@@ -78,12 +83,12 @@ internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) 
     var fetch by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(fetch) {
+    LaunchedEffect(fetch,refresh) {
         busy = true
         failed = false
         try {
             val page = account.library(Destination(Shelf.FOLLOWING), more)
-            follows = follows + page.entries.mapNotNull { entry ->
+            follows = (if (more == null) emptyList() else follows) + page.entries.mapNotNull { entry ->
                 entry.destination?.let { Creator(it.id, entry.title, entry.image) }
             }
             more = page.next
@@ -129,7 +134,11 @@ internal fun DynamicPage(account: Account, user: Profile, open: (Clip) -> Unit) 
                     }
                 }
             }
-            PullRefresh(Modifier.weight(1f).fillMaxHeight(), control = control, refresh = { refresh++ }) {
+            PullRefresh(Modifier.weight(1f).fillMaxHeight(), control = control, refresh = {
+                more = null
+                creators = listOf(Creator(user.id,"我",user.face))
+                refresh++
+            }) {
                 key(selected) {
                     LibraryContent(account, Destination(Shelf.FEED, selected), false, open, filter, refreshId = refresh,
                         onAuthors = { posts ->

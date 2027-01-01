@@ -917,6 +917,35 @@ class AccountIntegrationTest {
         assertEquals(11L,b.videoWeb.lease!!.acquire().mid)
     }
 
+    @Test fun unfollowHidesStaleFeedOnlyAfterServerSuccessAndRefollowRestoresIt() = runBlocking {
+        val a = account()
+        a.loginDual()
+        val feed = Destination(Shelf.FEED)
+        decorate = { path ->
+            if (path == "/x/polymer/web-dynamic/v1/feed/all") body("""{"code":0,"data":{"items":[
+                {"id_str":"987","modules":{"module_author":{"mid":42,"type":"AUTHOR_TYPE_NORMAL"},
+                "module_dynamic":{"desc":{"text":"test"}}}}]}}""".toResponseBody())
+            if (path == "/x/relation/modify") body("""{"code":-400}""".toResponseBody())
+        }
+        val before = a.library(feed,null)
+        assertEquals(1,before.entries.size)
+        a.dynamicPages.load(feed,null,false) { before }
+        assertTrue(runCatching { a.relation(42,2) }.exceptionOrNull() is ServiceError)
+        assertSame(before,a.dynamicPages.cached(feed))
+        assertTrue(a.unfollowed.isEmpty())
+        val failed = decorate
+        decorate = { path -> if (path != "/x/relation/modify") failed(path) }
+        a.relation(42,2)
+        assertNull(a.dynamicPages.cached(feed))
+        assertTrue(a.library(feed,null).entries.isEmpty())
+        assertTrue(a.hidden.isEmpty())
+        a.relation(42,1)
+        assertEquals(1,a.library(feed,null).entries.size)
+        a.relation(42,2)
+        a.switchTo(0)
+        assertTrue(a.unfollowed.isEmpty())
+    }
+
     @Test fun mobilePrivateCallsUseOnlyMainAndNeverReplayAsWeb() = runBlocking {
         val a = account()
         a.loginDual()

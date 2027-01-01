@@ -80,6 +80,7 @@ internal fun commentFields(aid: Long, message: String, root: Long, parent: Long,
 }
 
 internal suspend fun Account.relation(mid: Long, act: Int) {
+    val expected = revision
     require(mid > 0 && mid != user?.id && act in setOf(1, 2, 5, 6))
     val url = "https://api.bilibili.com/x/relation/modify".toHttpUrl().newBuilder()
         .addQueryParameter("statistics","""{"appId":100,"platform":5}""")
@@ -87,7 +88,8 @@ internal suspend fun Account.relation(mid: Long, act: Int) {
         .build()
     val context = JSONObject().put("entity","user").put("entity_id",mid).put("fp",Bili.WEB_UA)
     submit(url.encodedPath + "?" + url.encodedQuery, mapOf("fid" to mid.toString(), "act" to act.toString(),
-        "re_src" to "11","gaia_source" to "web_main","spmid" to "333.1387","extend_content" to context.toString()))
+        "re_src" to "11","gaia_source" to "web_main","spmid" to "333.1387","extend_content" to context.toString()),expected)
+    if (act == 1 || act == 2) followChanged(mid,act == 1,expected)
     if (act == 5 || act == 6) blocked(mid,act == 5)
 }
 
