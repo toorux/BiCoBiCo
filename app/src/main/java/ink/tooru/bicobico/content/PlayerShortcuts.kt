@@ -3,6 +3,7 @@ package ink.tooru.bicobico.content
 import ink.tooru.bicobico.R
 import ink.tooru.bicobico.content.PlayerAction.*
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // Names, not ordinals or translated labels, are persisted in viewing preferences.
 internal enum class PlayerAction(val title: String, val icon: Int) {
@@ -44,7 +45,7 @@ internal data class ShortcutOrder(val left: List<PlayerAction>, val right: List<
 
 internal data class ShortcutLayout(
     val width: Int, val left: List<PlayerAction>, val right: List<PlayerAction>,
-    val overflow: List<PlayerAction>, val fixedExit: PlayerAction?
+    val overflow: List<PlayerAction>, val fixedExit: PlayerAction?, val scale: Float = 1f
 ) {
     val hasMore get() = MORE in right
     // The editor participates in wrapping, but is never a movable playback action.
@@ -109,6 +110,9 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
     }
 
     fun layout(windowWidth: Int, order: ShortcutOrder, home: Boolean, navigation: Boolean, focused: Boolean): ShortcutLayout {
+        val target = (windowWidth * .8f).roundToInt()
+        // Grow the whole row more gradually than the video. Keep small hit targets at native size.
+        val scale = if (panorama) 1f else sqrt(target / 640f).coerceIn(1f,1.8f)
         if (liveWindow) {
             // Live controls stay together even when a portrait stream is narrower than the bar.
             // The side windows already stop at the picture edge when the bar overhangs.
@@ -118,13 +122,13 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
             val quality = left.indexOf(QUALITY)
             left.add(if (quality < 0) left.size else quality + 1, STEREO)
             val right = visible(order.right) + listOfNotNull(exit, SETTINGS)
-            val width = (windowWidth * .8f).roundToInt().coerceIn(if (home) 500..560 else 448..520)
+            val width = target.coerceAtLeast(if (home) 500 else 448)
             val minimum = 24 + 46 + 2 * (maxOf(left.size,right.size) * ShortcutGrid.ICON_BUTTON + 7)
-            return ShortcutLayout(maxOf(width,minimum),left,right,emptyList(),exit)
+            return ShortcutLayout(maxOf(width,kotlin.math.ceil(minimum * scale).toInt()),left,right,emptyList(),exit,scale)
         }
         val width = when {
             panorama -> if (live) 448 else 528 // Full Space has no flat window edge to fit.
-            else -> (windowWidth * .8f).roundToInt().coerceIn(600,640).coerceAtMost(windowWidth)
+            else -> target.coerceAtLeast(320).coerceAtMost(windowWidth)
         }
         val slots = when {
             width < 432 -> 3
@@ -174,6 +178,6 @@ internal data class ShortcutMode(val live: Boolean, val panorama: Boolean) {
         }
         val right = visible(order.right, defaults.right, rightSlots) + pinnedRight
         val overflow = available.filterNot { it in left || it in right }
-        return ShortcutLayout(width, left, right, overflow, exit)
+        return ShortcutLayout(width, left, right, overflow, exit, scale)
     }
 }

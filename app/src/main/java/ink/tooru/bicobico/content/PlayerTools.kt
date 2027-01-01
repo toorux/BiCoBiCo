@@ -97,6 +97,7 @@ private const val PLAYER_MENU_SCALE = .88f
 private val LocalPlayerMenuDensity = staticCompositionLocalOf<Density?> { null }
 
 // Measure text and controls together inside the popup. Anchors stay in window
+private val LocalBarWindowDensity = staticCompositionLocalOf<Density?> { null }
 // coordinates, and menus opened from focus settings reuse the same scale.
 @Composable
 private fun PlayerMenuContent(content: @Composable () -> Unit) {
@@ -140,7 +141,8 @@ internal fun PlayerPopup(content: @Composable () -> Unit) {
     }
     val latest = rememberUpdatedState(content)
     val popup = remember { PlayerPopupAnchor(latest) }
-    val density = LocalDensity.current
+    // Sibling popup windows use unscaled window coordinates.
+    val density = LocalBarWindowDensity.current ?: LocalDensity.current
     Spacer(Modifier.size(1.dp).onGloballyPositioned { marker ->
         val button = marker.parentLayoutCoordinates ?: return@onGloballyPositioned
         val rootWidth = button.findRootCoordinates().size.width
@@ -298,18 +300,26 @@ internal fun PlayerTools(
         }
     }
     CompositionLocalProvider(LocalPlayerBar provides true, LocalToolTipDirection provides TooltipDirection.Top) {
-        PlayerBarWindow(belowPicture,layout,opts.playerBarTiltDegrees,bar,faceViewer = mode.panorama) {
-            val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(PLAYER_BAR_RADIUS)).observeBarActivity(bar)
+        val scale = if (locked) 1f else controls.scale
+        val radius = PLAYER_BAR_RADIUS * scale
+        PlayerBarWindow(belowPicture,layout,opts.playerBarTiltDegrees,bar,radius,faceViewer = mode.panorama) {
+            val surface = Modifier.onSizeChanged(onBarSize).clip(RoundedCornerShape(radius)).observeBarActivity(bar)
             if (locked) {
                 Row(surface.padding(horizontal = 12.dp,vertical = 7.dp)) {
                     Tool(R.drawable.ic_lock,"解锁播放控制",selected = true,click = unlock)
                 }
             } else {
-                Column(surface.width(controls.width.dp).padding(horizontal = if (controls.width < 350) 8.dp else 12.dp)
-                    .padding(top = 7.dp,bottom = if (live) 7.dp else 0.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                    ShortcutRow(controls,render,mode.liveWindow) { PlayButton(p,active,loading) }
-                    if (mode.panorama) ShortcutButtons(controls.grid,render)
-                    if (!live) Timeline(p,width = 0,compact = true,modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                val window = LocalDensity.current
+                val scaled = remember(window,scale) { Density(window.density * scale,window.fontScale) }
+                Box(surface.width(controls.width.dp)) {
+                    CompositionLocalProvider(LocalBarWindowDensity provides window, LocalDensity provides scaled) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = if (controls.width < 350) 8.dp else 12.dp)
+                            .padding(top = 7.dp,bottom = if (live) 7.dp else 0.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+                            ShortcutRow(controls,render,mode.liveWindow) { PlayButton(p,active,loading) }
+                            if (mode.panorama) ShortcutButtons(controls.grid,render)
+                            if (!live) Timeline(p,width = 0,compact = true,modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                        }
+                    }
                 }
             }
         }
@@ -358,7 +368,7 @@ private fun PackingPopup(panorama: PanoramaControls, dismiss: () -> Unit) {
 
 @Composable
 private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTiltDegrees: Int = DEFAULT_PLAYER_BAR_TILT,
-                            bar: PlayerBarVisibility?, faceViewer: Boolean = false, content: @Composable () -> Unit) {
+                            bar: PlayerBarVisibility?, radius: Dp, faceViewer: Boolean = false, content: @Composable () -> Unit) {
     if (belowPicture) {
         // Anchor below the picture without resizing the video.
         val clearance = layout.windowHeight - layout.height
@@ -382,7 +392,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
             // row overlaps its lower edge. +Z points toward the viewer.
             offset = DpOffset3D(0.dp,barTop,depth),
             rotation3D = rotation,
-            cornerRadius = PLAYER_BAR_RADIUS,
+            cornerRadius = radius,
             enableMaterialBackground = visible) {
             PlayerPanelBackHandler()
             val view = LocalView.current
@@ -392,7 +402,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
                 onDispose { surface?.setTouchableRegion(null) }
             }
             // Keep the system handle in place without placing hidden controls.
-            val panel = if (visible) Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS)) else Modifier.layout { measurable, constraints ->
+            val panel = if (visible) Modifier.playerBarGlass(RoundedCornerShape(radius)) else Modifier.layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
                 layout(child.width,child.height) {}
             }
@@ -439,7 +449,7 @@ private fun PlayerBarWindow(belowPicture: Boolean, layout: PlayerSize, bottomTil
         Toolbar(contentConfiguration = ToolbarDefaults.contentConfiguration(enableMaterial = true,
             contentPadding = PaddingValues(0.dp), itemGap = 0.dp)) {
             PlayerPanelBackHandler()
-            Box(Modifier.playerBarGlass(RoundedCornerShape(PLAYER_BAR_RADIUS))) { content() }
+            Box(Modifier.playerBarGlass(RoundedCornerShape(radius))) { content() }
         }
     }
 }

@@ -12,18 +12,36 @@ class PlayerShortcutsTest {
     private val empty = ShortcutOrder(emptyList(),emptyList())
     private val modes = listOf(video,ShortcutMode(true,false),ShortcutMode(false,true),ShortcutMode(true,true))
 
+    @Test fun wideBarsTrackTheWindowAndScaleTheirContentsTogether() {
+        for (mode in modes.filterNot { it.panorama }) for (focus in listOf(false,true)) {
+            fun at(width: Int) = mode.layout(width,mode.defaults,true,true,focus)
+            assertEquals(1f,at(800).scale,0f)
+            for (width in listOf(800,924,1200,1680,2160,2700)) {
+                val bar = at(width)
+                assertEquals(width * .8f,bar.width.toFloat(),.5f)
+                if (width > 800) assertTrue(bar.scale > 1f)
+                assertTrue(bar.scale <= 1.8f)
+                assertTrue(bar.width / bar.scale >= 640f)
+            }
+        }
+        for (mode in modes.filter { it.panorama }) {
+            assertEquals(mode.layout(800,mode.defaults,true,true,false).width,
+                mode.layout(2700,mode.defaults,true,true,false).width)
+        }
+    }
+
     @Test fun defaultLayoutDropsPairsTogetherAndKeepsSingleVideoSkips() {
         fun at(width: Int, nav: Boolean = true) = video.layout(width,video.defaults,true,nav,false)
         assertEquals(listOf(HOME,QUALITY,STEREO),at(360).left)
         assertEquals(listOf(SPEED,DANMAKU,SETTINGS),at(360).right)
-        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO),at(480).left)
-        assertEquals(listOf(SPEED,DANMAKU,SETTINGS),at(480).right)
-        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO,PREVIOUS),at(544).left)
-        assertEquals(listOf(NEXT,SPEED,DANMAKU,SETTINGS),at(544).right)
+        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO),at(540).left)
+        assertEquals(listOf(SPEED,DANMAKU,SETTINGS),at(540).right)
+        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO,PREVIOUS),at(680).left)
+        assertEquals(listOf(NEXT,SPEED,DANMAKU,SETTINGS),at(680).right)
         assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO,PREVIOUS,BACK),at(920).left)
         assertEquals(video.defaults.right + SETTINGS,at(920).right)
-        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO,BACK),at(544,false).left)
-        assertEquals(listOf(FORWARD,SPEED,DANMAKU,SETTINGS),at(544,false).right)
+        assertEquals(listOf(HOME,VOLUME,QUALITY,STEREO,BACK),at(680,false).left)
+        assertEquals(listOf(FORWARD,SPEED,DANMAKU,SETTINGS),at(680,false).right)
         assertEquals(4,modes.map { it.key }.distinct().size)
     }
 
@@ -170,7 +188,7 @@ class PlayerShortcutsTest {
                 assertEquals(520,row.commentHeight(520,false))
                 assertEquals(FOCUS.takeIf { focused },row.fixedExit)
                 if (width == 320) assertEquals(if (home) 500 else 448,row.width)
-                if (width == 920) assertEquals(if (home) 560 else 520,row.width)
+                if (width == 920) assertEquals(736,row.width)
             }
         }
     }
