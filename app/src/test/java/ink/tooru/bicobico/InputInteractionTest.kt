@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import ink.tooru.bicobico.content.canvasDown
+import ink.tooru.bicobico.content.FocusStretch
 import ink.tooru.bicobico.content.hoverOnly
 import ink.tooru.bicobico.content.panoramaPointer
 import ink.tooru.bicobico.content.isDoubleTap
@@ -26,6 +27,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InputInteractionTest {
+    private fun contact(id: Long, x: Float, pressed: Boolean = true, previous: Boolean = true) =
+        PointerInputChange(PointerId(id),100L,Offset(x,20f),pressed,90L,Offset(x,20f),previous,false)
+
+    @Test fun stretchUsesDistanceRegardlessOfPointerOrderAndIgnoresHoverAndDrift() {
+        for (outward in listOf(true,false)) {
+            val stretch = FocusStretch(contact(1,100f),contact(2,300f),40f)
+            val requests = mutableListOf<Boolean>()
+            val hover = contact(3,900f,false,false)
+            assertTrue(stretch.track(listOf(hover)) { requests.add(it) })
+            assertTrue(stretch.track(listOf(contact(1,150f),contact(2,350f),hover)) { requests.add(it) })
+            assertTrue(stretch.track(listOf(contact(2,335f),contact(1,100f))) { requests.add(it) })
+            assertTrue(requests.isEmpty())
+            val dx = if (outward) 20f else -20f
+            val pair = listOf(contact(2,300f+dx),contact(1,100f-dx))
+            assertFalse(stretch.track(pair + hover) { requests.add(it) })
+            assertEquals(listOf(outward),requests)
+            assertTrue(pair.all { it.isConsumed })
+        }
+    }
+
+    @Test fun stretchStopsWhenEitherContactLiftsOrThePairChanges() {
+        val a = contact(1,100f)
+        val b = contact(2,300f)
+        val c = contact(3,600f)
+        for (changes in listOf(listOf(a,contact(2,500f,false)),listOf(b),listOf(a,c),listOf(a,b,c))) {
+            assertFalse(FocusStretch(a,b,40f).track(changes) { fail("Unexpected focus change") })
+        }
+    }
+
     @Test fun activityWithoutCanvasTapKeepsHiddenControlsHidden() {
         val bar = PlayerBarVisibility()
         bar.timeout()

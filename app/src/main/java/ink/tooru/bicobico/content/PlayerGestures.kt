@@ -335,7 +335,7 @@ internal fun isHandPinch(modality: InteractionModality, type: PointerType) = whe
     else -> false
 }
 
-internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean,
+internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean, allowPair: Boolean = false,
         onScroll: (PointerInputChange) -> Unit = {}): PointerInputChange {
     // In practice the only interactive controls are outside this subtree. Capture
     // the initial pinch before SpatialView can consume it. Normally let links go first.
@@ -346,8 +346,44 @@ internal suspend fun AwaitPointerEventScope.awaitCanvasDown(practicing: Boolean,
             event.changes.filterNot { it.isConsumed }.forEach(onScroll)
             continue
         }
-        val down = canvasDown(event.changes) ?: continue
+        val down = canvasDown(event.changes) ?: if (allowPair) {
+            val pair = event.changes.filter { it.pressed }
+            if (pair.size != 2 || pair.any { it.previousPressed || it.isConsumed }) continue
+            pair.first()
+        } else continue
         if (down.type != PointerType.Mouse || !event.buttons.isSecondaryPressed) return down
+    }
+}
+
+internal class FocusStretch(first: PointerInputChange, second: PointerInputChange, private val threshold: Float) {
+    private val a = first.id
+    private val b = second.id
+    private val start = (first.position - second.position).getDistance()
+
+    // Stop on either release, a replacement pointer or a third press. awaitEachGesture
+    // drains the remaining presses, including any movement caused by window resizing.
+    fun track(changes: List<PointerInputChange>, setFocus: (Boolean) -> Unit): Boolean {
+        if (hoverOnly(changes)) return true
+        val left = changes.firstOrNull { it.id == a && it.pressed } ?: return false
+        val right = changes.firstOrNull { it.id == b && it.pressed } ?: return false
+        if (changes.any { it.pressed && it.id != a && it.id != b }) return false
+        left.consume()
+        right.consume()
+        val delta = (left.position - right.position).getDistance() - start
+        if (!delta.isFinite()) return false
+        if (abs(delta) < threshold) return true
+        setFocus(delta > 0f)
+        return false
+    }
+}
+
+private suspend fun AwaitPointerEventScope.stretchFocus(setFocus: (Boolean) -> Unit) {
+    val pair = currentEvent.changes.filter { it.pressed }
+    if (pair.size != 2) return
+    val stretch = FocusStretch(pair[0],pair[1],maxOf(40.dp.toPx(),viewConfiguration.touchSlop * 3))
+    pair.forEach { it.consume() }
+    while (stretch.track(awaitPointerEvent(PointerEventPass.Initial).changes,setFocus)) {
+        // Wait for a decisive change in span.
     }
 }
 
@@ -430,7 +466,10 @@ private fun SemanticsPropertyReceiver.videoActions(p: Playback,bar: PlayerBarVis
 
 @Composable
 internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,locked: Boolean,bar: PlayerBarVisibility?,
-                              chapters: List<VideoMark>,guide: WheelGuide?,bullets: @Composable (BulletLinks?) -> Unit,content: @Composable () -> Unit) {
+                              chapters: List<VideoMark>,guide: WheelGuide?,onFocus: (Boolean) -> Unit,
+                              bullets: @Composable (BulletLinks?) -> Unit,content: @Composable () -> Unit) {
+    val setFocus by rememberUpdatedState(onFocus)
+    val allowStretch = guide == null && !p.immersive && !p.format.vr
     val settings = options.gestures
     val wheelMode = settings.mode == GestureMode.WHEEL
     val panorama = p.format.vr && (!wheelMode || p.immersive)
@@ -496,12 +535,12 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
             role = Role.Button
             if (!locked) videoActions(p,bar)
         }
-        .pointerInput(p,locked,bar,settings,clip.key,haptics,sounds,guide) {
+        .pointerInput(p,locked,bar,settings,clip.key,haptics,sounds,guide,allowStretch) {
             if (locked) return@pointerInput
             var lastTap = -1000L
             var lastPoint = androidx.compose.ui.geometry.Offset.Zero
             awaitEachGesture {
-                val down = awaitCanvasDown(guide != null) { change ->
+                val down = awaitCanvasDown(guide != null,allowStretch) { change ->
                     val scroll = change.scrollDelta
                     if (adjusting || panel is GesturePanel.Wheel) {
                         shortcuts.suppressUntilIdle(change.uptimeMillis)
@@ -524,6 +563,11 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                 panel = null
                 wheelCenter = null
                 feedback = ""
+                if (allowStretch && currentEvent.changes.count { it.pressed } == 2) {
+                    lastTap = -1000L
+                    stretchFocus(setFocus)
+                    return@awaitEachGesture
+                }
                 // Capture before the label scrolls away. A drag or hold still takes precedence.
                 val link = links.hit(down.position, 6.dp.toPx())
                 down.consume()
@@ -552,6 +596,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                 } else null
                 val holdMs = if (wheelMode) settings.delay.millis else 460L
                 var released = false
+                var stretch = false
                 var level = 0f
                 var previousDrag = Offset.Zero
                 var gesture = VideoGesture.PENDING
@@ -611,6 +656,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                         if (scroll && wheel == null) continue
                         if (!scroll && event.changes.any { it.id != activeDown.id && it.pressed }) {
                             lastTap = -1000L
+                            stretch = allowStretch && step.pressed
                             break
                         }
                         val delta = step.position - activeDown.position
@@ -765,6 +811,7 @@ internal fun PlaybackGestures(p: Playback,clip: Clip,options: PlaybackOptions,lo
                     if (target != null) p.previewMs = null
                     target = null
                 }
+                if (stretch) stretchFocus(setFocus)
             }
         }
     // Keep the SpatialView at the same composition position across gesture modes.
